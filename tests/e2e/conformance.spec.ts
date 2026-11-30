@@ -1325,7 +1325,12 @@ test.describe('conformance: SceneHandle (the adapters as the studio drives them)
       // Elsewhere Babylon.js still blurs without it, from its plain mips (28.4 in g3_1), and at roughness 0.6 no region
       // tells the two apart, so the detector is these two regions at 0.3. Three.js's PMREM barely changes in them (1.1);
       // and three.js prefilters an equirect environment itself, so without the adapter's PMREM step it renders the same
-      // (measured): it has no detector. Measured on SwiftShader, Chromium revision 1248.
+      // (measured): it has no detector.
+      // Across engines, each of the 28 regions on the sphere (ENV_REGIONS and the grid) judged as look judges it: within
+      // LOOK by at least 3 in left (3.94), g2_3 and g2_4 (3.88), the inside of the white band on the left, where the blur
+      // changes little, so they are look (on the final frame; they agree without the prefiltering too, 2.0, and detect
+      // nothing). Too close to LOOK: g3_3 and g3_4 (6.81), no rule. The other 23 disagree, up to 45.2: Babylon.js's
+      // prefiltering blurs more than Three.js's PMREM. Measured on SwiftShader, Chromium revision 1248.
       name: 'a metal sphere of roughness 0.3 under an .hdr: each engine blurs the mirror, Babylon.js through its prefiltered mips (#195)',
       ops: [
         ...envSphere(1, 0.05),
@@ -1334,7 +1339,7 @@ test.describe('conformance: SceneHandle (the adapters as the studio drives them)
         { op: 'render', capture: 'mirror' },
         { op: 'setMaterial', id: 'env_m', spec: mat({ unlit: false, metalness: 1, roughness: 0.3 }) },
       ],
-      regions: { ...ENV_REGIONS, ...Object.fromEntries(['g2_2', 'g2_5', 'g3_1', 'g4_1'].map((k) => [k, GRID[k]])) },
+      regions: { ...ENV_REGIONS, ...Object.fromEntries(['g2_2', 'g2_5', 'g3_1', 'g4_1', 'g2_3', 'g2_4'].map((k) => [k, GRID[k]])) },
       rules: [
         ...drawnEverywhere('mirror'),
         ...drawnEverywhere(),
@@ -1342,6 +1347,9 @@ test.describe('conformance: SceneHandle (the adapters as the studio drives them)
         { region: 'g4_1', is: 'changed', from: 'mirror' },
         { region: 'g2_2', is: 'changed', from: 'mirror', engine: 'babylon' },
         { region: 'g2_5', is: 'changed', from: 'mirror', engine: 'babylon' },
+        { region: 'left', is: 'look' },
+        { region: 'g2_3', is: 'look' },
+        { region: 'g2_4', is: 'look' },
       ],
     },
     {
