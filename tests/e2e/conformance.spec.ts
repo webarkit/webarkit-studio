@@ -1320,11 +1320,12 @@ test.describe('conformance: SceneHandle (the adapters as the studio drives them)
       // #195: a metal sphere under an .hdr, the mirror (roughness 0.05), then roughness 0.3, live. Both engines blur it, by
       // different means: Three.js through its PMREM, Babylon.js through the mips its prefiltering builds. g3_1 and g4_1 (the
       // red and green bands at the top) change on both, 22.8 on Three.js: the control that the change reached both engines.
-      // g2_2 and g2_5 (on the left of the sphere, where the white band meets the red, upper, and the green, lower) are the
-      // detector, on Babylon.js only: 19.8 with its prefiltering, 3.5 without (canPrefilter() false). Elsewhere Babylon.js
-      // still blurs without it, from its plain mips (28.4 in g3_1), and at roughness 0.6 no region tells the two apart, so
-      // the detector is these two regions at 0.3. Three.js's PMREM barely changes in them (1.1), and its adapter always
-      // prefilters (no switch), so it has no detector. Measured on SwiftShader, Chromium revision 1248.
+      // g2_2 and g2_5 (the upper and lower left of the sphere, mirror images of each other: the white band, which the red
+      // blurs into) are the detector, on Babylon.js only: 19.8 with its prefiltering, 3.5 without (canPrefilter() false).
+      // Elsewhere Babylon.js still blurs without it, from its plain mips (28.4 in g3_1), and at roughness 0.6 no region
+      // tells the two apart, so the detector is these two regions at 0.3. Three.js's PMREM barely changes in them (1.1);
+      // and three.js prefilters an equirect environment itself, so without the adapter's PMREM step it renders the same
+      // (measured): it has no detector. Measured on SwiftShader, Chromium revision 1248.
       name: 'a metal sphere of roughness 0.3 under an .hdr: each engine blurs the mirror, Babylon.js through its prefiltered mips (#195)',
       ops: [
         ...envSphere(1, 0.05),
