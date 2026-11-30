@@ -543,7 +543,7 @@ test.describe('conformance: SceneHandle (the adapters as the studio drives them)
      */
     | { region: string; is: 'look' }
     /** #135, a control: per engine, the region differs by more than LOOK from the same region in frame `from`. */
-    | { region: string; is: 'changed'; from: string }
+    | { region: string; is: 'changed'; from: string; /** #195: only this engine; both when omitted. */ engine?: Engine }
   ) & {
     /** The frame the rule reads: a `render` operation's `capture`; the final frame when omitted. */
     frame?: string;
@@ -1317,6 +1317,33 @@ test.describe('conformance: SceneHandle (the adapters as the studio drives them)
       rules: [...drawnEverywhere(), ...Object.keys(ENV_REGIONS).map((region): Rule => ({ region, is: 'look' }))],
     },
     {
+      // #195: a metal sphere under an .hdr, the mirror (roughness 0.05), then roughness 0.3, live. Both engines blur it, by
+      // different means: Three.js through its PMREM, Babylon.js through the mips its prefiltering builds. g3_1 and g4_1 (the
+      // red and green bands at the top) change on both, 22.8 on Three.js: the control that the change reached both engines.
+      // g2_2 and g2_5 (on the left of the sphere, where the white band meets the red, upper, and the green, lower) are the
+      // detector, on Babylon.js only: 19.8 with its prefiltering, 3.5 without (canPrefilter() false). Elsewhere Babylon.js
+      // still blurs without it, from its plain mips (28.4 in g3_1), and at roughness 0.6 no region tells the two apart, so
+      // the detector is these two regions at 0.3. Three.js's PMREM barely changes in them (1.1), and its adapter always
+      // prefilters (no switch), so it has no detector. Measured on SwiftShader, Chromium revision 1248.
+      name: 'a metal sphere of roughness 0.3 under an .hdr: each engine blurs the mirror, Babylon.js through its prefiltered mips (#195)',
+      ops: [
+        ...envSphere(1, 0.05),
+        { op: 'createEnvironment', id: 'env', spec: ENV(), hdr: 'bands' },
+        { op: 'addRoot', id: 'env' },
+        { op: 'render', capture: 'mirror' },
+        { op: 'setMaterial', id: 'env_m', spec: mat({ unlit: false, metalness: 1, roughness: 0.3 }) },
+      ],
+      regions: { ...ENV_REGIONS, ...Object.fromEntries(['g2_2', 'g2_5', 'g3_1', 'g4_1'].map((k) => [k, GRID[k]])) },
+      rules: [
+        ...drawnEverywhere('mirror'),
+        ...drawnEverywhere(),
+        { region: 'g3_1', is: 'changed', from: 'mirror' },
+        { region: 'g4_1', is: 'changed', from: 'mirror' },
+        { region: 'g2_2', is: 'changed', from: 'mirror', engine: 'babylon' },
+        { region: 'g2_5', is: 'changed', from: 'mirror', engine: 'babylon' },
+      ],
+    },
+    {
       // The same scale on both, the same look up to 1 (the ruling); 0.5 first, then 1, live.
       name: 'the intensity scales the environment alike, live: 0.5 then 1 (#135)',
       ops: [
@@ -1676,7 +1703,7 @@ test.describe('conformance: SceneHandle (the adapters as the studio drives them)
         expect(judged.length, `${rule.region}${at}: no channel in 30..225 on Three.js (${t})`).toBeGreaterThan(0);
         expect(Math.max(...judged.map((ch) => Math.abs(b[ch] - t[ch]))), `${rule.region}${at} look: ${t} / ${b}`).toBeLessThanOrEqual(LOOK);
       } else if (rule.is === 'changed') {
-        for (const engine of ENGINES) {
+        for (const engine of rule.engine ? [rule.engine] : ENGINES) {
           const before = r[engine] && all[engine][rule.from]?.regions[rule.region];
           expect(before, `${engine}: frame "${rule.from}" was read`).toBeDefined();
           const now = r[engine].regions[rule.region];
