@@ -159,8 +159,8 @@ describe('page.event', () => {
     vi.useRealTimers();
   });
 
-  it('is a core source node with onEvent and number, and in the registry', () => {
-    expect(NODE_CATALOG['page.event']).toMatchObject({ category: 'source', provider: 'core' });
+  it('is a core ui node with onEvent and number, and in the registry', () => {
+    expect(NODE_CATALOG['page.event']).toMatchObject({ category: 'ui', provider: 'core' });
     expect(Object.keys(NODE_CATALOG['page.event'].outputs)).toEqual(['onEvent', 'number']);
     expect(NODE_REGISTRY['page.event']).toBe(pageEvent);
   });

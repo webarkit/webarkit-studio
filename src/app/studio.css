@@ -15,8 +15,10 @@
   --cat-output: #ba68c8;
   --cat-math: #ffcc80;
   --cat-color: #fff176;
+  --cat-ui: #f48fb1;
   --cat-logic: #9fa8da;
   --cat-action: #ffab91;
+  --cat-script: #a1887f;
   --cat-debug: #bdbdbd;
   --cat-macro: #80cbc4;
   color-scheme: dark;
@@ -48,7 +50,7 @@ button:disabled { opacity: 0.4; cursor: default; }
 .asset .asset-remove:hover { color: var(--accent); }
 .toolbar #graph-name { width: 16ch; min-width: 6ch; flex-shrink: 1; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px; font: inherit; }
 .palette input[type='search'] { width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px; font: inherit; }
-.palette button[hidden], .palette-group[hidden] { display: none; }
+.palette button[hidden], .palette-group[hidden], .palette-subgroup[hidden] { display: none; }
 .palette button { display: block; width: 100%; text-align: left; margin-bottom: 4px; border-left: 3px solid var(--c, var(--border)); }
 /* The palette's groups (#180): a heading that opens and closes its group and stays at the top while its buttons scroll under it. */
 .palette-group > summary { position: sticky; top: 0; z-index: 1; background: var(--panel); display: flex; align-items: baseline; gap: 6px; list-style: none; cursor: pointer; padding: 10px 0 4px; }
@@ -56,6 +58,14 @@ button:disabled { opacity: 0.4; cursor: default; }
 .palette-group > summary::before { content: '▸'; font-size: 10px; color: var(--muted); }
 .palette-group[open] > summary::before { content: '▾'; }
 .palette-group h3 { margin: 0; }
+/* A subgroup inside a group (#197): its heading sticks just below the group's (--palette-heading, set by the palette's
+   layout), and under it when they meet. */
+.palette-subgroup > summary { position: sticky; top: var(--palette-heading, 0); z-index: 0; background: var(--panel); display: flex; align-items: baseline; gap: 6px; list-style: none; cursor: pointer; padding: 4px 0 3px 10px; }
+.palette-subgroup > summary::-webkit-details-marker { display: none; }
+.palette-subgroup > summary::before { content: '▸'; font-size: 9px; color: var(--muted); }
+.palette-subgroup[open] > summary::before { content: '▾'; }
+.palette-subgroup > button { margin-left: 10px; width: calc(100% - 10px); }
+.palette h4 { margin: 0; font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
 .palette-count { font-size: 10px; color: var(--muted); }
 .palette-group button { padding: 3px 8px; margin-bottom: 2px; }
 /* The category bar (#180): it stays above the scrolling list; past five lines it becomes one row that scrolls. */
@@ -89,8 +99,10 @@ button:disabled { opacity: 0.4; cursor: default; }
 .cat-output { --c: var(--cat-output); }
 .cat-math { --c: var(--cat-math); }
 .cat-color { --c: var(--cat-color); }
+.cat-ui { --c: var(--cat-ui); }
 .cat-logic { --c: var(--cat-logic); }
 .cat-action { --c: var(--cat-action); }
+.cat-script { --c: var(--cat-script); }
 .cat-debug { --c: var(--cat-debug); }
 .cat-macro { --c: var(--cat-macro); }
 

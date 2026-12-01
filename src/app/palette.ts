@@ -3,9 +3,13 @@
  * fills. Which groups are open is remembered in this browser; only a user's click changes it. A search opens the
  * groups with a match and hides the others for the view only, and clearing it gives the remembered state back.
  * The category bar above the list jumps to a group.
+ *
+ * Inside a group, the nodes with a `subcategory` sit in a nested `<details>` per label (#197), after the group's loose
+ * nodes. A subgroup's open state is remembered too, under `<category>/<label>`; a search opens the subgroups with a
+ * match and hides the others. The bar keeps one button per group.
  */
-import type { NodeDefinition } from '../nodes/catalog';
-import { addable, CATEGORY_ORDER, searchNodes } from '../editor/node-search';
+import type { NodeCategory, NodeDefinition } from '../nodes/catalog';
+import { addable, CATEGORY_ORDER, searchNodes, SUBCATEGORY_ORDER } from '../editor/node-search';
 
 export const PALETTE_GROUPS_KEY = 'webarkit-studio:palette-groups';
 
@@ -36,9 +40,71 @@ export function writeGroupState(state: Map<string, boolean>, keep?: ReadonlySet<
 /** The category bar wraps up to this many lines, then becomes one row that scrolls. */
 const BAR_MAX_LINES = 5;
 
-/** Math is the longest group: it starts closed. */
+/** Math is the longest group: it starts closed. A subgroup (a `<category>/<label>` key, #197) starts closed too. */
 export function groupOpenByDefault(key: string): boolean {
-  return key !== 'math';
+  return key !== 'math' && !key.includes('/');
+}
+
+/** A subgroup of a palette group (#197): the nodes of one `subcategory` label, in catalog order. */
+export interface PaletteSubgroup {
+  label: string;
+  /** Its key in the stored state: `<category>/<label>`. */
+  key: string;
+  defs: NodeDefinition[];
+}
+
+/** A palette group: the addable nodes of one category, the loose ones (no `subcategory`) first, then its subgroups. */
+export interface PaletteGroup {
+  category: NodeCategory;
+  loose: NodeDefinition[];
+  subgroups: PaletteSubgroup[];
+}
+
+/**
+ * The palette's groups, in `CATEGORY_ORDER`, with only the addable nodes and no empty group. Subgroups come in
+ * `SUBCATEGORY_ORDER`, then the others (a plugin's own) in the order their first node appears. Labels come from
+ * definitions: they are kept in a `Map`, never as object keys, so `__proto__` is a label like any other.
+ */
+export function paletteGroups(defs: NodeDefinition[]): PaletteGroup[] {
+  const groups: PaletteGroup[] = [];
+  for (const category of CATEGORY_ORDER) {
+    const inGroup = defs.filter((d) => d.category === category && addable(d));
+    if (!inGroup.length) continue;
+    const loose: NodeDefinition[] = [];
+    const byLabel = new Map<string, NodeDefinition[]>();
+    for (const def of inGroup) {
+      const label = def.subcategory;
+      if (typeof label !== 'string' || label.trim() === '') {
+        loose.push(def);
+        continue;
+      }
+      const members = byLabel.get(label);
+      if (members) members.push(def);
+      else byLabel.set(label, [def]);
+    }
+    const order = (Object.hasOwn(SUBCATEGORY_ORDER, category) ? SUBCATEGORY_ORDER[category] : undefined) ?? [];
+    const labels = [...order.filter((label) => byLabel.has(label)), ...[...byLabel.keys()].filter((label) => !order.includes(label))];
+    groups.push({ category, loose, subgroups: labels.map((label) => ({ label, key: `${category}/${label}`, defs: byLabel.get(label)! })) });
+  }
+  return groups;
+}
+
+/**
+ * Which groups and subgroups a search shows, by key: those with a node in `shown`. A group with subgroups shows when
+ * any of its nodes does, loose or not; a subgroup with no match is hidden, even when its group shows.
+ */
+export function searchVisibility(groups: PaletteGroup[], shown: ReadonlySet<string>): Map<string, boolean> {
+  const visible = new Map<string, boolean>();
+  for (const group of groups) {
+    let any = group.loose.some((d) => shown.has(d.type));
+    for (const sub of group.subgroups) {
+      const match = sub.defs.some((d) => shown.has(d.type));
+      visible.set(sub.key, match);
+      any ||= match;
+    }
+    visible.set(group.category, any);
+  }
+  return visible;
 }
 
 export interface PaletteElements {
@@ -66,7 +132,7 @@ export function mountPalette(els: PaletteElements, defs: NodeDefinition[], addNo
   }
   const save = () => {
     try {
-      localStorage.setItem(PALETTE_GROUPS_KEY, writeGroupState(state, new Set(groups.keys())));
+      localStorage.setItem(PALETTE_GROUPS_KEY, writeGroupState(state, new Set([...groups.keys(), ...subgroups.keys()])));
     } catch {
       // A view preference: the state in memory still applies until reload.
     }
@@ -121,20 +187,55 @@ export function mountPalette(els: PaletteElements, defs: NodeDefinition[], addNo
     return details;
   };
 
+  // A subgroup (#197): a `<details>` inside its group's, with an `<h4>` heading and its own remembered state. Its
+  // label comes from a definition: it reaches the page only as text and attribute values, and the heading's id uses
+  // an index, never the label.
+  const subgroups = new Map<string, HTMLDetailsElement>();
+  const makeSubgroup = (parent: HTMLDetailsElement, category: string, index: number, sub: PaletteSubgroup) => {
+    const details = document.createElement('details');
+    details.className = 'palette-subgroup';
+    details.dataset.subgroup = sub.label;
+    const summary = document.createElement('summary');
+    const heading = document.createElement('h4');
+    heading.textContent = sub.label;
+    heading.id = `palette-heading-${category}-${index}`;
+    details.setAttribute('aria-labelledby', heading.id);
+    const small = document.createElement('span');
+    small.className = 'palette-count';
+    small.textContent = `(${sub.defs.length})`;
+    summary.append(heading, small);
+    details.append(summary);
+    details.open = remembered(sub.key);
+    // As a group's: only a user's click outside a search saves.
+    summary.addEventListener('click', () => {
+      if (searching()) return;
+      state.set(sub.key, !details.open);
+      save();
+    });
+    subgroups.set(sub.key, details);
+    parent.append(details);
+    return details;
+  };
+
   const macroGroup = makeGroup('macros', 'Macros');
   const buttons = new Map<string, HTMLButtonElement>();
-  for (const category of CATEGORY_ORDER) {
-    const inGroup = defs.filter((d) => d.category === category && addable(d));
-    if (!inGroup.length) continue;
-    const details = makeGroup(category, category, inGroup.length);
-    for (const def of inGroup) {
-      const btn = document.createElement('button');
-      btn.innerHTML = `${def.label}${def.provider !== 'core' ? `<small>${def.provider}</small>` : ''}`;
-      btn.title = def.description;
-      btn.className = `cat-${category}`;
-      btn.onclick = () => addNode(def.type);
-      details.appendChild(btn);
-      buttons.set(def.type, btn);
+  const addButton = (parent: HTMLElement, category: string, def: NodeDefinition) => {
+    const btn = document.createElement('button');
+    btn.innerHTML = `${def.label}${def.provider !== 'core' ? `<small>${def.provider}</small>` : ''}`;
+    btn.title = def.description;
+    btn.className = `cat-${category}`;
+    btn.onclick = () => addNode(def.type);
+    parent.appendChild(btn);
+    buttons.set(def.type, btn);
+  };
+  const layoutGroups = paletteGroups(defs);
+  for (const { category, loose, subgroups: subs } of layoutGroups) {
+    const count = loose.length + subs.reduce((n, sub) => n + sub.defs.length, 0);
+    const details = makeGroup(category, category, count);
+    for (const def of loose) addButton(details, category, def);
+    for (const [index, sub] of subs.entries()) {
+      const inner = makeSubgroup(details, category, index, sub);
+      for (const def of sub.defs) addButton(inner, category, def);
     }
   }
 
@@ -152,13 +253,16 @@ export function mountPalette(els: PaletteElements, defs: NodeDefinition[], addNo
   search.oninput = () => {
     const shown = new Set(searchNodes(search.value, defs).map((d) => d.type));
     for (const [type, btn] of buttons) btn.hidden = !shown.has(type);
+    const visible = searchVisibility(layoutGroups, shown);
     for (const [key, details] of groups) {
-      if (key !== 'macros') details.hidden = !details.querySelector(':scope > button:not([hidden])');
+      if (key !== 'macros') details.hidden = !visible.get(key);
     }
+    for (const [key, details] of subgroups) details.hidden = !visible.get(key);
     macroFilter?.(search.value);
     const query = searching();
     // The Macros group stays open during a search: the library hides or shows it on its own, after an import too.
     for (const [key, details] of groups) details.open = query ? key === 'macros' || !details.hidden : remembered(key);
+    for (const [key, details] of subgroups) details.open = query ? !details.hidden : remembered(key);
     refresh();
   };
 
@@ -169,14 +273,20 @@ export function mountPalette(els: PaletteElements, defs: NodeDefinition[], addNo
     const lines = new Set([...barButtons.values()].map((b) => b.offsetTop)).size;
     bar.classList.toggle('scroll', lines > BAR_MAX_LINES);
   };
+  // A group heading's height: a subgroup's heading sticks just below it (#197), through --palette-heading.
+  const groupHeading = () => Math.max(0, ...[...groups.values()].map((d) => d.querySelector<HTMLElement>(':scope > summary')!.offsetHeight));
   // The palette's height minus one heading: enough for any heading to reach the top, sized from the palette itself.
-  const layoutTail = () => {
-    const heading = Math.max(0, ...[...groups.values()].map((d) => d.querySelector<HTMLElement>(':scope > summary')!.offsetHeight));
+  // A subgroup's heading stops below its group's, so with both headings counted it needs less room than that.
+  const layoutTail = (heading: number) => {
     tail.style.height = `${Math.max(0, list.clientHeight - heading)}px`;
   };
+  let heading = 0;
   const layout = () => {
     layoutBar();
-    layoutTail();
+    // A search with no match hides every group, which then measures 0: keep the last height measured instead.
+    heading = groupHeading() || heading;
+    list.style.setProperty('--palette-heading', `${heading}px`);
+    layoutTail(heading);
   };
   layout();
   // The column (a narrower layout), the list itself (the assets panel below it grows) and the bar change the sizes.

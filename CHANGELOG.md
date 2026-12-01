@@ -6,6 +6,17 @@ The project is in its prototype stage: versions follow SemVer, and 0.x releases 
 
 ## [Unreleased]
 
+### Added
+
+- A node definition may set `subcategory`, a label that puts it in a subgroup of its category's palette group
+  (`@webarkit/studio-plugin-api` 1.10.0, #197).
+
+### Changed
+
+- The palette's math group is split into five subgroups (values and time, arithmetic, powers and trigonometry,
+  vectors, matrices), closed until opened, and two new groups gather the page and UI nodes (`ui`) and the nodes that
+  run a script (`script`) (#197).
+
 ### Fixed
 
 - Below 900 px, each panel behind the tabs is named by its tab for screen readers, and the Preview tab no longer lists

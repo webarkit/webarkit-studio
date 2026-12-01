@@ -1,9 +1,12 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
+import { NODE_CATALOG } from '../../src/nodes/catalog';
 import { openStudio, startupDone } from './helpers';
 
 const KEY = 'webarkit-studio:palette-groups';
 const group = (page: Page, key: string) => page.locator(`#palette details[data-group="${key}"]`);
 const isOpen = (page: Page, key: string) => group(page, key).evaluate((el) => (el as HTMLDetailsElement).open);
+const subgroup = (page: Page, key: string, label: string) => group(page, key).locator(`details.palette-subgroup[data-subgroup="${label}"]`);
+const isSubOpen = (page: Page, key: string, label: string) => subgroup(page, key, label).evaluate((el) => (el as HTMLDetailsElement).open);
 
 test.describe('palette groups (#180)', () => {
   test('at startup the math group is closed and its buttons are hidden (#180)', async ({ page }) => {
@@ -13,10 +16,10 @@ test.describe('palette groups (#180)', () => {
     expect(await isOpen(page, 'color')).toBe(true);
     expect(await isOpen(page, 'macros')).toBe(true);
     await expect(page.locator('#palette .cat-color').first()).toBeVisible();
-    // The heading holds the name alone; the count, read from the group's own buttons, sits next to it.
+    // The heading holds the name alone; the count, read from the group's buttons (its subgroups' too, #197), sits next to it.
     const math = group(page, 'math');
     await expect(math.locator(':scope > summary h3')).toHaveText('math');
-    const count = await math.locator(':scope > button').count();
+    const count = await math.locator('button').count();
     expect(count).toBeGreaterThan(0);
     await expect(math.locator(':scope > summary .palette-count')).toHaveText(`(${count})`);
     await expect(group(page, 'macros').locator(':scope > summary h3')).toHaveText('Macros');
@@ -57,7 +60,8 @@ test.describe('palette groups (#180)', () => {
     await startupDone(page);
     expect(await isOpen(page, 'color')).toBe(false);
     expect(await isOpen(page, 'math')).toBe(true);
-    await expect(page.locator('#palette .cat-math').first()).toBeVisible();
+    // Math's buttons sit in subgroups, closed by default (#197): open math shows their headings.
+    await expect(group(page, 'math').locator('details.palette-subgroup > summary').first()).toBeVisible();
   });
 
   test('a search for lerp opens math with Lerp visible, and clearing it closes math again (#180)', async ({ page }) => {
@@ -142,7 +146,11 @@ test.describe('palette groups (#180)', () => {
   test('the heading of an open group stays at the top while its buttons scroll (#180)', async ({ page }) => {
     await openStudio(page);
     await group(page, 'math').locator(':scope > summary').click();
-    const tenth = group(page, 'math').locator(':scope > button').nth(9);
+    // Math's buttons sit in subgroups, closed by default (#197): Arithmetic, the longest, is opened for ten of them.
+    const arithmetic = subgroup(page, 'math', 'Arithmetic');
+    await expect(arithmetic).toHaveCount(1);
+    await arithmetic.locator(':scope > summary').click();
+    const tenth = arithmetic.locator('button').nth(9);
     await tenth.evaluate((btn) => {
       const list = document.getElementById('palette')!;
       list.scrollTop += btn.getBoundingClientRect().top - list.getBoundingClientRect().top;
@@ -354,5 +362,179 @@ test.describe('palette category bar (#180)', () => {
     // Control: the palette really scrolled.
     expect(scrolled).toBeGreaterThan(0);
     expect(await tops()).toEqual(before);
+  });
+});
+
+/** The issue's subgroups of math, in order, with their counts (#197). */
+const MATH_SUBGROUPS: [string, number][] = [
+  ['Values and time', 3],
+  ['Arithmetic', 15],
+  ['Powers and trigonometry', 10],
+  ['Vectors', 11],
+  ['Matrices', 6],
+];
+const UI_TYPES = ['page.event', 'ui.button', 'ui.toggle', 'ui.slider', 'ui.colorPicker', 'ui.select'];
+const SCRIPT_TYPES = ['script.lite', 'three.script', 'three.renderScript'];
+const storedState = (page: Page) => page.evaluate((key) => localStorage.getItem(key), KEY);
+const twoFrames = (page: Page) => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+/** A palette button's label: its own text, without the provider's `<small>`. */
+const buttonLabels = (buttons: Locator) =>
+  buttons.evaluateAll((items) => items.map((el) => [...el.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE).map((n) => n.textContent).join('').trim()));
+
+test.describe('palette subgroups and the ui and script groups (#197)', () => {
+  test('opening math shows its five subgroups, closed by default (#197)', async ({ page }) => {
+    await openStudio(page);
+    const math = group(page, 'math');
+    await expect(math.locator('details.palette-subgroup')).toHaveCount(5);
+    expect(await math.locator('details.palette-subgroup').evaluateAll((els) => els.map((el) => (el as HTMLElement).dataset.subgroup))).toEqual(
+      MATH_SUBGROUPS.map(([label]) => label),
+    );
+    await math.locator(':scope > summary').click();
+    expect(await isOpen(page, 'math')).toBe(true);
+    await expect(math.locator(':scope > summary .palette-count')).toHaveText('(45)');
+    for (const [label, count] of MATH_SUBGROUPS) {
+      const sub = subgroup(page, 'math', label);
+      await expect(sub).toBeVisible();
+      expect(await isSubOpen(page, 'math', label), label).toBe(false);
+      await expect(sub.locator(':scope > summary h4')).toHaveText(label);
+      await expect(sub.locator(':scope > summary .palette-count')).toHaveText(`(${count})`);
+      // Named by its heading, as a group is (#190): an id per index, so a label with spaces stays one IDREF.
+      await expect(page.getByRole('group', { name: label, exact: true })).toBeVisible();
+    }
+    // Closed: their buttons are hidden.
+    await expect(page.locator('#palette .cat-math', { hasText: /^Lerp/ })).toBeHidden();
+  });
+
+  test('the heading of an open subgroup sticks just below its group\'s heading (#197)', async ({ page }) => {
+    await openStudio(page);
+    await group(page, 'math').locator(':scope > summary').click();
+    const arithmetic = subgroup(page, 'math', 'Arithmetic');
+    await arithmetic.locator(':scope > summary').click();
+    const tenth = arithmetic.locator('button').nth(9);
+    await tenth.evaluate((btn) => {
+      const list = document.getElementById('palette')!;
+      list.scrollTop += btn.getBoundingClientRect().top - list.getBoundingClientRect().top;
+    });
+    const mathSummary = group(page, 'math').locator(':scope > summary');
+    const subSummary = arithmetic.locator(':scope > summary');
+    const [mathBox, subBox] = await Promise.all([mathSummary.boundingBox(), subSummary.boundingBox()]);
+    expect(Math.abs(subBox!.y - (mathBox!.y + mathBox!.height))).toBeLessThanOrEqual(1);
+    // Drawn above the buttons scrolling under it, and not hidden under the group's heading.
+    const onTop = await subSummary.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return Boolean(hit && el.contains(hit));
+    });
+    expect(onTop).toBe(true);
+    // Control: the tenth button really is under the subgroup's heading, so the checks above can fail.
+    const tenthTop = await tenth.evaluate((el) => el.getBoundingClientRect().top);
+    expect(tenthTop).toBeLessThan(subBox!.y + subBox!.height);
+  });
+
+  test('a v0.4.1 state opens math with its subgroups at their default (#197)', async ({ page }) => {
+    await page.addInitScript(`localStorage.setItem(${JSON.stringify(KEY)}, '{"math":true}')`);
+    await openStudio(page);
+    expect(await isOpen(page, 'math')).toBe(true);
+    await expect(group(page, 'math').locator('details.palette-subgroup')).toHaveCount(5);
+    for (const [label] of MATH_SUBGROUPS) {
+      await expect(subgroup(page, 'math', label)).toBeVisible();
+      expect(await isSubOpen(page, 'math', label), label).toBe(false);
+    }
+    await expect(page.locator('#palette .cat-math', { hasText: /^Lerp/ })).toBeHidden();
+  });
+
+  test('a search for lerp opens math and only its subgroups with a match, and clearing it gives the remembered state back (#197)', async ({ page }) => {
+    await openStudio(page);
+    await expect(group(page, 'math').locator('details.palette-subgroup')).toHaveCount(5);
+    // A remembered state to come back to: math and Vectors open.
+    await group(page, 'math').locator(':scope > summary').click();
+    await subgroup(page, 'math', 'Vectors').locator(':scope > summary').click();
+    expect(await isSubOpen(page, 'math', 'Vectors')).toBe(true);
+    await page.fill('#palette-search', 'lerp');
+    await expect.poll(() => isSubOpen(page, 'math', 'Arithmetic')).toBe(true);
+    await expect(page.locator('#palette button:visible', { hasText: /^Lerp/ })).toHaveCount(1);
+    // "lerp" is also in Expression's description, so Values and time has a match too; the others have none.
+    expect(await isSubOpen(page, 'math', 'Values and time')).toBe(true);
+    for (const label of ['Powers and trigonometry', 'Vectors', 'Matrices']) await expect(subgroup(page, 'math', label)).toBeHidden();
+    await page.fill('#palette-search', '');
+    await expect.poll(() => isSubOpen(page, 'math', 'Arithmetic')).toBe(false);
+    expect(await isOpen(page, 'math')).toBe(true);
+    expect(await isSubOpen(page, 'math', 'Vectors')).toBe(true);
+    expect(await isSubOpen(page, 'math', 'Values and time')).toBe(false);
+    for (const [label] of MATH_SUBGROUPS) await expect(subgroup(page, 'math', label)).toBeVisible();
+  });
+
+  test('closing a subgroup survives a reload (#197)', async ({ page }) => {
+    await openStudio(page);
+    await expect(group(page, 'math').locator('details.palette-subgroup')).toHaveCount(5);
+    await group(page, 'math').locator(':scope > summary').click();
+    await subgroup(page, 'math', 'Vectors').locator(':scope > summary').click();
+    await subgroup(page, 'math', 'Arithmetic').locator(':scope > summary').click();
+    expect(await isSubOpen(page, 'math', 'Vectors')).toBe(true);
+    await subgroup(page, 'math', 'Vectors').locator(':scope > summary').click();
+    expect(await isSubOpen(page, 'math', 'Vectors')).toBe(false);
+    expect(JSON.parse((await storedState(page))!)).toMatchObject({ math: true, 'math/Vectors': false, 'math/Arithmetic': true });
+    await page.reload();
+    await startupDone(page);
+    expect(await isOpen(page, 'math')).toBe(true);
+    expect(await isSubOpen(page, 'math', 'Vectors')).toBe(false);
+    // Control: a subgroup left open is open again, so the reload really reads the subgroups' state.
+    expect(await isSubOpen(page, 'math', 'Arithmetic')).toBe(true);
+  });
+
+  test('a click on a subgroup summary during a search saves nothing (#197)', async ({ page }) => {
+    await openStudio(page);
+    await expect(group(page, 'math').locator('details.palette-subgroup')).toHaveCount(5);
+    // A stored state first, so a save would show as a change.
+    await group(page, 'color').locator(':scope > summary').click();
+    const before = await storedState(page);
+    expect(before).not.toBeNull();
+    await page.fill('#palette-search', 'lerp');
+    await expect.poll(() => isSubOpen(page, 'math', 'Arithmetic')).toBe(true);
+    await subgroup(page, 'math', 'Arithmetic').locator(':scope > summary').click();
+    // The view changed...
+    expect(await isSubOpen(page, 'math', 'Arithmetic')).toBe(false);
+    await twoFrames(page);
+    // ...the stored state did not.
+    expect(await storedState(page)).toBe(before);
+    await page.fill('#palette-search', '');
+    await expect.poll(() => isOpen(page, 'math')).toBe(false);
+    await twoFrames(page);
+    expect(await storedState(page)).toBe(before);
+    await page.reload();
+    await startupDone(page);
+    expect(await isSubOpen(page, 'math', 'Arithmetic')).toBe(false);
+  });
+
+  test('the ui and script groups list their nodes, and source, logic, scene and output no longer do (#197)', async ({ page }) => {
+    await openStudio(page);
+    const label = (type: string) => NODE_CATALOG[type].label;
+    await expect(page.locator('#palette .cat-ui')).toHaveCount(UI_TYPES.length);
+    expect((await buttonLabels(page.locator('#palette .cat-ui'))).sort()).toEqual(UI_TYPES.map(label).sort());
+    await expect(page.locator('#palette .cat-script')).toHaveCount(SCRIPT_TYPES.length);
+    expect((await buttonLabels(page.locator('#palette .cat-script'))).sort()).toEqual(SCRIPT_TYPES.map(label).sort());
+    expect((await buttonLabels(group(page, 'ui').locator('button'))).sort()).toEqual(UI_TYPES.map(label).sort());
+    expect((await buttonLabels(group(page, 'script').locator('button'))).sort()).toEqual(SCRIPT_TYPES.map(label).sort());
+    // By description (the button's title), not by label: logic keeps a Switch of its own, as ui.toggle's label.
+    const moved = new Set([...UI_TYPES, ...SCRIPT_TYPES].map((type) => NODE_CATALOG[type].description));
+    for (const key of ['source', 'logic', 'scene', 'output']) {
+      const titles = await group(page, key).locator('button').evaluateAll((els) => els.map((el) => el.getAttribute('title') ?? ''));
+      expect(titles.length, key).toBeGreaterThan(0);
+      expect(titles.filter((t) => moved.has(t)), key).toEqual([]);
+    }
+  });
+
+  test('the category bar has one button per group and none per subgroup (#197)', async ({ page }) => {
+    await openStudio(page);
+    // Control: the subgroups exist, so a bar button per subgroup would show.
+    await expect(group(page, 'math').locator('details.palette-subgroup')).toHaveCount(5);
+    const groups = await page.locator('#palette details.palette-group').evaluateAll((els) => els.map((el) => (el as HTMLElement).dataset.group));
+    const buttons = await page.locator('#palette-bar button').evaluateAll((els) => els.map((el) => (el as HTMLElement).dataset.group));
+    expect(buttons).toEqual(groups);
+    expect(buttons).toContain('ui');
+    expect(buttons).toContain('script');
+    await expect(page.locator('#palette-bar [data-subgroup]')).toHaveCount(0);
+    const texts = await page.locator('#palette-bar button').allTextContents();
+    for (const [label] of MATH_SUBGROUPS) expect(texts).not.toContain(label);
   });
 });

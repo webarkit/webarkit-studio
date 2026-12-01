@@ -62,6 +62,7 @@ key by key; a renamed key looks like one removal plus one addition.
 - A changed core socket (`CORE_SOCKET_TYPES`) or value type it carries is a breaking change of
   the plugin API: `PLUGIN_API_VERSION` is bumped, and the major version of `packages/studio-plugin-api/`.
   The values of `renderer`, `rendererInfo`, `scene`, `sceneObject`, `geometry`, `material` and `texture` are the exception: they are studio internals.
+- A new category updates `NodeCategory`, `CATEGORY_ORDER`, its colour in `src/app/studio.css` (`--cat-*` and `.cat-*`), the `category` description of `catalog_list` and the README if it lists categories (#197). Since `NodeCategory` is in the plugin API's types, it also takes a minor version of `packages/studio-plugin-api/`, while `PLUGIN_API_VERSION` stays.
 
 ## 3. Naming
 
