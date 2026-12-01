@@ -501,10 +501,82 @@ test.describe('narrow layout at 390 × 844 (#182)', () => {
     await expect(panels).toHaveCount(4);
     await expect(page.getByRole('tabpanel', { name: 'Graph' })).toBeVisible();
   });
+
+  /** From the Graph tab into Nodes by the keyboard (#190): the Nodes tab has the focus. */
+  const intoNodes = async (page: Page) => {
+    await tab(page, 'graph').focus();
+    await page.keyboard.press('ArrowLeft');
+    await expectShown(page, 'nodes');
+    await expect(tab(page, 'nodes')).toBeFocused();
+  };
+  const GRAPH_TAB = 'button#tab-graph[data-tab="graph"]';
+
+  test('after a palette add from the keyboard, the focus is on the Graph tab (#199)', async ({ page }) => {
+    const before = await markNodes(page);
+    await intoNodes(page);
+    await page.locator('#palette details[data-group="scene"][open] > button').first().focus();
+    await page.keyboard.press('Enter');
+    await expectShown(page, 'graph');
+    await expect(page.locator('.studio-node')).toHaveCount(before + 1);
+    await expect.poll(() => active(page)).toBe(GRAPH_TAB);
+    await expect(tab(page, 'graph')).toHaveAttribute('tabindex', '0');
+    await page.keyboard.press('ArrowLeft');
+    await expectShown(page, 'nodes');
+    await expect(tab(page, 'nodes')).toBeFocused();
+  });
+
+  test('after a preset added from the keyboard, the focus is on the Graph tab (#199)', async ({ page }) => {
+    const before = await markNodes(page);
+    await intoNodes(page);
+    await page.locator('#palette .macro-preset').first().focus();
+    await page.keyboard.press('Enter');
+    await expectShown(page, 'graph');
+    await expect.poll(() => page.locator('.studio-node').count()).toBeGreaterThan(before);
+    await expect.poll(() => active(page)).toBe(GRAPH_TAB);
+  });
+
+  test('after a library macro added from the keyboard, the focus is on the Graph tab (#199)', async ({ page }) => {
+    const file = {
+      format: 'webarkit-macro',
+      version: 1,
+      graphVersion: 6,
+      id: 'zebra',
+      name: 'Zebrafoo',
+      description: '',
+      plugins: [],
+      definition: {
+        name: 'Zebrafoo',
+        nodes: [{ id: 'n', type: 'math.negate', params: { x: 1 }, position: { x: 0, y: 0 } }],
+        edges: [],
+        outputs: { value: { node: 'n', port: 'value' } },
+      },
+    };
+    // Setup, not the user's add: the import comes first, then the way into Nodes.
+    await page.setInputFiles('#macro-file-import', { name: 'zebra.wmacro', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(file)) });
+    const before = await markNodes(page);
+    await intoNodes(page);
+    const add = page.locator('.macro-entry[data-macro="zebra"] .macro-add');
+    await expect(add).toBeVisible();
+    await add.focus();
+    await page.keyboard.press('Enter');
+    await expectShown(page, 'graph');
+    await expect.poll(() => page.locator('.studio-node').count()).toBeGreaterThan(before);
+    await expect.poll(() => active(page)).toBe(GRAPH_TAB);
+  });
 });
 
 test.describe('desktop layout at 1280 × 720 (#198)', () => {
   test.use({ viewport: { width: 1280, height: 720 } });
+
+  test('at 900 px and above an add leaves the focus on the palette button (#199)', async ({ page }) => {
+    await openStudio(page);
+    const before = await page.locator('.studio-node').count();
+    const button = page.locator('#palette details[data-group="scene"][open] > button').first();
+    await button.focus();
+    await page.keyboard.press('Enter');
+    await expect.poll(() => page.locator('.studio-node').count()).toBeGreaterThan(before);
+    await expect(button).toBeFocused();
+  });
 
   test('at 900 px and above no element is a tab panel (#198)', async ({ page }) => {
     await openStudio(page);
