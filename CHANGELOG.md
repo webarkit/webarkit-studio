@@ -10,6 +10,8 @@ The project is in its prototype stage: versions follow SemVer, and 0.x releases 
 
 - Below 900 px, each panel behind the tabs is named by its tab for screen readers, and the Preview tab no longer lists
   the log as one of its panels; at 900 px and above the panels are no longer announced as tab panels (#198).
+- Below 900 px, after a node, a preset or a macro is added from the Nodes panel, the focus is on the Graph tab instead
+  of the page (#199).
 
 ## [0.4.1] - 2026-11-26
 
