@@ -509,6 +509,8 @@ test.describe('desktop layout at 1280 × 720 (#198)', () => {
   test('at 900 px and above no element is a tab panel (#198)', async ({ page }) => {
     await openStudio(page);
     await expect(page.locator('[role=tabpanel]')).toHaveCount(0);
+    // The desktop keeps the Properties region's name, from #inspector's aria-label.
+    await expect(page.getByRole('region', { name: 'Properties' })).toBeVisible();
   });
 });
 

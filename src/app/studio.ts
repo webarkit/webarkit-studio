@@ -286,9 +286,9 @@ function setPanelRoles(narrow: boolean): void {
     }
   }
 }
-const narrow = matchMedia('(max-width: 899px)');
-setPanelRoles(narrow.matches);
-narrow.addEventListener('change', (e) => setPanelRoles(e.matches));
+const narrowQuery = matchMedia('(max-width: 899px)');
+setPanelRoles(narrowQuery.matches);
+narrowQuery.addEventListener('change', (e) => setPanelRoles(e.matches));
 for (const button of tabButtons) button.onclick = () => showTab(button.dataset.tab ?? '');
 showTab(layout.dataset.tab ?? 'graph'); // sets the tab stops for the tab shown at startup
 // Left / Right, Home / End move to a tab and show it (automatic activation); Alt, Ctrl and Meta are the browser's.

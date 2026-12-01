@@ -227,6 +227,7 @@ svg.connection path.pseudo { stroke-dasharray: 6 4; }
  * the editor's centre, a graph loaded on another tab is fitted to the editor, the UI panels lay out from the stage,
  * and the palette's bar measures itself. No panel content may set `visibility: visible`: it would show through its
  * hidden panel.
+ * src/app/studio.ts repeats this breakpoint for the panels' roles (#198).
  */
 @media (max-width: 899px) {
   /* The controls stay on one line and scroll sideways; the menus' lists are fixed, so the bar does not clip them. */
