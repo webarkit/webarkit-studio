@@ -543,7 +543,7 @@ test.describe('conformance: SceneHandle (the adapters as the studio drives them)
      */
     | { region: string; is: 'look' }
     /** #135, a control: per engine, the region differs by more than LOOK from the same region in frame `from`. */
-    | { region: string; is: 'changed'; from: string }
+    | { region: string; is: 'changed'; from: string; /** #195: only this engine; both when omitted. */ engine?: Engine }
   ) & {
     /** The frame the rule reads: a `render` operation's `capture`; the final frame when omitted. */
     frame?: string;
@@ -1317,6 +1317,42 @@ test.describe('conformance: SceneHandle (the adapters as the studio drives them)
       rules: [...drawnEverywhere(), ...Object.keys(ENV_REGIONS).map((region): Rule => ({ region, is: 'look' }))],
     },
     {
+      // #195: a metal sphere under an .hdr, the mirror (roughness 0.05), then roughness 0.3, live. Both engines blur it, by
+      // different means: Three.js through its PMREM, Babylon.js through the mips its prefiltering builds. g3_1 and g4_1 (the
+      // red and green bands at the top) change on both, 22.8 on Three.js: the control that the change reached both engines.
+      // g2_2 and g2_5 (the upper and lower left of the sphere, mirror images of each other: the white band, which the red
+      // blurs into) are the detector, on Babylon.js only: 19.8 with its prefiltering, 3.5 without (canPrefilter() false).
+      // Elsewhere Babylon.js still blurs without it, from its plain mips (28.4 in g3_1), and at roughness 0.6 no region
+      // tells the two apart, so the detector is these two regions at 0.3. Three.js's PMREM barely changes in them (1.1);
+      // and three.js prefilters an equirect environment itself, so without the adapter's PMREM step it renders the same
+      // (measured): it has no detector.
+      // Across engines, each of the 28 regions on the sphere (ENV_REGIONS and the grid) judged as look judges it: within
+      // LOOK by at least 3 in left (3.94), g2_3 and g2_4 (3.88), the inside of the white band on the left, where the blur
+      // changes little, so they are look (on the final frame; they agree without the prefiltering too, 2.0, and detect
+      // nothing). Too close to LOOK: g3_3 and g3_4 (6.81), no rule. The other 23 disagree, up to 45.2: Babylon.js's
+      // prefiltering blurs more than Three.js's PMREM. Measured on SwiftShader, Chromium revision 1248.
+      name: 'a metal sphere of roughness 0.3 under an .hdr: each engine blurs the mirror, Babylon.js through its prefiltered mips (#195)',
+      ops: [
+        ...envSphere(1, 0.05),
+        { op: 'createEnvironment', id: 'env', spec: ENV(), hdr: 'bands' },
+        { op: 'addRoot', id: 'env' },
+        { op: 'render', capture: 'mirror' },
+        { op: 'setMaterial', id: 'env_m', spec: mat({ unlit: false, metalness: 1, roughness: 0.3 }) },
+      ],
+      regions: { ...ENV_REGIONS, ...Object.fromEntries(['g2_2', 'g2_5', 'g3_1', 'g4_1', 'g2_3', 'g2_4'].map((k) => [k, GRID[k]])) },
+      rules: [
+        ...drawnEverywhere('mirror'),
+        ...drawnEverywhere(),
+        { region: 'g3_1', is: 'changed', from: 'mirror' },
+        { region: 'g4_1', is: 'changed', from: 'mirror' },
+        { region: 'g2_2', is: 'changed', from: 'mirror', engine: 'babylon' },
+        { region: 'g2_5', is: 'changed', from: 'mirror', engine: 'babylon' },
+        { region: 'left', is: 'look' },
+        { region: 'g2_3', is: 'look' },
+        { region: 'g2_4', is: 'look' },
+      ],
+    },
+    {
       // The same scale on both, the same look up to 1 (the ruling); 0.5 first, then 1, live.
       name: 'the intensity scales the environment alike, live: 0.5 then 1 (#135)',
       ops: [
@@ -1676,7 +1712,7 @@ test.describe('conformance: SceneHandle (the adapters as the studio drives them)
         expect(judged.length, `${rule.region}${at}: no channel in 30..225 on Three.js (${t})`).toBeGreaterThan(0);
         expect(Math.max(...judged.map((ch) => Math.abs(b[ch] - t[ch]))), `${rule.region}${at} look: ${t} / ${b}`).toBeLessThanOrEqual(LOOK);
       } else if (rule.is === 'changed') {
-        for (const engine of ENGINES) {
+        for (const engine of rule.engine ? [rule.engine] : ENGINES) {
           const before = r[engine] && all[engine][rule.from]?.regions[rule.region];
           expect(before, `${engine}: frame "${rule.from}" was read`).toBeDefined();
           const now = r[engine].regions[rule.region];
