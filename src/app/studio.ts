@@ -271,6 +271,24 @@ function showTab(tab: string): void {
     button.tabIndex = selected ? 0 : -1; // only the selected tab is a tab stop; arrows move between them (#190)
   }
 }
+// The panels are tab panels only while the tabs show: this is the CSS's breakpoint (studio.css, max-width: 899px).
+// At 900 px and above nav.tabs is hidden, and tab panels without tabs would be announced for nothing (#198).
+function setPanelRoles(narrow: boolean): void {
+  for (const button of tabButtons) {
+    const panel = document.getElementById(button.getAttribute('aria-controls') ?? '');
+    if (!panel) continue;
+    if (narrow) {
+      panel.setAttribute('role', 'tabpanel');
+      panel.setAttribute('aria-labelledby', button.id);
+    } else {
+      panel.removeAttribute('role');
+      panel.removeAttribute('aria-labelledby');
+    }
+  }
+}
+const narrowQuery = matchMedia('(max-width: 899px)');
+setPanelRoles(narrowQuery.matches);
+narrowQuery.addEventListener('change', (e) => setPanelRoles(e.matches));
 for (const button of tabButtons) button.onclick = () => showTab(button.dataset.tab ?? '');
 showTab(layout.dataset.tab ?? 'graph'); // sets the tab stops for the tab shown at startup
 // Left / Right, Home / End move to a tab and show it (automatic activation); Alt, Ctrl and Meta are the browser's.
