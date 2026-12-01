@@ -466,6 +466,50 @@ test.describe('narrow layout at 390 × 844 (#182)', () => {
     await expect(tab(page, 'graph')).toHaveAttribute('aria-selected', 'true');
     await expectShown(page, 'graph');
   });
+
+  test('each tab panel is named by its tab (#198)', async ({ page }) => {
+    const LABEL: Record<Tab, string> = { nodes: 'Nodes', graph: 'Graph', properties: 'Properties', preview: 'Preview' };
+    const named = async (t: Tab) => {
+      const panel = page.getByRole('tabpanel', { name: LABEL[t] });
+      await expect(panel).toBeVisible();
+      expect(await panel.getAttribute('aria-labelledby')).toBe(await tab(page, t).getAttribute('id'));
+    };
+    // Graph is shown at startup, before any click.
+    await named('graph');
+    for (const t of TABS) {
+      await tab(page, t).click();
+      await named(t);
+    }
+  });
+
+  test('each tab controls only tab panels (#198)', async ({ page }) => {
+    for (const t of TABS) {
+      const controls = ((await tab(page, t).getAttribute('aria-controls')) ?? '').split(' ').filter(Boolean);
+      expect(controls.length, `${t} controls something`).toBeGreaterThan(0);
+      for (const id of controls) await expect(page.locator(`#${id}`), `${t} controls #${id}`).toHaveAttribute('role', 'tabpanel');
+    }
+    // Preview shows the stage and the log; only the stage is its panel.
+    await expect(tab(page, 'preview')).toHaveAttribute('aria-controls', 'stage');
+  });
+
+  test('crossing 900 px adds and removes the tab panels (#198)', async ({ page }) => {
+    const panels = page.locator('[role=tabpanel]');
+    await expect(panels).toHaveCount(4);
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await expect(panels).toHaveCount(0);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(panels).toHaveCount(4);
+    await expect(page.getByRole('tabpanel', { name: 'Graph' })).toBeVisible();
+  });
+});
+
+test.describe('desktop layout at 1280 × 720 (#198)', () => {
+  test.use({ viewport: { width: 1280, height: 720 } });
+
+  test('at 900 px and above no element is a tab panel (#198)', async ({ page }) => {
+    await openStudio(page);
+    await expect(page.locator('[role=tabpanel]')).toHaveCount(0);
+  });
 });
 
 test.describe('narrow layout at 320 × 640, narrower than a menu (#182)', () => {
