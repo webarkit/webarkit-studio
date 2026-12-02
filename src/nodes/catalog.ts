@@ -59,12 +59,32 @@ export type ParamSpec = ParamBase &
     | { kind: 'matrix4'; default: number[] }
   );
 
-export type NodeCategory = 'source' | 'tracking' | 'filter' | 'renderer' | 'scene' | 'geometry' | 'output' | 'math' | 'color' | 'logic' | 'action' | 'debug' | 'macro';
+export type NodeCategory =
+  | 'source'
+  | 'tracking'
+  | 'filter'
+  | 'renderer'
+  | 'scene'
+  | 'geometry'
+  | 'output'
+  | 'math'
+  | 'color'
+  | 'ui'
+  | 'logic'
+  | 'action'
+  | 'script'
+  | 'debug'
+  | 'macro';
 
 export interface NodeDefinition {
   type: string;
   label: string;
   category: NodeCategory;
+  /**
+   * A label for a subgroup inside the category's palette group (#197). It is catalog metadata, never saved in a
+   * document; a node without it sits in its category's group as before.
+   */
+  subcategory?: string;
   /** Library the node wraps, shown in the palette ("core" for built-ins). */
   provider: string;
   description: string;
@@ -89,6 +109,10 @@ export interface NodeDefinition {
 /** The engines a node can need (#138), as NodeDefinition.engine names them. */
 export type Engine = 'three' | 'babylon';
 
+/** The math group's subgroups in the palette (#197), in their order. Every math node has one of them as its `subcategory`. */
+export const MATH_SUBCATEGORIES = ['Values and time', 'Arithmetic', 'Powers and trigonometry', 'Vectors', 'Matrices'] as const;
+export type MathSubcategory = (typeof MATH_SUBCATEGORIES)[number];
+
 /** A number input and the live param of the same name that it overrides: key, label, default, step. */
 type NumberPort = [key: string, label: string, value: number, step?: number];
 
@@ -96,11 +120,20 @@ type NumberPort = [key: string, label: string, value: number, step?: number];
  * A math node that maps numbers to one number (#66): each port is an optional number input over a live
  * number param of the same name. Its function is in src/runtime/nodes/math.ts (NUMBER_FUNCTIONS).
  */
-function numberFunction(type: string, label: string, description: string, output: string, ports: NumberPort[], extra: Record<string, ParamSpec> = {}): NodeDefinition {
+function numberFunction(
+  type: string,
+  subcategory: MathSubcategory,
+  label: string,
+  description: string,
+  output: string,
+  ports: NumberPort[],
+  extra: Record<string, ParamSpec> = {},
+): NodeDefinition {
   return {
     type,
     label,
     category: 'math',
+    subcategory,
     provider: 'core',
     description: `${description} Connected inputs override the params.`,
     inputs: Object.fromEntries(ports.map(([key, name]) => [key, { type: 'number', label: name, optional: true }])),
@@ -120,36 +153,37 @@ const WAVE: Record<string, ParamSpec> = {
 
 /** Arithmetic and functions (#66). A non-finite result goes out as it is; a node reading it falls back to its param. */
 const NUMBER_FUNCTION_NODES: NodeDefinition[] = [
-  numberFunction('math.subtract', 'Subtract', 'a − b.', 'A − B', [
+  numberFunction('math.subtract', 'Arithmetic', 'Subtract', 'a − b.', 'A − B', [
     ['a', 'A', 0],
     ['b', 'B', 0],
   ]),
-  numberFunction('math.divide', 'Divide', 'a ÷ b. Dividing by 0 gives ±Infinity, or NaN for 0 ÷ 0, which a number input reading it ignores (it falls back to its param).', 'A ÷ B', [
+  numberFunction('math.divide', 'Arithmetic', 'Divide', 'a ÷ b. Dividing by 0 gives ±Infinity, or NaN for 0 ÷ 0, which a number input reading it ignores (it falls back to its param).', 'A ÷ B', [
     ['a', 'A', 1],
     ['b', 'B', 1],
   ]),
-  numberFunction('math.negate', 'Negate', '−x.', '−X', [['x', 'X', 0]]),
-  numberFunction('math.abs', 'Absolute', '|x|: x without its sign.', '|X|', [['x', 'X', 0]]),
-  numberFunction('math.min', 'Minimum', 'The smaller of a and b.', 'Min', [
+  numberFunction('math.negate', 'Arithmetic', 'Negate', '−x.', '−X', [['x', 'X', 0]]),
+  numberFunction('math.abs', 'Arithmetic', 'Absolute', '|x|: x without its sign.', '|X|', [['x', 'X', 0]]),
+  numberFunction('math.min', 'Arithmetic', 'Minimum', 'The smaller of a and b.', 'Min', [
     ['a', 'A', 0],
     ['b', 'B', 0],
   ]),
-  numberFunction('math.max', 'Maximum', 'The larger of a and b.', 'Max', [
+  numberFunction('math.max', 'Arithmetic', 'Maximum', 'The larger of a and b.', 'Max', [
     ['a', 'A', 0],
     ['b', 'B', 0],
   ]),
-  numberFunction('math.clamp', 'Clamp', 'x kept within min and max; when min is above max, max wins.', 'Clamped', [
+  numberFunction('math.clamp', 'Arithmetic', 'Clamp', 'x kept within min and max; when min is above max, max wins.', 'Clamped', [
     ['x', 'X', 0],
     ['min', 'Min', 0],
     ['max', 'Max', 1],
   ]),
-  numberFunction('math.lerp', 'Lerp', 'From a (t = 0) to b (t = 1), in a straight line; beyond them when t is outside 0–1.', 'Value', [
+  numberFunction('math.lerp', 'Arithmetic', 'Lerp', 'From a (t = 0) to b (t = 1), in a straight line; beyond them when t is outside 0–1.', 'Value', [
     ['a', 'A', 0],
     ['b', 'B', 1],
     ['t', 'T', 0.5, 0.05],
   ]),
   numberFunction(
     'math.remap',
+    'Arithmetic',
     'Remap',
     'x from the range in min–in max to the range out min–out max, not clamped. An empty input range (in min = in max) divides by 0.',
     'Value',
@@ -161,32 +195,36 @@ const NUMBER_FUNCTION_NODES: NodeDefinition[] = [
       ['outMax', 'Out max', 1],
     ],
   ),
-  numberFunction('math.cos', 'Cosine', 'offset + amplitude × cos(x), x in degrees (like the rotations).', 'Value', [['x', 'X (°)', 0, 1]], WAVE),
-  numberFunction('math.tan', 'Tangent', 'offset + amplitude × tan(x), x in degrees. Near 90° and 270° it is very large (not Infinity).', 'Value', [['x', 'X (°)', 0, 1]], WAVE),
-  numberFunction('math.atan2', 'Atan2', 'The angle of the point (x, y), in degrees, from −180 to 180: 0 along +x, 90 along +y.', 'Angle (°)', [
+  numberFunction('math.cos', 'Powers and trigonometry', 'Cosine', 'offset + amplitude × cos(x), x in degrees (like the rotations).', 'Value', [['x', 'X (°)', 0, 1]], WAVE),
+  numberFunction('math.tan', 'Powers and trigonometry', 'Tangent', 'offset + amplitude × tan(x), x in degrees. Near 90° and 270° it is very large (not Infinity).', 'Value', [['x', 'X (°)', 0, 1]], WAVE),
+  numberFunction('math.atan2', 'Powers and trigonometry', 'Atan2', 'The angle of the point (x, y), in degrees, from −180 to 180: 0 along +x, 90 along +y.', 'Angle (°)', [
     ['y', 'Y', 0],
     ['x', 'X', 1],
   ]),
-  numberFunction('math.pow', 'Power', 'base to the power exponent. A negative base with a fractional exponent gives NaN.', 'Value', [
+  numberFunction('math.pow', 'Powers and trigonometry', 'Power', 'base to the power exponent. A negative base with a fractional exponent gives NaN.', 'Value', [
     ['base', 'Base', 2],
     ['exponent', 'Exponent', 2],
   ]),
-  numberFunction('math.sqrt', 'Square Root', '√x. Below 0 it gives NaN.', '√X', [['x', 'X', 1]]),
-  numberFunction('math.log', 'Logarithm', 'The natural logarithm of x (base e). At 0 it gives −Infinity, below 0 NaN.', 'ln X', [['x', 'X', 1]]),
-  numberFunction('math.exp', 'Exponential', 'e to the power x.', 'eˣ', [['x', 'X', 0]]),
-  numberFunction('math.round', 'Round', 'x to the nearest whole number; halves go up (2.5 → 3, −2.5 → −2).', 'Rounded', [['x', 'X', 0]]),
-  numberFunction('math.floor', 'Floor', 'x down to a whole number (−1.2 → −2).', 'Floor', [['x', 'X', 0]]),
-  numberFunction('math.ceil', 'Ceiling', 'x up to a whole number (−1.2 → −1).', 'Ceiling', [['x', 'X', 0]]),
-  numberFunction('math.mod', 'Modulo', 'The remainder of a ÷ b, with the sign of b, so it wraps angles: −30 mod 360 = 330. With b = 0 it gives NaN.', 'A mod B', [
+  numberFunction('math.sqrt', 'Powers and trigonometry', 'Square Root', '√x. Below 0 it gives NaN.', '√X', [['x', 'X', 1]]),
+  numberFunction('math.log', 'Powers and trigonometry', 'Logarithm', 'The natural logarithm of x (base e). At 0 it gives −Infinity, below 0 NaN.', 'ln X', [['x', 'X', 1]]),
+  numberFunction('math.exp', 'Powers and trigonometry', 'Exponential', 'e to the power x.', 'eˣ', [['x', 'X', 0]]),
+  numberFunction('math.round', 'Arithmetic', 'Round', 'x to the nearest whole number; halves go up (2.5 → 3, −2.5 → −2).', 'Rounded', [['x', 'X', 0]]),
+  numberFunction('math.floor', 'Arithmetic', 'Floor', 'x down to a whole number (−1.2 → −2).', 'Floor', [['x', 'X', 0]]),
+  numberFunction('math.ceil', 'Arithmetic', 'Ceiling', 'x up to a whole number (−1.2 → −1).', 'Ceiling', [['x', 'X', 0]]),
+  numberFunction('math.mod', 'Arithmetic', 'Modulo', 'The remainder of a ÷ b, with the sign of b, so it wraps angles: −30 mod 360 = 330. With b = 0 it gives NaN.', 'A mod B', [
     ['a', 'A', 0],
     ['b', 'B', 360],
   ]),
-  numberFunction('math.degToRad', 'Degrees to Radians', 'x degrees in radians.', 'Radians', [['x', 'Degrees', 0, 1]]),
-  numberFunction('math.radToDeg', 'Radians to Degrees', 'x radians in degrees.', 'Degrees', [['x', 'Radians', 0]]),
+  numberFunction('math.degToRad', 'Powers and trigonometry', 'Degrees to Radians', 'x degrees in radians.', 'Radians', [['x', 'Degrees', 0, 1]]),
+  numberFunction('math.radToDeg', 'Powers and trigonometry', 'Radians to Degrees', 'x radians in degrees.', 'Degrees', [['x', 'Radians', 0]]),
 ];
 
 /** A core math node. */
-const mathNode = (def: Omit<NodeDefinition, 'category' | 'provider'>): NodeDefinition => ({ ...def, category: 'math', provider: 'core' });
+const mathNode = (def: Omit<NodeDefinition, 'category' | 'provider' | 'subcategory'> & { subcategory: MathSubcategory }): NodeDefinition => ({
+  ...def,
+  category: 'math',
+  provider: 'core',
+});
 const VEC3 = (label: string, unit?: string): ParamSpec => ({ kind: 'vector3', label, default: [0, 0, 0], step: 1, live: true, ...(unit ? { unit } : {}) });
 const vec3In = (label: string, optional = true) => ({ type: 'vector3' as const, label, optional });
 const matIn = (label: string) => ({ type: 'matrix4' as const, label, optional: true });
@@ -200,6 +238,7 @@ const VECTOR_MATRIX_NODES: NodeDefinition[] = [
   mathNode({
     type: 'math.vector2',
     label: 'Vector2',
+    subcategory: 'Vectors',
     description: 'A vector from x, y (a point or direction on the marker plane, mm). Connected inputs override the params.',
     inputs: { x: { type: 'number', label: 'X', optional: true }, y: { type: 'number', label: 'Y', optional: true } },
     outputs: { vector: { type: 'vector2', label: 'Vector' } },
@@ -211,6 +250,7 @@ const VECTOR_MATRIX_NODES: NodeDefinition[] = [
   mathNode({
     type: 'math.splitVector2',
     label: 'Split Vector2',
+    subcategory: 'Vectors',
     description: 'The x, y of a vector2.',
     inputs: { vector: { type: 'vector2', label: 'Vector' } },
     outputs: { x: { type: 'number', label: 'X' }, y: { type: 'number', label: 'Y' } },
@@ -219,6 +259,7 @@ const VECTOR_MATRIX_NODES: NodeDefinition[] = [
   mathNode({
     type: 'math.length',
     label: 'Length',
+    subcategory: 'Vectors',
     description: 'The length of a vector. A connected input overrides the param.',
     inputs: { vector: vec3In('Vector') },
     outputs: { value: { type: 'number', label: 'Length' } },
@@ -227,6 +268,7 @@ const VECTOR_MATRIX_NODES: NodeDefinition[] = [
   mathNode({
     type: 'math.normalize',
     label: 'Normalize',
+    subcategory: 'Vectors',
     description: 'The vector scaled to length 1; the zero vector, which has no direction, stays zero. A connected input overrides the param.',
     inputs: { vector: vec3In('Vector') },
     outputs: { vector: { type: 'vector3', label: 'Unit vector' } },
@@ -235,6 +277,7 @@ const VECTOR_MATRIX_NODES: NodeDefinition[] = [
   mathNode({
     type: 'math.dot',
     label: 'Dot Product',
+    subcategory: 'Vectors',
     description: 'a · b. Connected inputs override the params.',
     inputs: { a: vec3In('A'), b: vec3In('B') },
     outputs: { value: { type: 'number', label: 'A · B' } },
@@ -243,6 +286,7 @@ const VECTOR_MATRIX_NODES: NodeDefinition[] = [
   mathNode({
     type: 'math.cross',
     label: 'Cross Product',
+    subcategory: 'Vectors',
     description: 'a × b, perpendicular to both (right-handed: X × Y is Z). Connected inputs override the params.',
     inputs: { a: vec3In('A'), b: vec3In('B') },
     outputs: { vector: { type: 'vector3', label: 'A × B' } },
@@ -251,6 +295,7 @@ const VECTOR_MATRIX_NODES: NodeDefinition[] = [
   mathNode({
     type: 'math.distance',
     label: 'Distance',
+    subcategory: 'Vectors',
     description: 'The distance between two points (mm). Connected inputs override the params.',
     inputs: { a: vec3In('A'), b: vec3In('B') },
     outputs: { value: { type: 'number', label: 'Distance' } },
@@ -259,6 +304,7 @@ const VECTOR_MATRIX_NODES: NodeDefinition[] = [
   mathNode({
     type: 'math.matrix4',
     label: 'Matrix4',
+    subcategory: 'Matrices',
     description:
       'A transform matrix from a position (mm), a rotation (degrees, X then Y then Z) and a uniform scale: T · R · S, the ' +
       'convention models and meshes are placed with. Connected inputs override the params.',
@@ -273,6 +319,7 @@ const VECTOR_MATRIX_NODES: NodeDefinition[] = [
   mathNode({
     type: 'math.decomposeMatrix4',
     label: 'Decompose Matrix4',
+    subcategory: 'Matrices',
     description:
       'The position, rotation (degrees, X then Y then Z), quaternion and scale of a transform matrix. Scale is one ' +
       'number: a matrix with a different scale on each axis, or a shear, loses that, and the parts do not rebuild it ' +
@@ -289,6 +336,7 @@ const VECTOR_MATRIX_NODES: NodeDefinition[] = [
   mathNode({
     type: 'math.matrixFromPose',
     label: 'Matrix from Pose',
+    subcategory: 'Matrices',
     description:
       "A tracked pose as a matrix, to combine with the other matrix nodes: the marker's transform in camera space. " +
       'Without a pose (the marker lost), the identity, and Valid is false.',
@@ -299,6 +347,7 @@ const VECTOR_MATRIX_NODES: NodeDefinition[] = [
   mathNode({
     type: 'math.matrixMultiply',
     label: 'Multiply Matrices',
+    subcategory: 'Matrices',
     description: 'A · B: the transform B, then A. An unwired side is the identity.',
     inputs: { a: matIn('A'), b: matIn('B') },
     outputs: { matrix: { type: 'matrix4', label: 'A · B' } },
@@ -307,6 +356,7 @@ const VECTOR_MATRIX_NODES: NodeDefinition[] = [
   mathNode({
     type: 'math.invert',
     label: 'Invert Matrix',
+    subcategory: 'Matrices',
     description:
       'The inverse transform, e.g. camera space back to marker space. A singular matrix (a zero scale) has none: the ' +
       'identity, and Valid is false.',
@@ -317,6 +367,7 @@ const VECTOR_MATRIX_NODES: NodeDefinition[] = [
   mathNode({
     type: 'math.transformPoint',
     label: 'Transform Point',
+    subcategory: 'Matrices',
     description:
       'A point moved by a matrix (divided by w), e.g. a point on the marker into camera space with Matrix from Pose. ' +
       'An unwired matrix is the identity. A connected point overrides the param. A projective matrix that sends the ' +
@@ -373,7 +424,7 @@ export const CORE_NODES: NodeDefinition[] = [
   {
     type: 'page.event',
     label: 'Page Event',
-    category: 'source',
+    category: 'ui',
     provider: 'core',
     description:
       'An event from the page that holds the graph. DOM: a CustomEvent of this Name that reaches window (dispatched on window, or bubbling from the stage). ' +
@@ -391,7 +442,7 @@ export const CORE_NODES: NodeDefinition[] = [
   {
     type: 'ui.button',
     label: 'Button',
-    category: 'source',
+    category: 'ui',
     provider: 'core',
     description:
       'A button that fires onClick. Element id: bind to a <button> or <input type="button"> of the page; empty, or naming nothing, draws one with this Label in ' +
@@ -414,7 +465,7 @@ export const CORE_NODES: NodeDefinition[] = [
   {
     type: 'ui.toggle',
     label: 'Switch',
-    category: 'source',
+    category: 'ui',
     provider: 'core',
     description:
       'A checkbox: Value is whether it is checked, and onChange fires on each change. Element id: bind to an <input type="checkbox"> of the page (its own ' +
@@ -438,7 +489,7 @@ export const CORE_NODES: NodeDefinition[] = [
   {
     type: 'ui.slider',
     label: 'Slider',
-    category: 'source',
+    category: 'ui',
     provider: 'core',
     description:
       'A slider: Value is its number, clamped to Min and Max, and onChange fires on each change. Element id: bind to an <input type="range"> or ' +
@@ -465,7 +516,7 @@ export const CORE_NODES: NodeDefinition[] = [
   {
     type: 'ui.colorPicker',
     label: 'Colour Picker',
-    category: 'source',
+    category: 'ui',
     provider: 'core',
     description:
       'A colour: Value is [r, g, b, a], 0–1, and onChange fires on each change. Element id: bind to an <input type="color"> of the page (its own value is ' +
@@ -489,7 +540,7 @@ export const CORE_NODES: NodeDefinition[] = [
   {
     type: 'ui.select',
     label: 'Choice',
-    category: 'source',
+    category: 'ui',
     provider: 'core',
     description:
       'A choice: Value is the index of the selected option (0 for the first), and onChange fires on each change. Element id: bind to a <select> of the ' +
@@ -1005,6 +1056,7 @@ export const CORE_NODES: NodeDefinition[] = [
     type: 'math.number',
     label: 'Number',
     category: 'math',
+    subcategory: 'Values and time',
     provider: 'core',
     description: 'A constant number.',
     inputs: {},
@@ -1015,6 +1067,7 @@ export const CORE_NODES: NodeDefinition[] = [
     type: 'math.vector3',
     label: 'Vector3',
     category: 'math',
+    subcategory: 'Vectors',
     provider: 'core',
     description: 'A vector from x, y, z (marker space: mm, +Z up). Connected inputs override the params.',
     inputs: {
@@ -1033,6 +1086,7 @@ export const CORE_NODES: NodeDefinition[] = [
     type: 'math.splitVector3',
     label: 'Split Vector3',
     category: 'math',
+    subcategory: 'Vectors',
     provider: 'core',
     description: 'The x, y, z of a vector.',
     inputs: { vector: { type: 'vector3', label: 'Vector' } },
@@ -1047,6 +1101,7 @@ export const CORE_NODES: NodeDefinition[] = [
     type: 'math.addVector3',
     label: 'Add Vector3',
     category: 'math',
+    subcategory: 'Vectors',
     provider: 'core',
     description: 'a + b, component by component. Connected inputs override the params.',
     inputs: { a: { type: 'vector3', label: 'A', optional: true }, b: { type: 'vector3', label: 'B', optional: true } },
@@ -1060,6 +1115,7 @@ export const CORE_NODES: NodeDefinition[] = [
     type: 'math.scaleVector3',
     label: 'Scale Vector3',
     category: 'math',
+    subcategory: 'Vectors',
     provider: 'core',
     description: 'vector × factor. Connected inputs override the params.',
     inputs: { vector: { type: 'vector3', label: 'Vector', optional: true }, factor: { type: 'number', label: 'Factor', optional: true } },
@@ -1074,6 +1130,7 @@ export const CORE_NODES: NodeDefinition[] = [
     type: 'math.add',
     label: 'Add',
     category: 'math',
+    subcategory: 'Arithmetic',
     provider: 'core',
     description: 'a + b. Connected inputs override the params.',
     inputs: { a: { type: 'number', label: 'A', optional: true }, b: { type: 'number', label: 'B', optional: true } },
@@ -1087,6 +1144,7 @@ export const CORE_NODES: NodeDefinition[] = [
     type: 'math.multiply',
     label: 'Multiply',
     category: 'math',
+    subcategory: 'Arithmetic',
     provider: 'core',
     description: 'a × b. Connected inputs override the params.',
     inputs: { a: { type: 'number', label: 'A', optional: true }, b: { type: 'number', label: 'B', optional: true } },
@@ -1100,6 +1158,7 @@ export const CORE_NODES: NodeDefinition[] = [
     type: 'math.sin',
     label: 'Sine',
     category: 'math',
+    subcategory: 'Powers and trigonometry',
     provider: 'core',
     description: 'offset + amplitude × sin(x), x in degrees (like the rotations). A connected x overrides the param.',
     inputs: { x: { type: 'number', label: 'X (°)', optional: true } },
@@ -1115,6 +1174,7 @@ export const CORE_NODES: NodeDefinition[] = [
     type: 'math.time',
     label: 'Time',
     category: 'math',
+    subcategory: 'Values and time',
     provider: 'core',
     description:
       'Seconds since the first frame (after every node is ready), counted at Speed. With Multiply and Sine, it animates. Delta is the time since ' +
@@ -1127,6 +1187,7 @@ export const CORE_NODES: NodeDefinition[] = [
     type: 'math.expression',
     label: 'Expression',
     category: 'math',
+    subcategory: 'Values and time',
     provider: 'core',
     description:
       'A number from a formula, e.g. 40 + 30 * sin(t * 180). Variables a, b, c, d (params, or their inputs) and t ' +
@@ -1278,7 +1339,7 @@ export const CORE_NODES: NodeDefinition[] = [
   {
     type: 'script.lite',
     label: 'Script',
-    category: 'logic',
+    category: 'script',
     provider: 'core',
     description:
       'JavaScript whose header comment declares its inputs (in name socket d=… min=… max=…), outputs (out name socket), ' +
@@ -1303,7 +1364,7 @@ export const CORE_NODES: NodeDefinition[] = [
   {
     type: 'three.script',
     label: 'three.js Script',
-    category: 'scene',
+    category: 'script',
     provider: 'Three.js',
     engine: 'three',
     description:
@@ -1339,7 +1400,7 @@ export const CORE_NODES: NodeDefinition[] = [
   {
     type: 'three.renderScript',
     label: 'three.js Render Script',
-    category: 'output',
+    category: 'script',
     provider: 'Three.js',
     engine: 'three',
     description:

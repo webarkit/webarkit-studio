@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Client } from '@modelcontextprotocol/client';
 import { GRAPH_VERSION } from '../../src/core/graph';
+import { CATEGORY_ORDER } from '../../src/editor/node-search';
 import plugin from '../../plugins/jsartoolkit-nft';
 import { call, connectStudio } from '../helpers/mcp-client';
 
@@ -47,6 +48,23 @@ describe('catalog_list', () => {
     expect(math.value.nodes.some((n: { type: string }) => n.type.startsWith('color.'))).toBe(false);
     const byType = (await call(client, 'catalog_list', { types: ['math.add'] })) as { value: any };
     expect(byType.value.nodes.map((n: { type: string }) => n.type)).toEqual(['math.add']);
+  });
+});
+
+describe('catalog_list: the ui and script categories (#197)', () => {
+  it('the category parameter names every category of CATEGORY_ORDER, macro included (#197)', async () => {
+    const { tools } = await client.listTools();
+    const schema = tools.find((t) => t.name === 'catalog_list')!.inputSchema as { properties: Record<string, { description?: string }> };
+    const description = schema.properties.category.description ?? '';
+    // Control: the description is read, and already names the older categories.
+    expect(description).toMatch(/\bsource\b/);
+    const missing = CATEGORY_ORDER.filter((category) => !new RegExp(`\\b${category}\\b`).test(description));
+    expect(missing).toEqual([]);
+  });
+
+  it('with category ui, returns page.event and the five ui.* nodes (#197)', async () => {
+    const { value } = (await call(client, 'catalog_list', { category: 'ui' })) as { value: any };
+    expect(value.nodes.map((n: { type: string }) => n.type).sort()).toEqual(['page.event', 'ui.button', 'ui.colorPicker', 'ui.select', 'ui.slider', 'ui.toggle']);
   });
 });
 

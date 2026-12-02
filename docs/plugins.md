@@ -65,6 +65,12 @@ through the scene objects, materials, textures and geometries it feeds. Plain da
 no engine. A plugin renderer that declares no engine leaves its scenes unconcerned. `validatePlugin()` refuses any other
 value. An unfinished graph (an autosave, an import still being built) is not checked, so the user can change the renderer.
 
+A node may set `subcategory` (types package 1.10.0, #197): a label for a subgroup inside its category's group in the
+palette, as the built-in math nodes do (`Arithmetic`, `Vectors`…). It is optional, catalog metadata only, never saved
+in a document. A node without it shows in its category's group as before, above the group's subgroups; a label the
+core does not use makes a subgroup of its own, after the core's. The categories are the ones `NodeCategory` lists,
+including `ui` (page controls and events) and `script` (the nodes that run code) since #197.
+
 ## Registering it
 
 List the plugin in [`webarkit-studio.config.ts`](../webarkit-studio.config.ts), under its id,
@@ -265,10 +271,10 @@ It is **not published yet**, because the API is still gaining optional fields. A
 repository installs a tarball:
 
 ```bash
-# In this repository, after npm install: writes webarkit-studio-plugin-api-1.9.0.tgz into the plugin's folder.
+# In this repository, after npm install: writes webarkit-studio-plugin-api-1.10.0.tgz into the plugin's folder.
 npm pack -w @webarkit/studio-plugin-api --pack-destination ../my-plugin
 # In the plugin:
-npm install -D ./webarkit-studio-plugin-api-1.9.0.tgz
+npm install -D ./webarkit-studio-plugin-api-1.10.0.tgz
 ```
 
 `npm pack` generates the types first, so it needs scripts enabled: with `--ignore-scripts` it packs

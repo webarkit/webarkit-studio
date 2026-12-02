@@ -22,7 +22,7 @@ const head = (...lines: string[]) => `/*\n${lines.join('\n')}\n*/\n`;
 describe('script.lite (#35)', () => {
   it('is registered, and the catalog entry has the script and file params', () => {
     expect(NODE_REGISTRY['script.lite']).toBe(scriptLite);
-    expect(NODE_CATALOG['script.lite']).toMatchObject({ provider: 'core', category: 'logic', inputs: {}, outputs: {} });
+    expect(NODE_CATALOG['script.lite']).toMatchObject({ provider: 'core', category: 'script', inputs: {}, outputs: {} });
     expect(Object.keys(NODE_CATALOG['script.lite'].params)).toEqual(['script', 'file']);
   });
 

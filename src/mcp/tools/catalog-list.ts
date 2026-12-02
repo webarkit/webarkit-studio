@@ -13,7 +13,13 @@ export const catalogList = defineTool({
     'with their socket types (multiple = several connections, optional = may stay unconnected), params with kind, default ' +
     'and live (applied without a restart). Also the graph format version and the loaded plugins, to put in a graph.',
   inputSchema: z.object({
-    category: z.string().optional().describe('Only this category (source, tracking, filter, renderer, scene, geometry, output, math, color, logic, action, debug).'),
+    category: z
+      .string()
+      .optional()
+      .describe(
+        'Only this category (source, tracking, filter, renderer, scene, geometry, output, math, color, ui, logic, action, script, debug, ' +
+          'macro: the macro node, whose ports come from its definition).',
+      ),
     types: z.array(z.string()).optional().describe('Only these node types.'),
   }),
   run({ category, types }) {

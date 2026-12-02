@@ -563,6 +563,30 @@ test.describe('narrow layout at 390 × 844 (#182)', () => {
     await expect.poll(() => page.locator('.studio-node').count()).toBeGreaterThan(before);
     await expect.poll(() => active(page)).toBe(GRAPH_TAB);
   });
+
+  test('after an add from a math subgroup by keyboard, the focus is on the Graph tab (#197, #199)', async ({ page }) => {
+    const before = await markNodes(page);
+    await intoNodes(page);
+    const math = page.locator('#palette details[data-group="math"]');
+    await math.locator(':scope > summary').focus();
+    await page.keyboard.press('Enter');
+    await expect(math).toHaveAttribute('open', '');
+    // A subgroup's summary is a native Tab stop: the next one after math's, which has no loose nodes.
+    await page.keyboard.press('Tab');
+    await expect(math.locator('details.palette-subgroup[data-subgroup="Values and time"] > summary')).toBeFocused();
+    const arithmetic = math.locator('details.palette-subgroup[data-subgroup="Arithmetic"]');
+    await expect(arithmetic).toHaveCount(1);
+    await arithmetic.locator(':scope > summary').focus();
+    await page.keyboard.press('Enter');
+    await expect(arithmetic).toHaveAttribute('open', '');
+    const lerp = arithmetic.locator('button', { hasText: /^Lerp/ });
+    await expect(lerp).toBeVisible();
+    await lerp.focus();
+    await page.keyboard.press('Enter');
+    await expectShown(page, 'graph');
+    await expect.poll(() => page.locator('.studio-node').count()).toBe(before + 1);
+    await expect.poll(() => active(page)).toBe(GRAPH_TAB);
+  });
 });
 
 test.describe('desktop layout at 1280 × 720 (#198)', () => {
