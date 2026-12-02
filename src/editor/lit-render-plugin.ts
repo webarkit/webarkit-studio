@@ -42,7 +42,7 @@ export type RenderSignal =
   | AreaRenderSignal<'node', { payload: StudioNode }>
   | AreaRenderSignal<'connection', { payload: StudioConnection; start?: Position; end?: Position }>
   | AreaRenderSignal<'socket', { payload: unknown; nodeId: string; side: Side; key: string }>
-  | AreaRenderSignal<'contextmenu', { items: MenuItem[]; onHide(): void; searchBar?: boolean }>
+  | AreaRenderSignal<'contextmenu', { items: MenuItem[]; onHide(): void; searchBar?: boolean; focusList?: boolean }>
   | AreaRenderSignal<'minimap', Omit<MinimapData, 'element'> & { start(): { x: number; y: number; k: number } }>
   | { type: 'unmount'; data: { element: HTMLElement } };
 
@@ -52,6 +52,11 @@ export interface LitRenderOptions {
   onRemoveConnection: (connection: StudioConnection) => void;
   /** Filters context menu items for the search bar. */
   searchMenu: MenuSearch;
+  /**
+   * Where a context menu that opens now puts the focus (#193): its search field (the default), or its list. The
+   * context-menu plugin's render signal carries only the items, the search bar and onHide, so the editor answers here.
+   */
+  menuFocus?: () => 'search' | 'list';
   /** A script node's Edit and Import (#35). */
   script: ScriptHandlers;
 }
@@ -79,7 +84,7 @@ export class LitRenderPlugin extends Scope<never, [RenderSignal]> {
       else if (context.type === 'render' && !context.data.filled) {
         if (context.data.type === 'node') this.renderNode(context.data as NodeRender);
         else if (context.data.type === 'connection') this.renderConnection(context.data as ConnectionRender);
-        else if (context.data.type === 'contextmenu') renderContextMenu(context.data as ContextMenuData, this.opts.searchMenu);
+        else if (context.data.type === 'contextmenu') this.renderMenu(context.data as ContextMenuData);
         else if (context.data.type === 'minimap') renderMinimap(context.data as MinimapData);
         // Socket elements are drawn as part of their node; acknowledging them with
         // `rendered` lets DOMSocketPosition measure them (connections need this).
@@ -89,6 +94,11 @@ export class LitRenderPlugin extends Scope<never, [RenderSignal]> {
       }
       return context;
     });
+  }
+
+  /** A context menu, with the focus the editor asks for (#193). */
+  private renderMenu(data: ContextMenuData) {
+    renderContextMenu({ ...data, focusList: this.opts.menuFocus?.() === 'list' }, this.opts.searchMenu);
   }
 
   setParent(scope: Scope<RenderSignal>): void {

@@ -691,3 +691,279 @@ test.describe('desktop layout at 1500 × 950 (#182)', () => {
     expect(Math.abs(palette.width + editor.width + preview.width - 1500)).toBeLessThanOrEqual(1);
   });
 });
+
+// #193: on a touch screen a socket is hit from 36 × 24 px around its dot (`@media (pointer: coarse)` in studio.css);
+// the dot itself, and a mouse, see no change.
+
+/** Time and Negate, unwired: small enough that the fit at load draws them at zoom 1 (its cap) at 390 px. */
+const TOUCH_GRAPH = {
+  format: 'webarkit-studio/graph',
+  version: 6,
+  name: 'touch-sockets',
+  nodes: [
+    { id: 't', type: 'math.time', params: {}, position: { x: 0, y: 0 } },
+    { id: 'n1', type: 'math.negate', params: {}, position: { x: 40, y: 250 } },
+  ],
+  edges: [],
+};
+type Point = { x: number; y: number };
+type SavedDoc = {
+  name?: string;
+  nodes: Array<{ id: string; type: string }>;
+  edges: Array<{ id: string; from: { node: string; port: string }; to: { node: string; port: string } }>;
+};
+const savedDoc = (page: Page): Promise<SavedDoc> => page.evaluate(() => JSON.parse(localStorage.getItem('webarkit-studio:autosave')!));
+const titledNode = (page: Page, title: string) => page.locator(`.studio-node:has(.title span:text-is("${title}"))`);
+const socketOf = (page: Page, title: string, side: 'input' | 'output', key: string) =>
+  titledNode(page, title).locator(`.socket[data-side=${side}][data-key=${key}]`);
+/** The off-centre distance: outside the dot's 8 px radius (16 px across, border included), inside the area's 18 px half-width. */
+const BESIDE = 14;
+const TIME_TO_NEGATE = [{ id: expect.any(String), from: { node: 't', port: 'seconds' }, to: { node: 'n1', port: 'x' } }];
+
+async function openTouchGraph(page: Page) {
+  await openStudio(page);
+  await page.setInputFiles('#file-import', { name: 'graph.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(TOUCH_GRAPH)) });
+  await expect(page.locator('.studio-node')).toHaveCount(2);
+  await expect(titledNode(page, 'Negate')).toHaveCount(1);
+  await expect.poll(async () => (await savedDoc(page))?.name ?? null).toBe('touch-sockets');
+  await expect.poll(async () => (await savedDoc(page))?.nodes?.length).toBe(2);
+}
+
+/** A socket's dot, measured before any pointer reaches it (`:hover` scales it): its centre and its drawn width. */
+async function dot(locator: Locator): Promise<Point & { width: number }> {
+  const b = await box(locator);
+  expect(Math.abs(b.width - b.height), 'the dot is round').toBeLessThanOrEqual(0.5);
+  return { x: b.x + b.width / 2, y: b.y + b.height / 2, width: b.width };
+}
+
+/**
+ * The dot is 16 graph units across, border included (`* { box-sizing: border-box }`), and the fit at load sets the
+ * zoom (at most 1). `BESIDE` px must lie between the dot's edge and the area's edge at the zoom drawn, or the touch
+ * test proves nothing: check it.
+ */
+function expectBesideBetween(d: { width: number }) {
+  expect(d.width / 2, `${BESIDE} px is outside the dot (drawn ${d.width} px across)`).toBeLessThan(BESIDE - 1);
+  expect((d.width / DOT) * 18, `${BESIDE} px is inside the 36 px area at this zoom (dot ${d.width} px)`).toBeGreaterThan(BESIDE + 1);
+}
+/** The dot's size in graph units, border included. */
+const DOT = 16;
+
+/** A point on the empty canvas: inside the editor, on no node, wire, minimap or menu, and away from every node. */
+async function emptyCanvasPoint(page: Page): Promise<Point> {
+  const at = await page.evaluate(() => {
+    const editor = document.querySelector('#editor')!.getBoundingClientRect();
+    for (let fy = 0.9; fy > 0.1; fy -= 0.05) {
+      for (let fx = 0.1; fx < 0.9; fx += 0.05) {
+        const x = Math.round(editor.left + editor.width * fx);
+        const y = Math.round(editor.top + editor.height * fy);
+        const hits = document.elementsFromPoint(x, y);
+        if (!hits.length || !document.querySelector('#editor')!.contains(hits[0])) continue;
+        if (hits.some((el) => el.closest('.studio-node, .minimap, svg.connection, .context-menu'))) continue;
+        const near = [...document.querySelectorAll('.studio-node')].some((n) => {
+          const r = n.getBoundingClientRect();
+          return x > r.left - 40 && x < r.right + 40 && y > r.top - 40 && y < r.bottom + 40;
+        });
+        if (!near) return { x, y };
+      }
+    }
+    return null;
+  });
+  expect(at, 'an empty point on the canvas').not.toBeNull();
+  return at!;
+}
+
+/**
+ * A finger drag: real touch events through CDP (Playwright's touchscreen only taps), which Chromium turns into
+ * pointer events with `pointerType: 'touch'`. Never mouse events: a touch test that passes with a mouse proves
+ * nothing about a finger.
+ */
+async function touchDrag(page: Page, from: Point, to: Point, steps = 10) {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: from.x, y: from.y }] });
+  for (let i = 1; i <= steps; i++) {
+    const t = i / steps;
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t }] });
+  }
+  // The finger rests before it lifts. Observed, cause unknown: lifted on its last move, the next CDP tap, on a menu
+  // entry, gives touchstart, pointerdown, pointerup and touchend but no mousedown or click, so nothing is picked; no
+  // pointercancel and no scroll, and waiting 1.5 s before the tap does not help. Resting 150 ms first, it clicks.
+  await page.waitForTimeout(150);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: to.x, y: to.y }] });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await cdp.detach();
+}
+
+/** A finger tap through CDP. */
+async function touchTap(page: Page, at: Point) {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: at.x, y: at.y }] });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await cdp.detach();
+}
+
+/** Records the pointer events the page sees (capture phase on window), to tell a touch that never arrives from a miss. */
+async function recordPointers(page: Page) {
+  await page.evaluate(() => {
+    const log: string[] = [];
+    (window as unknown as { __pointers: string[] }).__pointers = log;
+    for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']) {
+      window.addEventListener(
+        type,
+        (e) => {
+          const ev = e as PointerEvent;
+          const el = ev.target as Element;
+          log.push(`${type}:${ev.pointerType}:${el.classList?.contains('socket') ? 'socket' : el.tagName?.toLowerCase()}`);
+        },
+        true,
+      );
+    }
+  });
+}
+const pointers = (page: Page) => page.evaluate(() => (window as unknown as { __pointers: string[] }).__pointers);
+
+test.describe('touch at 390 × 844: the socket hit area (#193)', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  test.beforeEach(async ({ page }) => {
+    // The premise: a context without coarse pointers would fail every check below for the wrong reason.
+    await page.goto('/index.html');
+    expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches), 'the page sees a coarse pointer').toBe(true);
+    await openTouchGraph(page);
+    await expectShown(page, 'graph');
+  });
+
+  test('the control: a touch drag from dot centre to dot centre makes the wire, with touch pointer events (#193)', async ({ page }) => {
+    const from = await dot(socketOf(page, 'Time', 'output', 'seconds'));
+    const to = await dot(socketOf(page, 'Negate', 'input', 'x'));
+    await recordPointers(page);
+    await touchDrag(page, from, to);
+    const seen = await pointers(page);
+    console.log(`pointer events of the control drag: ${seen.join(', ')}`);
+    expect(seen[0], 'the press is a touch on the socket').toBe('pointerdown:touch:socket');
+    expect(seen.some((e) => e.startsWith('pointermove:touch')), 'the moves are touch pointer moves').toBe(true);
+    expect(seen.some((e) => e.startsWith('pointerup:touch')), 'the release is a touch pointerup').toBe(true);
+    expect(seen.some((e) => e.startsWith('pointercancel')), 'the browser did not take the touch as a pan').toBe(false);
+    await expect.poll(async () => (await savedDoc(page)).edges).toEqual(TIME_TO_NEGATE);
+  });
+
+  test('a touch drag from 14 px beside an output dot to 14 px beside an input dot makes the wire (#193)', async ({ page }) => {
+    const out = await dot(socketOf(page, 'Time', 'output', 'seconds'));
+    const inp = await dot(socketOf(page, 'Negate', 'input', 'x'));
+    expectBesideBetween(out);
+    expectBesideBetween(inp);
+    const editor = await box(page.locator('#editor'));
+    const from = { x: out.x + BESIDE, y: out.y };
+    const to = { x: inp.x - BESIDE, y: inp.y };
+    for (const p of [from, to]) expect(inside({ ...p, width: 0, height: 0 }, editor), 'the point is in the Graph tab').toBe(true);
+    await touchDrag(page, from, to);
+    await expect.poll(async () => (await savedDoc(page)).edges).toEqual(TIME_TO_NEGATE);
+  });
+
+  test('the hit area paints nothing and changes no layout (#193)', async ({ page }) => {
+    const socketEl = socketOf(page, 'Time', 'output', 'seconds');
+    const area = await socketEl.evaluate((el) => {
+      const s = getComputedStyle(el, '::before');
+      return { content: s.content, background: s.backgroundColor, image: s.backgroundImage, width: s.width, height: s.height, border: s.borderTopWidth, shadow: s.boxShadow };
+    });
+    expect(area).toEqual({ content: '""', background: 'rgba(0, 0, 0, 0)', image: 'none', width: '36px', height: '24px', border: '0px', shadow: 'none' });
+    // The dot and the node keep their sizes: the area is out of flow.
+    const sizes = await socketEl.evaluate((el) => ({
+      w: (el as HTMLElement).offsetWidth,
+      h: (el as HTMLElement).offsetHeight,
+      node: (el.closest('.studio-node') as HTMLElement).offsetWidth,
+    }));
+    expect(sizes).toEqual({ w: 16, h: 16, node: 230 }); // border-box: 16 px with the border
+  });
+
+  test('a touch drop on the empty canvas opens the drop menu inside the window; a tap adds the node, and the Graph tab stays (#193)', async ({ page }) => {
+    const before = await savedDoc(page);
+    const from = await dot(socketOf(page, 'Time', 'output', 'seconds'));
+    const at = await emptyCanvasPoint(page);
+    await touchDrag(page, from, at);
+    const menu = page.locator('.context-menu');
+    await expect(menu).toBeVisible();
+    const view = await page.evaluate(() => ({ x: 0, y: 0, width: innerWidth, height: innerHeight }));
+    const menuBox = await box(menu);
+    expect(inside(menuBox, view), 'the menu fits the window').toBe(true);
+    // On touch the list has the focus, not the search field: no on-screen keyboard over the list.
+    await expect(menu.locator('input[type=search]')).toHaveCount(1); // the control: there is a search field to focus
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))); // past the frame a search field would take the focus in
+    expect(await page.evaluate(() => document.activeElement?.matches('.context-menu input[type=search]') ?? false), 'the search field is not focused').toBe(false);
+
+    // Tap the first entry fully shown in the menu and in the window: no scroll, no mouse.
+    const items = menu.locator('.item');
+    const count = await items.count();
+    let target: { box: Box; label: string } | null = null;
+    for (let i = 0; i < count && !target; i++) {
+      const b = await items.nth(i).boundingBox();
+      if (b && inside(b, menuBox) && inside(b, view)) {
+        const label = await items.nth(i).evaluate((el) =>
+          Array.from(el.childNodes).filter((n) => n.nodeType === Node.TEXT_NODE).map((n) => n.textContent).join('').trim(),
+        );
+        target = { box: b, label };
+      }
+    }
+    expect(target, 'an entry in view').not.toBeNull();
+    const [label, port] = target!.label.split(' · ');
+    expect(port, `"${target!.label}" names a port`).toBeTruthy();
+    await touchTap(page, { x: target!.box.x + target!.box.width / 2, y: target!.box.y + target!.box.height / 2 });
+    await expect(menu).toBeHidden();
+    await expect.poll(async () => (await savedDoc(page)).nodes.length).toBe(before.nodes.length + 1);
+    await expect.poll(async () => (await savedDoc(page)).edges.length).toBe(before.edges.length + 1);
+    expect((await savedDoc(page)).edges[0].from).toEqual({ node: 't', port: 'seconds' });
+    expect(await titledNode(page, label).count(), `a ${label} node is added`).toBeGreaterThanOrEqual(1);
+
+    await expect(tab(page, 'graph')).toHaveAttribute('aria-selected', 'true');
+    expect(await page.evaluate(() => document.getElementById('panel-nodes')!.contains(document.activeElement)), 'the focus is not in Nodes').toBe(false);
+  });
+
+  test('a tap on an output, then a tap on the empty canvas, opens the drop menu and it stays open (#193)', async ({ page }) => {
+    const from = await dot(socketOf(page, 'Time', 'output', 'seconds'));
+    const at = await emptyCanvasPoint(page);
+    await touchTap(page, from);
+    await expect(page.locator('svg.connection path.pseudo')).toHaveCount(1); // the wire follows the finger
+    await touchTap(page, at);
+    const menu = page.locator('.context-menu');
+    await expect(menu).toBeVisible();
+    // A fixed wait, not a poll: the menu closing is what this checks against, so it needs some time to happen in. A
+    // tap's compatibility mousedown and focus changes come after the touch.
+    await page.waitForTimeout(300);
+    await expect(menu).toBeVisible();
+    const focus = await page.evaluate(() => {
+      const el = document.activeElement;
+      return { inMenu: !!el?.closest('.context-menu'), onSearch: !!el?.matches('.context-menu input[type=search]') };
+    });
+    expect(focus, 'the focus is in the menu, not on its search field').toEqual({ inMenu: true, onSearch: false });
+  });
+});
+
+test.describe("a mouse at the suite's viewport: no socket hit area (#193)", () => {
+  test.beforeEach(async ({ page }) => {
+    await page.goto('/index.html');
+    expect(await page.evaluate(() => matchMedia('(pointer: fine)').matches), 'the page sees a fine pointer').toBe(true);
+    await openTouchGraph(page);
+  });
+
+  test('a socket has no ::before (#193)', async ({ page }) => {
+    const content = await socketOf(page, 'Time', 'output', 'seconds').evaluate((el) => getComputedStyle(el, '::before').content);
+    expect(content).toBe('none');
+  });
+
+  // A pin, not a RED check: it passes with or without the coarse-pointer rule. The guard is the ::before test above.
+  test('a mouse drag that ends 14 px beside an input dot makes no wire, as before (#193)', async ({ page }) => {
+    const out = await dot(socketOf(page, 'Time', 'output', 'seconds'));
+    const inp = await dot(socketOf(page, 'Negate', 'input', 'x'));
+    // 14 graph units, as on touch, whatever the zoom the fit gave.
+    const beside = (BESIDE * inp.width) / DOT;
+    await page.mouse.move(out.x, out.y);
+    await page.mouse.down();
+    await page.mouse.move((out.x + inp.x) / 2, (out.y + inp.y) / 2, { steps: 5 });
+    await page.mouse.move(inp.x - beside, inp.y, { steps: 5 });
+    await page.mouse.up();
+    await expect(page.locator('svg.connection path.pseudo')).toHaveCount(0); // the drop landed
+    // Beside the dot is the empty canvas: the drop menu opens, the positive signal that the drop was handled.
+    await expect(page.locator('.context-menu')).toBeVisible();
+    await page.keyboard.press('Escape');
+    expect((await savedDoc(page)).edges).toEqual([]);
+  });
+});

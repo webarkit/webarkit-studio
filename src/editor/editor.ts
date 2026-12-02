@@ -5,7 +5,7 @@
 import { getUID, NodeEditor } from 'rete';
 import { AreaExtensions, AreaPlugin, Drag, type Area2D } from 'rete-area-plugin';
 import { boxFrom, nodesInBox, type NodeRect } from './box-select';
-import { ClassicFlow, ConnectionPlugin } from 'rete-connection-plugin';
+import { ClassicFlow, ConnectionPlugin, type SocketData } from 'rete-connection-plugin';
 import { ContextMenuPlugin } from 'rete-context-menu-plugin';
 import { HistoryPlugin, Presets as HistoryPresets, type HistoryActions } from 'rete-history-plugin';
 import { MinimapPlugin } from 'rete-minimap-plugin';
@@ -21,6 +21,7 @@ import type { MenuItem } from './context-menu';
 import { mergeNameEdit, mergeParamEdit, NameEditAction, ParamEditAction, sameParamValue, ValueAction } from './history';
 import { LitRenderPlugin, type RenderSignal } from './lit-render-plugin';
 import { addable, searchNodes } from './node-search';
+import { compatibleEntries, type CompatibleEntry } from './compatible-nodes';
 import { StudioConnection, StudioNode, type Schemes, type TypedSocket } from './studio-node';
 
 type AreaExtra = Area2D<Schemes> | RenderSignal;
@@ -298,6 +299,18 @@ export async function createStudioEditor(container: HTMLElement, events: StudioE
     lastParamEdit = action;
   }
 
+  /**
+   * A wire dropped on the empty canvas (#193), between the drop and the menu's items(): the socket it came from and the
+   * drop point in area coordinates. items('root') takes it and clears it at once.
+   */
+  type PendingDrop = { initial: SocketData; at: { x: number; y: number }; touch: boolean };
+  let pendingDrop: PendingDrop | null = null;
+  /**
+   * Whether the menu items() just built is a dropped wire's, opened by touch: set by items(), read and cleared by
+   * menuFocus when that menu renders, so it never depends on when the emit that opened it settles.
+   */
+  let dropMenuTouch = false;
+
   const renderer = new LitRenderPlugin({
     onParamChange: (node, key, value: ParamValue) => editParam(node.id, key, value),
     onRemoveNode: (node) => removeNode(node.id),
@@ -306,10 +319,24 @@ export async function createStudioEditor(container: HTMLElement, events: StudioE
       edit: (node) => events.onEditScript?.(node),
       apply: (node, text, file) => void serial(async () => void (await applyScript(node.id, text, file))),
     },
+    // The search ranks node types; a type with several entries (a dropped wire's menu, one per port, #193) keeps them
+    // together, in their order.
     searchMenu: (query, items) => {
-      const byType = new Map(items.map((item) => [item.key, item]));
+      const byType = new Map<string, MenuItem[]>();
+      for (const item of items) {
+        const type = item.type ?? item.key;
+        const same = byType.get(type);
+        if (same) same.push(item);
+        else byType.set(type, [item]);
+      }
       const defs = searchNodes(query, Object.values(NODE_CATALOG).filter((d) => byType.has(d.type)));
-      return defs.map((d) => byType.get(d.type)!);
+      return defs.flatMap((d) => byType.get(d.type)!);
+    },
+    // A dropped wire's menu opened by touch focuses its list: the search field would raise the on-screen keyboard (#193).
+    menuFocus: () => {
+      const touch = dropMenuTouch;
+      dropMenuTouch = false;
+      return touch ? 'list' : 'search';
     },
   });
 
@@ -324,12 +351,21 @@ export async function createStudioEditor(container: HTMLElement, events: StudioE
   // Right-click: the canvas lists every node type (with search), a node or a wire offers Delete.
   const contextMenu = new ContextMenuPlugin<Schemes>({
     items(context) {
+      dropMenuTouch = false;
       if (context === 'root') {
+        // A wire dropped on the canvas (#193): the ports it can wire to. Taken once, so the next right-click lists all.
+        const drop = pendingDrop;
+        pendingDrop = null;
+        if (drop) {
+          dropMenuTouch = drop.touch;
+          return { searchBar: true, list: dropItems(drop) };
+        }
         // Where the menu opened: the node goes there, not where the pointer is when an item is picked.
         const at = { ...area.area.pointer };
         const list: MenuItem[] = searchNodes('', Object.values(NODE_CATALOG).filter(addable)).map((def) => ({
           label: def.label,
           key: def.type,
+          type: def.type,
           detail: def.provider !== 'core' ? `${def.category} · ${def.provider}` : def.category,
           title: def.description,
           handler: () => void addNode(def.type, at),
@@ -444,7 +480,10 @@ export async function createStudioEditor(container: HTMLElement, events: StudioE
    * "pressed" (rete-area-plugin 2.3.2, accumulateOnCtrl).
    */
   let lastPointer: { add: boolean; inEditor: boolean } | null = null;
+  /** The target of the last pointerdown: a dropped wire's menu tells a detached wire by it (#193, `detached`). */
+  let pressTarget: EventTarget | null = null;
   const onPointerDownCapture = (e: PointerEvent) => {
+    pressTarget = e.target;
     lastPointer = { add: e.ctrlKey || e.metaKey || e.shiftKey, inEditor: e.target instanceof Node && container.contains(e.target) };
   };
   document.addEventListener('pointerdown', onPointerDownCapture, true);
@@ -676,6 +715,99 @@ export async function createStudioEditor(container: HTMLElement, events: StudioE
     // From the client position (area.pointer is stale after Arrange or Zoom to fit).
     const at = pointer ? { x: pointer.x - box.left, y: pointer.y - box.top } : { x: box.width / 2 - 115, y: box.height / 2 - 80 };
     return { x: (at.x - x) / k, y: (at.y - y) / k };
+  }
+
+  // ---------------------------------------------------- a wire dropped on the canvas (#193)
+  /**
+   * Whether the wire being drawn was detached from an input, rather than drawn from a socket. A detached wire dropped on
+   * the canvas is deleted, with no menu, as before #193. `PickedExisting` (rete-connection-plugin 2.0.5) reports the old
+   * wire's *output* socket in `connectionpick` while the press was on the input, and `connectiondrop`'s data (`initial`,
+   * `socket: null`, `created: false`) is the same for a detached wire as for a new one: so the target of the last
+   * pointerdown (`pressTarget`, recorded by onPointerDownCapture on the document in the capture phase, before the
+   * socket's own listener) is compared with the picked socket's element.
+   */
+  let detached = false;
+  /**
+   * Where the last pointer was released, and with what: `connectiondrop` carries no point. A capture listener on the
+   * window runs before the area's pointerup listener (on the window, bubble phase), which makes the plugin drop the wire.
+   * `secondary`: a right (or middle) button released while a wire follows the pointer opens no drop menu, so the
+   * browser's right-click opens the full menu, as before.
+   */
+  let lastUp: { x: number; y: number; touch: boolean; secondary: boolean } | null = null;
+  const onPointerUpCapture = (e: PointerEvent) =>
+    (lastUp = { x: e.clientX, y: e.clientY, touch: e.pointerType === 'touch', secondary: e.pointerType === 'mouse' && e.button !== 0 });
+  window.addEventListener('pointerup', onPointerUpCapture, true);
+
+  // The plugin emits connectionpick and connectiondrop on its own scope: a pipe on it sees them (the area does not).
+  connection.addPipe((context) => {
+    if (context.type === 'connectionpick') {
+      const target = pressTarget;
+      detached = !(target instanceof Node && context.data.socket.element.contains(target));
+    } else if (context.type === 'connectiondrop') {
+      const { initial, socket, created } = context.data;
+      if (!socket && !created && !detached) void openDropMenu(initial);
+    }
+    return context;
+  });
+
+  /**
+   * Opens the menu of compatible ports where the wire was released, on the empty canvas only: a drop on a node's body
+   * (no socket under the point, so the plugin drops the wire) is told apart by `elementsFromPoint` finding an element
+   * inside a `.studio-node` (or the minimap) there. The topmost element there must be the editor's: nothing floats over it.
+   */
+  async function openDropMenu(initial: SocketData) {
+    const up = lastUp;
+    if (!up || up.secondary) return;
+    const hits = document.elementsFromPoint(up.x, up.y);
+    if (!hits.length || !container.contains(hits[0]) || hits.some((el) => el.closest('.studio-node, .minimap'))) return;
+    const box = container.getBoundingClientRect();
+    const { x, y, k } = area.area.transform;
+    pendingDrop = { initial, at: { x: (up.x - box.left - x) / k, y: (up.y - box.top - y) / k }, touch: up.touch };
+    try {
+      await area.emit({ type: 'contextmenu', data: { event: new MouseEvent('contextmenu', { clientX: up.x, clientY: up.y }), context: 'root' } });
+    } finally {
+      // If nothing took the drop, the next right-click must still list every node.
+      pendingDrop = null;
+    }
+  }
+
+  /** The type of the port a dropped wire came from, read from its node as it is now; undefined if it is gone. */
+  function dropSocket(initial: SocketData) {
+    const node = editor.getNode(initial.nodeId);
+    const ports = initial.side === 'output' ? node?.def.outputs : node?.def.inputs;
+    return ports && Object.hasOwn(ports, initial.key) ? ports[initial.key].type : undefined;
+  }
+
+  function dropItems(drop: PendingDrop): MenuItem[] {
+    const socket = dropSocket(drop.initial);
+    if (!socket) return [];
+    return compatibleEntries(socket, drop.initial.side, NODE_CATALOG).map((entry) => ({
+      label: entry.label,
+      key: `${entry.type}\u0000${entry.port}`,
+      type: entry.type,
+      detail: entry.detail,
+      title: entry.def.description,
+      handler: () => void serial(() => addWired(drop, entry)),
+    }));
+  }
+
+  /** Adds the picked node at the drop point, wired to the dropped wire's socket, as one undo step. */
+  async function addWired(drop: PendingDrop, entry: CompatibleEntry) {
+    const { initial, at } = drop;
+    // The wire's node or port is gone (undone while the menu was open): add nothing.
+    if (!dropSocket(initial)) return;
+    await oneStep(async () => {
+      const fromOutput = initial.side === 'output';
+      const other = editor.getNode(initial.nodeId)!;
+      // From an output, the node's top-left corner is at the drop; from an input, its top-right corner. Nodes share one
+      // width (.studio-node), so the wire's own node, already drawn and measured, gives it.
+      const node = await addNode(entry.type, fromOutput ? at : { x: at.x - other.width, y: at.y });
+      const wire = fromOutput
+        ? new StudioConnection(other, initial.key, node, entry.port)
+        : new StudioConnection(node, entry.port, other, initial.key);
+      // Never refused: the list follows the same rule, the new node's ports are empty, and a wired input detaches.
+      await editor.addConnection(wire);
+    });
   }
 
   /** Adds the fragment at `at` (area coordinates) as one undo step, and selects the new nodes; how many were added. */
@@ -1415,6 +1547,7 @@ export async function createStudioEditor(container: HTMLElement, events: StudioE
       document.removeEventListener('paste', onPaste);
       container.removeEventListener('pointermove', onPointerMove);
       container.removeEventListener('pointerleave', onPointerLeave);
+      window.removeEventListener('pointerup', onPointerUpCapture, true);
       area.destroy();
     },
   };

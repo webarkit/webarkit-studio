@@ -15,12 +15,19 @@ export interface MenuItem {
   handler(): void | Promise<void>;
   detail?: string;
   title?: string;
+  /**
+   * The node type the entry adds, when several entries add the same type (a dropped wire's menu, #193: one per port);
+   * the search ranks types and keeps a type's entries together. Unset: the key is the type.
+   */
+  type?: string;
 }
 
 export interface ContextMenuData {
   element: HTMLElement;
   items: MenuItem[];
   searchBar?: boolean;
+  /** Focus the list rather than the search field (a dropped wire's menu on touch, #193: no on-screen keyboard). */
+  focusList?: boolean;
   onHide(): void;
 }
 
@@ -118,12 +125,15 @@ export function renderContextMenu(data: ContextMenuData, search: MenuSearch) {
   draw();
   keepInViewport(element);
   const input = element.querySelector<HTMLInputElement>('input[type=search]');
-  if (input) requestAnimationFrame(() => input.focus());
+  if (input && !data.focusList) requestAnimationFrame(() => input.focus());
   else {
-    // Menus without a search bar take the keys on the menu itself.
+    // Menus without a search bar take the keys on the menu itself, and so does one asked to focus its list.
     const menu = element.querySelector<HTMLElement>('.context-menu')!;
     menu.tabIndex = -1;
-    menu.focus();
+    // A list focused for a touch drop (#193) waits a frame, as the search field does: a tap's compatibility mousedown
+    // comes after its pointerup, and would take the focus from the menu, whose focusout hides it.
+    if (data.focusList) requestAnimationFrame(() => menu.focus());
+    else menu.focus();
   }
 }
 
