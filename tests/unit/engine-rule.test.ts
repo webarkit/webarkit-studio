@@ -198,3 +198,23 @@ describe('validatePlugin and engine (#138)', () => {
     expect(() => validatePlugin(manifest(engine), { installed: [] })).toThrow(/acme\.glow: engine must be "three" or "babylon"/);
   });
 });
+
+// The palette reads `subcategory` as `engine` is read by the engine rule: an optional field the studio uses (#197).
+describe('validatePlugin and subcategory (#197)', () => {
+  const manifest = (subcategory: unknown) =>
+    ({
+      id: 'acme',
+      version: '1.0.0',
+      apiVersion: 1,
+      nodes: [{ type: 'acme.glow', label: 'Glow', category: 'scene', provider: 'acme', description: '', inputs: {}, outputs: {}, params: {}, subcategory }],
+      factories: { 'acme.glow': () => ({}) },
+    }) as unknown as PluginManifest;
+
+  it.each(['Glows', '__proto__', undefined])('accepts subcategory %s', (subcategory) => {
+    expect(() => validatePlugin(manifest(subcategory), { installed: [] })).not.toThrow();
+  });
+
+  it.each(['', '   ', 1, null, { label: 'Glows' }])('refuses subcategory %j, not a string that is non-empty after trim(), naming the node', (subcategory) => {
+    expect(() => validatePlugin(manifest(subcategory), { installed: [] })).toThrow(/acme\.glow: subcategory must be a non-empty string/);
+  });
+});

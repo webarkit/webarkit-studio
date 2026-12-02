@@ -129,6 +129,9 @@ export function validatePlugin(plugin: PluginManifest, env: { installed: readonl
     if (typeof plugin.factories?.[def.type] !== 'function') problems.push(`no factory for "${def.type}"`);
     // `engine` (#138): the engine the node needs, which the engine rule of validateGraph() reads.
     if (def.engine !== undefined && def.engine !== 'three' && def.engine !== 'babylon') problems.push(`${def.type}: engine must be "three" or "babylon"`);
+    // `subcategory` (#197): the label of a subgroup in the palette, which draws a blank one as no subgroup at all.
+    const subcategory: unknown = def.subcategory;
+    if (subcategory !== undefined && (typeof subcategory !== 'string' || subcategory.trim() === '')) problems.push(`${def.type}: subcategory must be a non-empty string`);
     for (const [side, ports] of [['input', def.inputs], ['output', def.outputs]] as const) {
       for (const [key, port] of Object.entries(ports ?? {})) {
         if (!known(port.type)) problems.push(`${def.type}: ${side} "${key}" has unknown socket type "${port.type}"`);
