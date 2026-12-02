@@ -223,6 +223,29 @@ test.describe('a wire dropped on the canvas (#193)', () => {
     expect(labels.slice(0, 3)).toEqual(lerp); // the best match first, its entries next to each other
   });
 
+  test("the search finds a port by its name: \"height\" lists Script · height, and a pick wires the new Script's height", async ({ page }) => {
+    await openGraph(page);
+    const before = await saved(page);
+    const at = await emptyPoint(page);
+    await drag(page, await centre(socket(page, 'Time', 'output', 'seconds')), at);
+    await expect(menu(page).locator('input[type=search]')).toBeFocused();
+    await page.keyboard.type('height');
+    // "Script · height", not "three.js Script · height", which the search also finds.
+    const entry = menu(page).locator('.item', { hasText: /^\s*Script · height/ });
+    await expect(entry).toHaveCount(1);
+    const labels = await entryLabels(page);
+    expect(labels).toContain('three.js Script · height');
+    expect(labels).not.toContain('Script · t'); // a port matched by its name comes alone, without its siblings
+
+    await entry.click();
+    await expect(menu(page)).toBeHidden();
+    await expect.poll(async () => (await saved(page)).nodes.length).toBe(before.nodes.length + 1);
+    const after = await saved(page);
+    const script = after.nodes.find((n) => n.type === 'script.lite')!;
+    expect(script, 'a Script node is added').toBeDefined();
+    expect(after.edges).toContainEqual(expect.objectContaining({ from: { node: 't', port: 'seconds' }, to: { node: script.id, port: 'height' } }));
+  });
+
   test('a click on an output, then a click on the empty canvas, opens the menu', async ({ page }) => {
     await openGraph(page);
     const at = await emptyPoint(page);

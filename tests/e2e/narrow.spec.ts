@@ -801,6 +801,41 @@ async function touchTap(page: Page, at: Point) {
   await cdp.detach();
 }
 
+/**
+ * A pen drag: CDP mouse events with `pointerType: 'pen'`, which Chromium turns into pointer events with
+ * `pointerType: 'pen'` (the test records them to check). Never plain mouse events: those are `pointerType: 'mouse'`.
+ */
+async function penDrag(page: Page, from: Point, to: Point, steps = 10) {
+  const cdp = await page.context().newCDPSession(page);
+  const pen = { pointerType: 'pen' as const };
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: from.x, y: from.y, ...pen });
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: from.x, y: from.y, button: 'left', buttons: 1, clickCount: 1, ...pen });
+  for (let i = 1; i <= steps; i++) {
+    const t = i / steps;
+    const x = from.x + (to.x - from.x) * t;
+    const y = from.y + (to.y - from.y) * t;
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'left', buttons: 1, ...pen });
+  }
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: to.x, y: to.y, button: 'left', buttons: 0, clickCount: 1, ...pen });
+  await cdp.detach();
+}
+
+/** What has the focus, once the frame a menu moves the focus in has passed. */
+async function focusAfterFrames(page: Page) {
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  return page.evaluate(() => {
+    const el = document.activeElement;
+    return { inMenu: !!el?.closest('.context-menu'), onSearch: !!el?.matches('.context-menu input[type=search]'), role: el?.getAttribute('role') ?? null };
+  });
+}
+
+/** The id the focused element names as its active descendant, and the ids of the options marked selected. */
+const activeOption = (page: Page) =>
+  page.evaluate(() => ({
+    active: document.activeElement?.getAttribute('aria-activedescendant') ?? null,
+    selected: [...document.querySelectorAll('.context-menu [role=option][aria-selected=true]')].map((el) => el.id),
+  }));
+
 /** Records the pointer events the page sees (capture phase on window), to tell a touch that never arrives from a miss. */
 async function recordPointers(page: Page) {
   await page.evaluate(() => {
@@ -934,6 +969,38 @@ test.describe('touch at 390 × 844: the socket hit area (#193)', () => {
       return { inMenu: !!el?.closest('.context-menu'), onSearch: !!el?.matches('.context-menu input[type=search]') };
     });
     expect(focus, 'the focus is in the menu, not on its search field').toEqual({ inMenu: true, onSearch: false });
+  });
+
+  test('a touch drop focuses the listbox, whose active descendant follows the arrow keys (#193)', async ({ page }) => {
+    const from = await dot(socketOf(page, 'Time', 'output', 'seconds'));
+    await touchDrag(page, from, await emptyCanvasPoint(page));
+    await expect(page.locator('.context-menu')).toBeVisible();
+    expect(await focusAfterFrames(page), 'the listbox has the focus').toEqual({ inMenu: true, onSearch: false, role: 'listbox' });
+    const first = await activeOption(page);
+    expect(first.selected).toHaveLength(1);
+    expect(first.active, 'the listbox names the selected option').toBe(first.selected[0]);
+    await page.keyboard.press('ArrowDown');
+    const next = await activeOption(page);
+    expect(next.selected).toHaveLength(1);
+    expect(next.selected[0], 'ArrowDown moved the selection').not.toBe(first.selected[0]);
+    expect(next.active, 'the listbox names the newly selected option').toBe(next.selected[0]);
+    await expect(page.locator('.context-menu')).toBeVisible();
+  });
+
+  test('a pen drop on the empty canvas focuses the list, not the search field (#193)', async ({ page }) => {
+    const from = await dot(socketOf(page, 'Time', 'output', 'seconds'));
+    const at = await emptyCanvasPoint(page);
+    await recordPointers(page);
+    await penDrag(page, from, at);
+    const seen = await pointers(page);
+    // The premise: the page saw a pen, never a mouse or a finger.
+    expect(seen.find((e) => e.startsWith('pointerdown')), 'the press is a pen on the socket').toBe('pointerdown:pen:socket');
+    expect(seen.some((e) => e.startsWith('pointerup:pen')), 'the release is a pen pointerup').toBe(true);
+    expect(seen.filter((e) => !e.split(':')[1].startsWith('pen')), 'only pen pointer events').toEqual([]);
+    const menu = page.locator('.context-menu');
+    await expect(menu).toBeVisible();
+    await expect(menu.locator('input[type=search]')).toHaveCount(1); // the control: there is a search field to focus
+    expect(await focusAfterFrames(page), 'the list has the focus, not the search field').toEqual({ inMenu: true, onSearch: false, role: 'listbox' });
   });
 });
 

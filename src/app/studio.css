@@ -172,7 +172,7 @@ svg.connection path.pseudo { stroke-dasharray: 6 4; }
 .context-menu .items { max-height: 320px; overflow: auto; display: flex; flex-direction: column; }
 .context-menu .item { text-align: left; border: none; background: transparent; padding: 5px 8px; }
 .context-menu .item.active { background: var(--node); }
-.context-menu:focus { outline: none; }
+.context-menu:focus, .context-menu .items:focus { outline: none; }
 .context-menu .item small { display: block; font-size: 10px; color: var(--muted); }
 .context-menu .empty { margin: 6px 8px; color: var(--muted); }
 

@@ -11,8 +11,8 @@ The project is in its prototype stage: versions follow SemVer, and 0.x releases 
 - A node definition may set `subcategory`, a label that puts it in a subgroup of its category's palette group
   (`@webarkit/studio-plugin-api` 1.10.0, #197).
 - A wire dropped on the empty canvas, with a mouse or a finger, opens a menu of the node types it can connect to, one
-  entry per compatible port ("Lerp · A"), with a search bar; picking one adds that node there, wired, as one undo step
-  (#193).
+  entry per compatible port ("Lerp · A"), with a search bar that finds a node or a port by name; picking one adds that
+  node there, wired, as one undo step (#193).
 
 ### Changed
 

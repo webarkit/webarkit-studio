@@ -22,6 +22,7 @@ import { mergeNameEdit, mergeParamEdit, NameEditAction, ParamEditAction, samePar
 import { LitRenderPlugin, type RenderSignal } from './lit-render-plugin';
 import { addable, searchNodes } from './node-search';
 import { compatibleEntries, type CompatibleEntry } from './compatible-nodes';
+import { focusesList, searchMenuItems } from './drop-menu';
 import { StudioConnection, StudioNode, type Schemes, type TypedSocket } from './studio-node';
 
 type AreaExtra = Area2D<Schemes> | RenderSignal;
@@ -301,15 +302,17 @@ export async function createStudioEditor(container: HTMLElement, events: StudioE
 
   /**
    * A wire dropped on the empty canvas (#193), between the drop and the menu's items(): the socket it came from and the
-   * drop point in area coordinates. items('root') takes it and clears it at once.
+   * drop point in area coordinates. items('root') takes it and clears it at once. `focusList`: the drop was made with a
+   * pointer that is not a mouse (a finger or a pen), so its menu focuses its list (`focusesList`).
    */
-  type PendingDrop = { initial: SocketData; at: { x: number; y: number }; touch: boolean };
+  type PendingDrop = { initial: SocketData; at: { x: number; y: number }; focusList: boolean };
   let pendingDrop: PendingDrop | null = null;
   /**
-   * Whether the menu items() just built is a dropped wire's, opened by touch: set by items(), read and cleared by
-   * menuFocus when that menu renders, so it never depends on when the emit that opened it settles.
+   * Whether the menu items() just built is a dropped wire's, opened by a pointer that is not a mouse (a finger or a pen):
+   * set by items(), read and cleared by menuFocus when that menu renders, so it never depends on when the emit that
+   * opened it settles.
    */
-  let dropMenuTouch = false;
+  let dropMenuFocusList = false;
 
   const renderer = new LitRenderPlugin({
     onParamChange: (node, key, value: ParamValue) => editParam(node.id, key, value),
@@ -321,22 +324,13 @@ export async function createStudioEditor(container: HTMLElement, events: StudioE
     },
     // The search ranks node types; a type with several entries (a dropped wire's menu, one per port, #193) keeps them
     // together, in their order.
-    searchMenu: (query, items) => {
-      const byType = new Map<string, MenuItem[]>();
-      for (const item of items) {
-        const type = item.type ?? item.key;
-        const same = byType.get(type);
-        if (same) same.push(item);
-        else byType.set(type, [item]);
-      }
-      const defs = searchNodes(query, Object.values(NODE_CATALOG).filter((d) => byType.has(d.type)));
-      return defs.flatMap((d) => byType.get(d.type)!);
-    },
-    // A dropped wire's menu opened by touch focuses its list: the search field would raise the on-screen keyboard (#193).
+    searchMenu: (query, items) => searchMenuItems(query, items, Object.values(NODE_CATALOG)),
+    // A dropped wire's menu opened by a finger or a pen focuses its list: the search field would raise the on-screen
+    // keyboard (#193).
     menuFocus: () => {
-      const touch = dropMenuTouch;
-      dropMenuTouch = false;
-      return touch ? 'list' : 'search';
+      const list = dropMenuFocusList;
+      dropMenuFocusList = false;
+      return list ? 'list' : 'search';
     },
   });
 
@@ -351,13 +345,13 @@ export async function createStudioEditor(container: HTMLElement, events: StudioE
   // Right-click: the canvas lists every node type (with search), a node or a wire offers Delete.
   const contextMenu = new ContextMenuPlugin<Schemes>({
     items(context) {
-      dropMenuTouch = false;
+      dropMenuFocusList = false;
       if (context === 'root') {
         // A wire dropped on the canvas (#193): the ports it can wire to. Taken once, so the next right-click lists all.
         const drop = pendingDrop;
         pendingDrop = null;
         if (drop) {
-          dropMenuTouch = drop.touch;
+          dropMenuFocusList = drop.focusList;
           return { searchBar: true, list: dropItems(drop) };
         }
         // Where the menu opened: the node goes there, not where the pointer is when an item is picked.
@@ -731,11 +725,11 @@ export async function createStudioEditor(container: HTMLElement, events: StudioE
    * Where the last pointer was released, and with what: `connectiondrop` carries no point. A capture listener on the
    * window runs before the area's pointerup listener (on the window, bubble phase), which makes the plugin drop the wire.
    * `secondary`: a right (or middle) button released while a wire follows the pointer opens no drop menu, so the
-   * browser's right-click opens the full menu, as before.
+   * browser's right-click opens the full menu, as before. `focusList`: the pointer is not a mouse (`focusesList`).
    */
-  let lastUp: { x: number; y: number; touch: boolean; secondary: boolean } | null = null;
+  let lastUp: { x: number; y: number; focusList: boolean; secondary: boolean } | null = null;
   const onPointerUpCapture = (e: PointerEvent) =>
-    (lastUp = { x: e.clientX, y: e.clientY, touch: e.pointerType === 'touch', secondary: e.pointerType === 'mouse' && e.button !== 0 });
+    (lastUp = { x: e.clientX, y: e.clientY, focusList: focusesList(e.pointerType), secondary: e.pointerType === 'mouse' && e.button !== 0 });
   window.addEventListener('pointerup', onPointerUpCapture, true);
 
   // The plugin emits connectionpick and connectiondrop on its own scope: a pipe on it sees them (the area does not).
@@ -762,7 +756,7 @@ export async function createStudioEditor(container: HTMLElement, events: StudioE
     if (!hits.length || !container.contains(hits[0]) || hits.some((el) => el.closest('.studio-node, .minimap'))) return;
     const box = container.getBoundingClientRect();
     const { x, y, k } = area.area.transform;
-    pendingDrop = { initial, at: { x: (up.x - box.left - x) / k, y: (up.y - box.top - y) / k }, touch: up.touch };
+    pendingDrop = { initial, at: { x: (up.x - box.left - x) / k, y: (up.y - box.top - y) / k }, focusList: up.focusList };
     try {
       await area.emit({ type: 'contextmenu', data: { event: new MouseEvent('contextmenu', { clientX: up.x, clientY: up.y }), context: 'root' } });
     } finally {
@@ -785,6 +779,7 @@ export async function createStudioEditor(container: HTMLElement, events: StudioE
       label: entry.label,
       key: `${entry.type}\u0000${entry.port}`,
       type: entry.type,
+      port: entry.port,
       detail: entry.detail,
       title: entry.def.description,
       handler: () => void serial(() => addWired(drop, entry)),

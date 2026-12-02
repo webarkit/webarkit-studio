@@ -20,13 +20,18 @@ export interface MenuItem {
    * the search ranks types and keeps a type's entries together. Unset: the key is the type.
    */
   type?: string;
+  /**
+   * The port the entry wires (a dropped wire's menu, #193). Only such entries are also searched by their label's words,
+   * so a port's name finds its entry; the right-click menu's entries have none, and its search ranks node types only.
+   */
+  port?: string;
 }
 
 export interface ContextMenuData {
   element: HTMLElement;
   items: MenuItem[];
   searchBar?: boolean;
-  /** Focus the list rather than the search field (a dropped wire's menu on touch, #193: no on-screen keyboard). */
+  /** Focus the list rather than the search field (a dropped wire's menu, from a finger or a pen, #193: no on-screen keyboard). */
   focusList?: boolean;
   onHide(): void;
 }
@@ -48,6 +53,9 @@ export function renderContextMenu(data: ContextMenuData, search: MenuSearch) {
   closers.get(element)?.();
   // Each signal opens the menu afresh (the plugin reuses one element).
   const state: MenuState = { query: '', active: 0 };
+  // The listbox takes the focus when there is no search field to take it, or when asked (#193). It then names the
+  // active option itself (aria-activedescendant); with the search field focused, the field names it (a combobox).
+  const listFocus = !data.searchBar || !!data.focusList;
 
   // The plugin hides the menu on the area's pointerdown only: also close it on
   // a click anywhere else (palette, toolbar, node params) or when focus leaves it.
@@ -105,7 +113,8 @@ export function renderContextMenu(data: ContextMenuData, search: MenuSearch) {
               aria-controls="context-menu-options" aria-activedescendant=${visible.length ? optionId(state.active) : ''} .value=${state.query}
               @input=${(e: Event) => ((state.query = (e.target as HTMLInputElement).value), (state.active = 0), draw(true))} />`
           : nothing}
-        <div class="items" id="context-menu-options" role="listbox">
+        <div class="items" id="context-menu-options" role="listbox" tabindex=${listFocus ? '-1' : nothing}
+          aria-activedescendant=${listFocus && visible.length ? optionId(state.active) : nothing}>
           ${visible.length
             ? visible.map(
                 (item, i) => html`<button class="item ${i === state.active ? 'active' : ''}" id=${optionId(i)} role="option"
@@ -125,15 +134,16 @@ export function renderContextMenu(data: ContextMenuData, search: MenuSearch) {
   draw();
   keepInViewport(element);
   const input = element.querySelector<HTMLInputElement>('input[type=search]');
-  if (input && !data.focusList) requestAnimationFrame(() => input.focus());
+  if (input && !listFocus) requestAnimationFrame(() => input.focus());
   else {
-    // Menus without a search bar take the keys on the menu itself, and so does one asked to focus its list.
-    const menu = element.querySelector<HTMLElement>('.context-menu')!;
-    menu.tabIndex = -1;
-    // A list focused for a touch drop (#193) waits a frame, as the search field does: a tap's compatibility mousedown
+    // Menus without a search bar focus their list, and so does one asked to: its keys bubble to the menu's onKey.
+    const list = element.querySelector<HTMLElement>('.items')!;
+    // The menu stays focusable, not a tab stop: a press on its padding keeps the focus inside, so focusout does not hide it.
+    element.querySelector<HTMLElement>('.context-menu')!.tabIndex = -1;
+    // A list focused for a finger or pen drop (#193) waits a frame, as the search field does: a tap's compatibility mousedown
     // comes after its pointerup, and would take the focus from the menu, whose focusout hides it.
-    if (data.focusList) requestAnimationFrame(() => menu.focus());
-    else menu.focus();
+    if (data.focusList) requestAnimationFrame(() => list.focus());
+    else list.focus();
   }
 }
 
