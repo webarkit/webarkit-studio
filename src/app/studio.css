@@ -121,6 +121,17 @@ button:disabled { opacity: 0.4; cursor: default; }
 .studio-node .port.input { margin-left: -8px; }
 .studio-node .socket { width: 16px; height: 16px; border-radius: 50%; background: var(--socket-color); border: 2px solid var(--bg); cursor: crosshair; flex: none; }
 .studio-node .socket:hover { transform: scale(1.25); }
+/*
+ * A finger hits a socket from 36 × 24 px around its dot (#193): a port row's height, so unhovered the areas of two
+ * sockets on one side meet without overlapping. `.socket:hover`'s 1.25 scale grows the area to 45 × 30, which overlaps
+ * the next row by about 3 px: harmless (both sockets are near the finger), and not guarded. The rete connection plugin
+ * picks the socket with elementsFromPoint, which counts a ::before as its element. Transparent and out of flow: the
+ * dot and the node look and measure the same. In graph units, so it scales with the zoom. A mouse keeps the dot alone.
+ */
+@media (pointer: coarse) {
+  .studio-node .socket { position: relative; }
+  .studio-node .socket::before { content: ''; position: absolute; left: 50%; top: 50%; width: 36px; height: 24px; transform: translate(-50%, -50%); }
+}
 .studio-node .params { margin: 4px 10px; padding: 6px 0; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
 .studio-node .param { display: grid; grid-template-columns: 80px 1fr; align-items: center; gap: 6px; margin: 3px 0; color: var(--muted); }
 .studio-node .param input[type='text'], .studio-node .param input[type='number'], .studio-node .param select {
@@ -161,7 +172,7 @@ svg.connection path.pseudo { stroke-dasharray: 6 4; }
 .context-menu .items { max-height: 320px; overflow: auto; display: flex; flex-direction: column; }
 .context-menu .item { text-align: left; border: none; background: transparent; padding: 5px 8px; }
 .context-menu .item.active { background: var(--node); }
-.context-menu:focus { outline: none; }
+.context-menu:focus, .context-menu .items:focus { outline: none; }
 .context-menu .item small { display: block; font-size: 10px; color: var(--muted); }
 .context-menu .empty { margin: 6px 8px; color: var(--muted); }
 

@@ -38,7 +38,7 @@ export const SUBCATEGORY_ORDER: Partial<Record<NodeCategory, readonly string[]>>
 export const addable = (def: NodeDefinition) => def.type !== 'macro';
 
 /** Lower-case words, split on punctuation and camelCase ("ARControllerNFT" → ar, controller, nft). */
-const words = (text: string) =>
+export const words = (text: string) =>
   text
     .replace(/([a-z\d])([A-Z])/g, '$1 $2')
     .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')

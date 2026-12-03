@@ -246,6 +246,11 @@ HTTPS or `adb reverse tcp:5173 tcp:5173`.
 Below 900 px the studio shows one panel at a time, behind the Nodes, Graph,
 Properties and Preview tabs.
 
+On a touch screen a socket can be hit from around its dot, and a tap on a socket
+then on another wires them. A wire dropped on the empty canvas, with a mouse or a
+finger, opens a menu of the nodes it can connect to; picking one adds it there,
+wired.
+
 ### GitHub Pages
 
 The GitHub Pages project publishes the app with no credential: the export
