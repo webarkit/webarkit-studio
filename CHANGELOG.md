@@ -6,13 +6,15 @@ The project is in its prototype stage: versions follow SemVer, and 0.x releases 
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-03
+
 ### Added
 
+- A wire dropped on the empty canvas, with a mouse, a finger or a pen, opens a menu of the node types it can connect
+  to, one entry per compatible port ("Lerp · A"), with a search bar that finds a node or a port by name; picking one
+  adds that node there, wired, as one undo step (#193).
 - A node definition may set `subcategory`, a label that puts it in a subgroup of its category's palette group
   (`@webarkit/studio-plugin-api` 1.10.0, #197).
-- A wire dropped on the empty canvas, with a mouse or a finger, opens a menu of the node types it can connect to, one
-  entry per compatible port ("Lerp · A"), with a search bar that finds a node or a port by name; picking one adds that
-  node there, wired, as one undo step (#193).
 
 ### Changed
 
@@ -22,12 +24,12 @@ The project is in its prototype stage: versions follow SemVer, and 0.x releases 
 
 ### Fixed
 
+- On a touch screen, a socket can be hit from an area around its dot (36 × 24 px), not only from the 16 px dot, so
+  two nodes can be wired with a finger; nothing changes with a mouse (#193).
 - Below 900 px, each panel behind the tabs is named by its tab for screen readers, and the Preview tab no longer lists
   the log as one of its panels; at 900 px and above the panels are no longer announced as tab panels (#198).
 - Below 900 px, after a node, a preset or a macro is added from the Nodes panel, the focus is on the Graph tab instead
   of the page (#199).
-- On a touch screen, a socket can be hit from an area around its dot (36 × 24 px), not only from the 16 px dot, so
-  two nodes can be wired with a finger; nothing changes with a mouse (#193).
 
 ## [0.4.1] - 2026-11-26
 
