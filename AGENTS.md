@@ -111,6 +111,7 @@ In Claude Code, the `tracking-debugger` skill (`.claude/skills/tracking-debugger
   - Graph text (ids, names, params) reaches the generated code only through `literal()`, or `commentText()` in comments (`src/export/codegen/text.ts`, #103): `JSON.stringify` leaves U+2028 / U+2029 as they are, and inside a `//` comment they end it, so what follows runs as code.
   - Variable names come from the context's `name()`; names an emitter's code declares itself (block locals, callback parameters) go in its `locals`, so no node is given them (#103).
   - Exact versions of the core's dependencies come from `__CODEGEN_VERSIONS__`, which `vite.config.ts` and `vitest.config.ts` define (`scripts/package-versions.mjs`): three does not export its `package.json`.
+- **A focused list names its active option** (#209): an editor list that takes the focus focuses its `role="listbox"` element (`tabindex="-1"`), never a wrapper. That element carries an `aria-activedescendant` naming the active option, which has `aria-selected="true"`, and every redraw keeps it in step with the keys and the pointer. The attribute is removed when the list is empty. With a search field focused, the field is the combobox and names the option instead (`src/editor/context-menu.ts`).
 
 ## Adding a node
 
