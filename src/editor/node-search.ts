@@ -5,9 +5,31 @@
  * provider, then the description. Among label matches, the word covering
  * more of a shorter label wins ("cam" → Camera before Camera Params).
  */
-import type { NodeCategory, NodeDefinition } from '../nodes/catalog';
+import { MATH_SUBCATEGORIES, type NodeCategory, type NodeDefinition } from '../nodes/catalog';
 
-export const CATEGORY_ORDER: NodeCategory[] = ['source', 'tracking', 'filter', 'renderer', 'scene', 'geometry', 'output', 'math', 'color', 'logic', 'action', 'debug', 'macro'];
+export const CATEGORY_ORDER: NodeCategory[] = [
+  'source',
+  'tracking',
+  'filter',
+  'renderer',
+  'scene',
+  'geometry',
+  'output',
+  'math',
+  'color',
+  'ui',
+  'logic',
+  'action',
+  'script',
+  'debug',
+  'macro',
+];
+
+/**
+ * The order of the subgroups inside a category's palette group (#197). A subgroup named nowhere here (a plugin's own)
+ * follows, in the order its first node appears. Read with `Object.hasOwn`, keyed by category.
+ */
+export const SUBCATEGORY_ORDER: Partial<Record<NodeCategory, readonly string[]>> = { math: MATH_SUBCATEGORIES };
 
 /**
  * The node types one can add on their own, from the palette or the context menu: not `macro`, which needs a definition
@@ -16,7 +38,7 @@ export const CATEGORY_ORDER: NodeCategory[] = ['source', 'tracking', 'filter', '
 export const addable = (def: NodeDefinition) => def.type !== 'macro';
 
 /** Lower-case words, split on punctuation and camelCase ("ARControllerNFT" → ar, controller, nft). */
-const words = (text: string) =>
+export const words = (text: string) =>
   text
     .replace(/([a-z\d])([A-Z])/g, '$1 $2')
     .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')

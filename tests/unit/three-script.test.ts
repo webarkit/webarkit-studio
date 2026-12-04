@@ -42,7 +42,7 @@ const children = (o: unknown) => (o as SceneObject & { native: THREE.Object3D })
 describe('three.script (#36)', () => {
   it('is registered, marked as running code, with a scene input and an object output', () => {
     expect(NODE_REGISTRY['three.script']).toBe(threeScript);
-    expect(NODE_CATALOG['three.script']).toMatchObject({ runsCode: true, provider: 'Three.js', category: 'scene' });
+    expect(NODE_CATALOG['three.script']).toMatchObject({ runsCode: true, provider: 'Three.js', category: 'script' });
     expect(NODE_CATALOG['three.script'].inputs.scene.type).toBe('scene');
     expect(NODE_CATALOG['three.script'].outputs.object.type).toBe('sceneObject');
   });

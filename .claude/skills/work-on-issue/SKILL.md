@@ -47,7 +47,18 @@ git switch -c <type>/<n>-<slug> origin/dev
 - Body: `Closes #<n>`, a summary, any deviations from the issue with their reasons, and a test plan with what was run and what was not.
 - `Closes #<n>` does not close the issue on merge into `dev` (the default branch is `master`); it links the PR and takes effect at the release.
 
-## 6. After the merge into dev
+## 6. After a review
+
+A review on the PR (an automated reviewer such as Qodo, or a person) is answered only after the maintainer's ruling on each finding: accepted, accepted with changes, or declined.
+
+1. **Check the ruling's premises against the code before applying it.** A ruling may state a fact about the code (which items carry a field, what a function already does). Confirm each one with `grep` or by reading the code. If a premise does not hold, report it to the maintainer, with the file and line, and propose a reading. Do not work around it in silence (#209: the right-click menu's items did carry `type`).
+2. **Implement the accepted findings, failing tests first,** as in step 4: each test is seen to fail for the right reason before the fix.
+3. **Run the gates the ruling names,** and the matching reviewer, on the fix.
+4. **Commit and push.** Use the commit the ruling asks for, with the declined findings named in its body, and push without force.
+5. **Update the PR body:** a section on the review, with each finding and what was done, the tests and the gates, and what the fix reaches beyond the finding (for example other menus that share the code).
+6. **Write the replies, ready to paste,** where the maintainer asks (the handoff folder), one per finding. A declined finding uses the maintainer's words. The maintainer posts them: never reply on the PR yourself.
+
+## 7. After the merge into dev
 
 Ask the maintainer before editing the issue, then:
 

@@ -15,8 +15,10 @@
   --cat-output: #ba68c8;
   --cat-math: #ffcc80;
   --cat-color: #fff176;
+  --cat-ui: #f48fb1;
   --cat-logic: #9fa8da;
   --cat-action: #ffab91;
+  --cat-script: #a1887f;
   --cat-debug: #bdbdbd;
   --cat-macro: #80cbc4;
   color-scheme: dark;
@@ -48,7 +50,7 @@ button:disabled { opacity: 0.4; cursor: default; }
 .asset .asset-remove:hover { color: var(--accent); }
 .toolbar #graph-name { width: 16ch; min-width: 6ch; flex-shrink: 1; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px; font: inherit; }
 .palette input[type='search'] { width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px; font: inherit; }
-.palette button[hidden], .palette-group[hidden] { display: none; }
+.palette button[hidden], .palette-group[hidden], .palette-subgroup[hidden] { display: none; }
 .palette button { display: block; width: 100%; text-align: left; margin-bottom: 4px; border-left: 3px solid var(--c, var(--border)); }
 /* The palette's groups (#180): a heading that opens and closes its group and stays at the top while its buttons scroll under it. */
 .palette-group > summary { position: sticky; top: 0; z-index: 1; background: var(--panel); display: flex; align-items: baseline; gap: 6px; list-style: none; cursor: pointer; padding: 10px 0 4px; }
@@ -56,6 +58,14 @@ button:disabled { opacity: 0.4; cursor: default; }
 .palette-group > summary::before { content: '▸'; font-size: 10px; color: var(--muted); }
 .palette-group[open] > summary::before { content: '▾'; }
 .palette-group h3 { margin: 0; }
+/* A subgroup inside a group (#197): its heading sticks just below the group's (--palette-heading, set by the palette's
+   layout), and under it when they meet. */
+.palette-subgroup > summary { position: sticky; top: var(--palette-heading, 0); z-index: 0; background: var(--panel); display: flex; align-items: baseline; gap: 6px; list-style: none; cursor: pointer; padding: 4px 0 3px 10px; }
+.palette-subgroup > summary::-webkit-details-marker { display: none; }
+.palette-subgroup > summary::before { content: '▸'; font-size: 9px; color: var(--muted); }
+.palette-subgroup[open] > summary::before { content: '▾'; }
+.palette-subgroup > button { margin-left: 10px; width: calc(100% - 10px); }
+.palette h4 { margin: 0; font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
 .palette-count { font-size: 10px; color: var(--muted); }
 .palette-group button { padding: 3px 8px; margin-bottom: 2px; }
 /* The category bar (#180): it stays above the scrolling list; past five lines it becomes one row that scrolls. */
@@ -89,8 +99,10 @@ button:disabled { opacity: 0.4; cursor: default; }
 .cat-output { --c: var(--cat-output); }
 .cat-math { --c: var(--cat-math); }
 .cat-color { --c: var(--cat-color); }
+.cat-ui { --c: var(--cat-ui); }
 .cat-logic { --c: var(--cat-logic); }
 .cat-action { --c: var(--cat-action); }
+.cat-script { --c: var(--cat-script); }
 .cat-debug { --c: var(--cat-debug); }
 .cat-macro { --c: var(--cat-macro); }
 
@@ -109,6 +121,17 @@ button:disabled { opacity: 0.4; cursor: default; }
 .studio-node .port.input { margin-left: -8px; }
 .studio-node .socket { width: 16px; height: 16px; border-radius: 50%; background: var(--socket-color); border: 2px solid var(--bg); cursor: crosshair; flex: none; }
 .studio-node .socket:hover { transform: scale(1.25); }
+/*
+ * A finger hits a socket from 36 × 24 px around its dot (#193): a port row's height, so unhovered the areas of two
+ * sockets on one side meet without overlapping. `.socket:hover`'s 1.25 scale grows the area to 45 × 30, which overlaps
+ * the next row by about 3 px: harmless (both sockets are near the finger), and not guarded. The rete connection plugin
+ * picks the socket with elementsFromPoint, which counts a ::before as its element. Transparent and out of flow: the
+ * dot and the node look and measure the same. In graph units, so it scales with the zoom. A mouse keeps the dot alone.
+ */
+@media (pointer: coarse) {
+  .studio-node .socket { position: relative; }
+  .studio-node .socket::before { content: ''; position: absolute; left: 50%; top: 50%; width: 36px; height: 24px; transform: translate(-50%, -50%); }
+}
 .studio-node .params { margin: 4px 10px; padding: 6px 0; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
 .studio-node .param { display: grid; grid-template-columns: 80px 1fr; align-items: center; gap: 6px; margin: 3px 0; color: var(--muted); }
 .studio-node .param input[type='text'], .studio-node .param input[type='number'], .studio-node .param select {
@@ -149,7 +172,7 @@ svg.connection path.pseudo { stroke-dasharray: 6 4; }
 .context-menu .items { max-height: 320px; overflow: auto; display: flex; flex-direction: column; }
 .context-menu .item { text-align: left; border: none; background: transparent; padding: 5px 8px; }
 .context-menu .item.active { background: var(--node); }
-.context-menu:focus { outline: none; }
+.context-menu:focus, .context-menu .items:focus { outline: none; }
 .context-menu .item small { display: block; font-size: 10px; color: var(--muted); }
 .context-menu .empty { margin: 6px 8px; color: var(--muted); }
 
@@ -227,6 +250,7 @@ svg.connection path.pseudo { stroke-dasharray: 6 4; }
  * the editor's centre, a graph loaded on another tab is fitted to the editor, the UI panels lay out from the stage,
  * and the palette's bar measures itself. No panel content may set `visibility: visible`: it would show through its
  * hidden panel.
+ * src/app/studio.ts repeats this breakpoint for the panels' roles (#198).
  */
 @media (max-width: 899px) {
   /* The controls stay on one line and scroll sideways; the menus' lists are fixed, so the bar does not clip them. */

@@ -271,6 +271,24 @@ function showTab(tab: string): void {
     button.tabIndex = selected ? 0 : -1; // only the selected tab is a tab stop; arrows move between them (#190)
   }
 }
+// The panels are tab panels only while the tabs show: this is the CSS's breakpoint (studio.css, max-width: 899px).
+// At 900 px and above nav.tabs is hidden, and tab panels without tabs would be announced for nothing (#198).
+function setPanelRoles(narrow: boolean): void {
+  for (const button of tabButtons) {
+    const panel = document.getElementById(button.getAttribute('aria-controls') ?? '');
+    if (!panel) continue;
+    if (narrow) {
+      panel.setAttribute('role', 'tabpanel');
+      panel.setAttribute('aria-labelledby', button.id);
+    } else {
+      panel.removeAttribute('role');
+      panel.removeAttribute('aria-labelledby');
+    }
+  }
+}
+const narrowQuery = matchMedia('(max-width: 899px)');
+setPanelRoles(narrowQuery.matches);
+narrowQuery.addEventListener('change', (e) => setPanelRoles(e.matches));
 for (const button of tabButtons) button.onclick = () => showTab(button.dataset.tab ?? '');
 showTab(layout.dataset.tab ?? 'graph'); // sets the tab stops for the tab shown at startup
 // Left / Right, Home / End move to a tab and show it (automatic activation); Alt, Ctrl and Meta are the browser's.
@@ -282,6 +300,16 @@ document.querySelector<HTMLElement>('nav.tabs')!.addEventListener('keydown', (e)
   showTab(tabButtons[next]!.dataset.tab ?? '');
   tabButtons[next]!.focus();
 });
+// Shows the graph after something was added from the Nodes panel (#182, #199).
+// Below 900 px Nodes is hidden with the button that had the focus, which would fall to the page body; as #190 does
+// for a menu's summary, it goes to the tab just selected, the tab bar's one stop. At 900 px and above nothing is
+// hidden and the focus stays, for the next add. After the macro clash question the focus is in Nodes again: a modal
+// <dialog> gives it back to the button that opened it when it closes.
+function showGraphAfterAdd(): void {
+  const fromNodes = document.getElementById('panel-nodes')?.contains(document.activeElement) ?? false;
+  showTab('graph');
+  if (fromNodes && narrowQuery.matches) tabButtons.find((b) => b.dataset.tab === 'graph')?.focus();
+}
 
 // ---------------------------------------------------------------- palette
 // Groups that open and close, remembered in this browser (#180); the Macros group (#141) comes first.
@@ -291,26 +319,26 @@ const palette = mountPalette(
   // What was added is in the graph: show it (#182).
   (type) => {
     void studio.addNode(type);
-    showTab('graph');
+    showGraphAfterAdd();
   },
 );
 const macroLibrary = mountMacroLibrary(
   palette.macroGroup,
   {
     // A preset or a macro added from the Macros group shows the graph too (#182), once it is in: after a clash
-    // question has been answered.
+    // question has been answered, and moves the focus as the palette does (#199).
     studio: {
       macroClash: (...args) => studio.macroClash(...args),
       replaceMacro: (...args) => studio.replaceMacro(...args),
       toDocument: () => studio.toDocument(),
       insertFragment: async (nodes, edges) => {
         await studio.insertFragment(nodes, edges);
-        showTab('graph');
+        showGraphAfterAdd();
       },
       addMacro: async (...args) => {
         const added = await studio.addMacro(...args);
         // False: nothing was added, and the reason is in the log.
-        if (added) showTab('graph');
+        if (added) showGraphAfterAdd();
         return added;
       },
     },

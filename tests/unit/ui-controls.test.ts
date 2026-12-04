@@ -216,7 +216,7 @@ describe('the catalog and the registry', () => {
   it('has the five nodes, core, with no input and the outputs of the issue, each with a factory', () => {
     expect(Object.keys(NODE_CATALOG).filter((t) => t.startsWith('ui.'))).toEqual(Object.keys(OUTPUTS));
     for (const [type, outputs] of Object.entries(OUTPUTS)) {
-      expect(NODE_CATALOG[type]).toMatchObject({ category: 'source', provider: 'core', inputs: {} });
+      expect(NODE_CATALOG[type]).toMatchObject({ category: 'ui', provider: 'core', inputs: {} });
       expect(Object.keys(NODE_CATALOG[type].outputs), type).toEqual(outputs);
       expect(NODE_CATALOG[type].params, type).toHaveProperty('elementId');
       expect(NODE_CATALOG[type].params, type).toHaveProperty('label');

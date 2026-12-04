@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { NODE_CATALOG } from '../../src/nodes/catalog';
-import { CATEGORY_ORDER, searchNodes } from '../../src/editor/node-search';
+import { MATH_SUBCATEGORIES, NODE_CATALOG } from '../../src/nodes/catalog';
+import { CATEGORY_ORDER, SUBCATEGORY_ORDER, searchNodes } from '../../src/editor/node-search';
 
 const defs = Object.values(NODE_CATALOG);
 const types = (query: string) => searchNodes(query, defs).map((d) => d.type);
@@ -77,5 +77,17 @@ describe('node search', () => {
   it('returns nothing when a word matches nothing', () => {
     expect(types('zzz')).toEqual([]);
     expect(types('camera zzz')).toEqual([]);
+  });
+
+  it('orders the categories with ui before logic and script after action (#197)', () => {
+    expect(CATEGORY_ORDER).toEqual(['source', 'tracking', 'filter', 'renderer', 'scene', 'geometry', 'output', 'math', 'color', 'ui', 'logic', 'action', 'script', 'debug', 'macro']);
+    // Each category once, and every category the catalog uses (NodeCategory has no runtime list of its own).
+    expect(new Set(CATEGORY_ORDER).size).toBe(CATEGORY_ORDER.length);
+    expect([...new Set(defs.map((d) => d.category))].sort()).toEqual([...CATEGORY_ORDER].sort());
+  });
+
+  it('orders the math subgroups as MATH_SUBCATEGORIES (#197)', () => {
+    expect(MATH_SUBCATEGORIES).toEqual(['Values and time', 'Arithmetic', 'Powers and trigonometry', 'Vectors', 'Matrices']);
+    expect(SUBCATEGORY_ORDER.math).toEqual(MATH_SUBCATEGORIES);
   });
 });
