@@ -2,6 +2,12 @@
  * Renderer conformance, custom geometry (#129, for geometry.custom in Phase 5): what each engine does with the
  * same positions, indices and vertex colours. Node: Three.js BufferGeometry; Babylon.js VertexData on a Mesh of a
  * NullEngine scene. Which side shows is checked in the browser (tests/e2e/conformance.spec.ts, "facing").
+ *
+ * #215 (Phase 5, for geometry.custom from a meshData value, #220) adds what each engine computes for normals (a fan of
+ * triangles of unequal area sharing a vertex, and an unindexed pair) and what RGBA vertex colours need on each. The
+ * Babylon.js adapter's conversion of Three.js data, babylonVertexData (babylon-adapter.ts), takes a core shape's
+ * GeometrySpec, not a BufferGeometry, and its copy and corner swap are inline: there is no exported step a custom
+ * geometry could go through yet, so nothing of it is tested here (the swap itself is in geometry-uvs.test.ts).
  */
 import { afterEach, describe, expect, test } from 'vitest';
 import * as THREE from 'three';
@@ -10,6 +16,9 @@ import { Scene } from '@babylonjs/core/scene';
 import { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
 import { VertexBuffer } from '@babylonjs/core/Buffers/buffer';
+import { PBRMaterial } from '@babylonjs/core/Materials/PBR/pbrMaterial';
+import { PrepareDefinesForAttributes } from '@babylonjs/core/Materials/materialHelper.functions';
+import { Constants } from '@babylonjs/core/Engines/constants';
 
 /** One triangle in the XY plane, counter-clockwise seen from +Z, as a marker-space custom shape would be. */
 const POSITIONS = [0, 0, 0, 10, 0, 0, 0, 10, 0];
@@ -81,5 +90,107 @@ describe('custom geometry conformance', () => {
     const mesh = babylonMesh(data);
     expect(mesh.getVertexBuffer(VertexBuffer.ColorKind)!.getSize()).toBe(3);
     expect(Array.from(mesh.getVerticesData(VertexBuffer.ColorKind)!)).toEqual(RGB);
+  });
+});
+
+/**
+ * A fan of three triangles sharing vertex 0 at the origin, counter-clockwise seen from outside (Three.js's winding),
+ * of unequal areas (50, 14.142, 5.196 mm²) and different face normals: +Z, (1, 0, 1)/√2 and (1, 1, 1)/√3.
+ */
+const FAN_POSITIONS = [0, 0, 0, 10, 0, 0, 0, 10, 0, -2, 0, 2, 0, -3, 3];
+const FAN_INDICES = [0, 1, 2, 0, 2, 3, 0, 3, 4];
+/** Each triangle's last two corners swapped, as the Babylon.js adapter gives Three.js's triangles (babylonVertexData). */
+const reversed = (indices: number[]) => indices.map((_, i) => indices[i - (i % 3) + [0, 2, 1][i % 3]]);
+const unit = (v: number[]) => { const l = Math.hypot(...v); return v.map((x) => x / l); };
+const negated = (v: number[]) => v.map((x) => -x);
+/** The shared vertex's normal weighted by area: the sum of the unnormalized face normals (0,0,100)+(20,0,20)+(6,6,6). */
+const AREA_WEIGHTED = unit([26, 6, 126]); // (0.20187, 0.04659, 0.97830)
+/** The shared vertex's normal unweighted: the sum of the three unit face normals. */
+const UNWEIGHTED = unit([Math.SQRT1_2 + 1 / Math.sqrt(3), 1 / Math.sqrt(3), 1 + Math.SQRT1_2 + 1 / Math.sqrt(3)]); // (0.47863, 0.21514, 0.85125)
+const close = (actual: ArrayLike<number>, expected: number[]) =>
+  expected.forEach((x, i) => expect(actual[i], `component ${i}`).toBeCloseTo(x, 4)); // |Δ| < 5e-5 per component of a unit normal
+
+describe('custom geometry conformance, normals and colours (#215)', () => {
+  test("normals: Three.js weights by area, Babylon.js does not (20.04° apart on this fan); on the adapter's reversed indices Babylon.js points outward without useRightHandedSystem and inward with it, as mesh.createNormals does in the studio's scene", () => {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(FAN_POSITIONS, 3));
+    g.setIndex(FAN_INDICES);
+    g.computeVertexNormals();
+    const three = Array.from(g.getAttribute('normal').array).slice(0, 3);
+    close(three, AREA_WEIGHTED);
+
+    // Babylon.js normalizes each face normal before summing them (mesh.vertexData.js, ComputeNormals): no weighting.
+    const plain: number[] = [];
+    VertexData.ComputeNormals(FAN_POSITIONS, reversed(FAN_INDICES), plain);
+    close(plain.slice(0, 3), UNWEIGHTED);
+    // useRightHandedSystem: true multiplies every face normal by −1: on the clockwise triangles the adapter gives
+    // Babylon.js, the normals then point into the shape, against Three.js's.
+    const rightHanded: number[] = [];
+    VertexData.ComputeNormals(FAN_POSITIONS, reversed(FAN_INDICES), rightHanded, { useRightHandedSystem: true });
+    close(rightHanded.slice(0, 3), negated(UNWEIGHTED));
+    // Babylon.js's own recompute on a mesh passes the scene's flag (abstractMesh.pure.js, createNormals).
+    const data = new VertexData();
+    data.positions = FAN_POSITIONS;
+    data.indices = reversed(FAN_INDICES);
+    const mesh = babylonMesh(data);
+    mesh.createNormals(false);
+    close(Array.from(mesh.getVerticesData(VertexBuffer.NormalKind)!).slice(0, 3), negated(UNWEIGHTED));
+
+    // The angle between the two engines' normals (Babylon.js's outward one), measured: 20.044°. Within 0.01°: the
+    // Float32 normal of Three.js moves it by about 1e-5°.
+    const angle = (Math.acos(three.reduce((a, x, i) => a + x * plain[i], 0)) * 180) / Math.PI;
+    expect(Math.abs(angle - 20.044)).toBeLessThan(0.01);
+  });
+
+  test("normals, unindexed: both give each vertex its face's normal; Babylon.js's, on the adapter's 0..n−1 indices reversed with useRightHandedSystem, is negated", () => {
+    // Two triangles with no shared index: +Z, then (1, 0, 1)/√2, both counter-clockwise seen from outside.
+    const positions = [...POSITIONS, 0, 0, 0, 0, 10, 0, -10, 0, 10];
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    g.computeVertexNormals();
+    const flat = [0, 0, 1, 0, 0, 1, 0, 0, 1, ...[0, 1, 2].flatMap(() => unit([1, 0, 1]))];
+    close(Array.from(g.getAttribute('normal').array), flat);
+
+    const plain: number[] = [];
+    VertexData.ComputeNormals(positions, reversed([0, 1, 2, 3, 4, 5]), plain);
+    close(plain, flat);
+    const rightHanded: number[] = [];
+    VertexData.ComputeNormals(positions, reversed([0, 1, 2, 3, 4, 5]), rightHanded, { useRightHandedSystem: true });
+    close(rightHanded, negated(flat));
+  });
+
+  test('colours RGBA: Three.js keeps itemSize 4, with vertexColors and transparent off by default; Babylon.js keeps stride 4 but hasVertexAlpha stays false, so VERTEXALPHA and blending are off until it is set', () => {
+    const RGBA = [1, 0, 0, 0.5, 0, 1, 0, 0.5, 0, 0, 1, 0.5];
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('color', new THREE.Float32BufferAttribute(RGBA, 4));
+    expect(g.getAttribute('color').itemSize).toBe(4);
+    // Three.js reads the alpha only with material.vertexColors (vertexAlphas, WebGLPrograms.js) and blends it only with
+    // material.transparent; a MeshStandardMaterial has both off.
+    const material = new THREE.MeshStandardMaterial();
+    expect(material.vertexColors).toBe(false);
+    expect(material.transparent).toBe(false);
+
+    const data = new VertexData();
+    data.positions = POSITIONS;
+    data.indices = [0, 1, 2];
+    data.colors = RGBA;
+    const mesh = babylonMesh(data);
+    expect(mesh.getVertexBuffer(VertexBuffer.ColorKind)!.getSize()).toBe(4);
+    const pbr = new PBRMaterial('m', mesh.getScene());
+    // As the adapter's materials (blendLikeThree, babylon-adapter.ts): an alpha mode, no transparencyMode, so
+    // needAlphaBlendingForMesh reaches mesh.hasVertexAlpha (material.pure.js).
+    pbr.alphaMode = Constants.ALPHA_LAYER_ACCUMULATE;
+    const defines = (): Record<string, unknown> => {
+      const d: Record<string, unknown> = { _areAttributesDirty: true, _needNormals: true, _needUVs: false };
+      PrepareDefinesForAttributes(mesh, d, true, false);
+      return d;
+    };
+    // The alpha is in the buffer, but applying the data does not mark the mesh: the shader drops it, nothing blends.
+    expect(mesh.hasVertexAlpha).toBe(false);
+    expect(defines().VERTEXALPHA).toBe(false);
+    expect(pbr.needAlphaBlendingForMesh(mesh)).toBe(false);
+    mesh.hasVertexAlpha = true;
+    expect(defines().VERTEXALPHA).toBe(true);
+    expect(pbr.needAlphaBlendingForMesh(mesh)).toBe(true);
   });
 });
