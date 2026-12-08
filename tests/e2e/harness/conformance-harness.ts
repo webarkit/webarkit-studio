@@ -28,6 +28,10 @@ import { PBRMaterial } from '@babylonjs/core/Materials/PBR/pbrMaterial';
 import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
 import { BackgroundMaterial } from '@babylonjs/core/Materials/Background/backgroundMaterial';
 import { Texture } from '@babylonjs/core/Materials/Textures/texture';
+import { RawTexture } from '@babylonjs/core/Materials/Textures/rawTexture';
+import { Constants } from '@babylonjs/core/Engines/constants';
+// RawTexture uploads through the engine's raw-texture extension, which a side-effect import registers (#135).
+import '@babylonjs/core/Engines/Extensions/engine.rawTexture';
 import { VideoTexture } from '@babylonjs/core/Materials/Textures/videoTexture';
 import { HDRCubeTexture } from '@babylonjs/core/Materials/Textures/hdrCubeTexture';
 import { DirectionalLight } from '@babylonjs/core/Lights/directionalLight';
@@ -82,10 +86,30 @@ export interface MaterialDesc {
   babylonUv?: { uOffset?: number; vOffset?: number; uScale?: number; vScale?: number };
   repeat?: number;
   wrap?: 'repeat' | 'clamp';
+  /**
+   * #215: a 2 × 2 data texture, nearest, no mipmaps (Three.js DataTexture, Babylon.js RawTexture), its first row of data
+   * at v = 0 on both (Three.js flipY false, Babylon.js invertY false). CHECKER's texels, by row then column.
+   * babylonInvertY: Babylon.js's RawTexture invertY (default false), to see what a flip does. `map`, `wrap`, `repeat` and
+   * `babylonUv` are ignored with a dataMap (clamp, no repeat, no offset).
+   */
+  dataMap?: 'checker';
+  babylonInvertY?: boolean;
 }
 
+/**
+ * #215: the 2 × 2 "checker", four distinct texels (a two-colour checker would look the same turned 180° or transposed),
+ * as sRGB bytes; a channel at 128 would show a colour space read differently (both engines read it as sRGB here).
+ * Row 0 (v = 0): red, green; row 1 (v = 1): blue, mid grey #808080.
+ */
+export const CHECKER: number[][] = [
+  [255, 0, 0, 255],
+  [0, 255, 0, 255],
+  [0, 0, 255, 255],
+  [128, 128, 128, 255],
+];
+
 export interface ObjectDesc {
-  shape: 'plane' | 'sphere' | 'box' | 'cylinder' | 'triangle' | 'triangleUnindexed';
+  shape: 'plane' | 'sphere' | 'box' | 'cylinder' | 'triangle' | 'triangleUnindexed' | 'quad';
   /** plane: width = height = size; sphere: diameter; box: edge; cylinder: diameter and height. */
   size: number;
   position: V3;
@@ -99,10 +123,23 @@ export interface ObjectDesc {
    * (Babylon's right-handed scene shows clockwise faces). raw: build as the engine does, untranslated.
    */
   raw?: boolean;
-  /** Both engines: the custom triangle wound the other way (clockwise seen from +Z). */
+  /** Both engines: the custom triangle wound the other way (clockwise seen from +Z). Ignored for `quad`. */
   clockwise?: boolean;
   castShadow?: boolean;
   receiveShadow?: boolean;
+  /**
+   * #215, custom shapes (triangle, quad) only: per-vertex colours, flat, 3 or 4 numbers a vertex (from the length),
+   * linear or not as the case says, given to both engines as they are. Three.js: a `color` attribute of that item size
+   * and vertexColors on the material; Babylon.js: VertexData.colors, padded to RGBA with alpha 1 when given RGB.
+   */
+  colors?: number[];
+  /** #215, custom shapes only: per-vertex uvs, flat, as given to both (Three.js `uv`, Babylon.js VertexData.uvs). */
+  uvs?: number[];
+  /**
+   * #215: what RGBA vertex colours need for their alpha to show (tests/unit/conformance/custom-geometry.test.ts):
+   * Three.js material.transparent, Babylon.js mesh.hasVertexAlpha.
+   */
+  vertexAlpha?: boolean;
 }
 
 export interface LightDesc {
@@ -219,6 +256,10 @@ export type AdapterOp =
   | { op: 'setRendererOption'; three?: Record<string, unknown>; babylon?: Record<string, unknown> };
 
 const DEG = Math.PI / 180;
+
+/** #215: a square of side s in the XY plane, counter-clockwise seen from +Z: (−,−), (+,−), (+,+), (−,+). */
+const QUAD_CORNERS = (s: number) => [-s / 2, -s / 2, 0, s / 2, -s / 2, 0, s / 2, s / 2, 0, -s / 2, s / 2, 0];
+const QUAD_INDICES = [0, 1, 2, 0, 2, 3];
 
 /**
  * sRGB hex to Babylon's linear Color3 with the exact sRGB curve, as Three.js's ColorManagement converts a hex string.
@@ -492,11 +533,21 @@ async function open(engine: Engine, size: number, options: OpenOptions = {}): Pr
   }
 
   // ---------------------------------------------------------------- Three.js builders
-  function threeMaterial(m: MaterialDesc): THREE.Material {
+  function threeMaterial(m: MaterialDesc, o?: ObjectDesc): THREE.Material {
     const side = m.side === 'back' ? THREE.BackSide : m.side === 'double' ? THREE.DoubleSide : THREE.FrontSide;
-    const common = { side, transparent: (m.opacity ?? 1) < 1, opacity: m.opacity ?? 1 };
+    const common = { side, transparent: (m.opacity ?? 1) < 1 || !!o?.vertexAlpha, opacity: m.opacity ?? 1, vertexColors: !!o?.colors };
     let map: THREE.Texture | null = null;
-    if (m.map) {
+    if (m.dataMap) {
+      const data = new THREE.DataTexture(new Uint8Array(CHECKER.flat()), 2, 2, THREE.RGBAFormat, THREE.UnsignedByteType);
+      data.colorSpace = THREE.SRGBColorSpace;
+      data.flipY = false;
+      data.magFilter = THREE.NearestFilter;
+      data.minFilter = THREE.NearestFilter;
+      data.generateMipmaps = false;
+      data.needsUpdate = true;
+      map = data;
+      extras.push(data);
+    } else if (m.map) {
       const t = textures.get(m.map)!;
       map = 'canvas' in t ? new THREE.CanvasTexture(t.canvas) : new THREE.VideoTexture(t.video);
       map.colorSpace = THREE.SRGBColorSpace;
@@ -535,13 +586,18 @@ async function open(engine: Engine, size: number, options: OpenOptions = {}): Pr
       case 'cylinder':
         return new THREE.CylinderGeometry(s / 2, s / 2, s, 64);
       case 'triangle':
-      case 'triangleUnindexed': {
+      case 'triangleUnindexed':
+      case 'quad': {
         const g = new THREE.BufferGeometry();
-        const corners = [-s / 2, -s / 2, 0, s / 2, -s / 2, 0, 0, s / 2, 0];
+        const corners = o.shape === 'quad' ? QUAD_CORNERS(s) : [-s / 2, -s / 2, 0, s / 2, -s / 2, 0, 0, s / 2, 0];
         // Clockwise: the second and third corners swapped, so an unindexed geometry is wound that way too.
-        if (o.clockwise) corners.splice(3, 6, 0, s / 2, 0, s / 2, -s / 2, 0);
+        if (o.clockwise && o.shape !== 'quad') corners.splice(3, 6, 0, s / 2, 0, s / 2, -s / 2, 0);
         g.setAttribute('position', new THREE.Float32BufferAttribute(corners, 3));
         if (o.shape === 'triangle') g.setIndex([0, 1, 2]);
+        if (o.shape === 'quad') g.setIndex(QUAD_INDICES);
+        const n = corners.length / 3;
+        if (o.colors) g.setAttribute('color', new THREE.Float32BufferAttribute(o.colors, o.colors.length / n));
+        if (o.uvs) g.setAttribute('uv', new THREE.Float32BufferAttribute(o.uvs, 2));
         g.computeVertexNormals();
         return g;
       }
@@ -616,7 +672,7 @@ async function open(engine: Engine, size: number, options: OpenOptions = {}): Pr
     built.push(root);
     let shadows = false;
     for (const o of desc.objects) {
-      const mesh = new THREE.Mesh(threeGeometry(o), threeMaterial(o.material));
+      const mesh = new THREE.Mesh(threeGeometry(o), threeMaterial(o.material, o));
       mesh.position.set(...o.position);
       if (o.rotation) mesh.rotation.set(o.rotation[0] * DEG, o.rotation[1] * DEG, o.rotation[2] * DEG, 'XYZ');
       if (o.scale) mesh.scale.set(...o.scale);
@@ -676,7 +732,12 @@ async function open(engine: Engine, size: number, options: OpenOptions = {}): Pr
   function babylonMaterial(m: MaterialDesc, scene: BScene): Promise<BMaterial> {
     const colour = (hex: string) => (m.rawHex ? Color3.FromHexString(hex) : linearColor3(hex));
     let mapTexture: Promise<BaseTexture | null> = Promise.resolve(null);
-    if (m.map) {
+    if (m.dataMap) {
+      const raw = new RawTexture(new Uint8Array(CHECKER.flat()), 2, 2, Constants.TEXTUREFORMAT_RGBA, scene, false, m.babylonInvertY ?? false, Texture.NEAREST_SAMPLINGMODE);
+      raw.wrapU = raw.wrapV = Texture.CLAMP_ADDRESSMODE;
+      extras.push(raw);
+      mapTexture = Promise.resolve(raw);
+    } else if (m.map) {
       const t = textures.get(m.map)!;
       mapTexture = new Promise((resolve) => {
         let tex: Texture;
@@ -754,14 +815,24 @@ async function open(engine: Engine, size: number, options: OpenOptions = {}): Pr
       case 'cylinder':
         return CreateCylinder('cylinder', { diameter: s, height: s, tessellation: 64 }, scene);
       case 'triangle':
-      case 'triangleUnindexed': {
+      case 'triangleUnindexed':
+      case 'quad': {
         const mesh = new Mesh(o.shape, scene);
         const v = new VertexData();
-        v.positions = [-s / 2, -s / 2, 0, s / 2, -s / 2, 0, 0, s / 2, 0];
-        if (o.clockwise) v.positions.splice(3, 6, 0, s / 2, 0, s / 2, -s / 2, 0);
+        v.positions = o.shape === 'quad' ? QUAD_CORNERS(s) : [-s / 2, -s / 2, 0, s / 2, -s / 2, 0, 0, s / 2, 0];
+        if (o.clockwise && o.shape !== 'quad') v.positions.splice(3, 6, 0, s / 2, 0, s / 2, -s / 2, 0);
         if (o.shape === 'triangle') v.indices = o.raw ? [0, 1, 2] : [0, 2, 1];
-        v.normals = [0, 0, 1, 0, 0, 1, 0, 0, 1];
+        // Each triangle's last two corners swapped, as the triangle's (Babylon.js's right-handed scene shows clockwise faces).
+        if (o.shape === 'quad') v.indices = o.raw ? QUAD_INDICES : [0, 2, 1, 0, 3, 2];
+        const n = v.positions.length / 3;
+        v.normals = Array.from({ length: n }, () => [0, 0, 1]).flat();
+        if (o.colors) {
+          const k = o.colors.length / n;
+          v.colors = k === 4 ? o.colors : o.colors.flatMap((c, i) => (i % 3 === 2 ? [c, 1] : [c]));
+        }
+        if (o.uvs) v.uvs = o.uvs;
         v.applyToMesh(mesh);
+        if (o.vertexAlpha) mesh.hasVertexAlpha = true;
         return mesh;
       }
     }

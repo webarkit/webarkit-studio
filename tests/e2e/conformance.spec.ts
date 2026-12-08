@@ -2906,6 +2906,88 @@ test.describe('conformance: facing', () => {
   }
 });
 
+// #215 (Phase 5, for geometry.custom from a meshData value, #220): what the custom shapes of "facing" draw with vertex
+// colours, RGBA vertex alpha and uvs, unlit (the harness's `basic`: MeshBasicMaterial on Three.js, an unlit PBRMaterial on
+// Babylon.js), tone mapping off. Built in the harness with each engine's own classes, translated as "facing" does
+// (Babylon.js's indices reversed). Node half: tests/unit/conformance/custom-geometry.test.ts.
+test.describe('conformance: custom geometry shown', () => {
+  /** sRGB encode, 0..1 to 0..255. */
+  const encode = (c: number) => 255 * (c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055);
+  const COLOUR = [0.5, 0.25, 0.75];
+  /** The two readings of (0.5, 0.25, 0.75): taken as linear and encoded for the sRGB output (188, 137, 225); taken as sRGB (128, 64, 191). */
+  const AS_LINEAR = COLOUR.map(encode);
+  const AS_SRGB = COLOUR.map((c) => 255 * c);
+  const triangle = (o: Partial<SceneDesc['objects'][number]>): SceneDesc => ({
+    size: 128,
+    objects: [{ ...FILL, shape: 'triangle', size: 60, material: { kind: 'basic', color: '#ffffff' }, ...o } as SceneDesc['objects'][number]],
+    lights: [],
+  });
+  const C8: [number, number, number, number] = [60, 60, 8, 8];
+
+  test('vertex colours on an unlit triangle, (0.5, 0.25, 0.75) at every vertex: both engines read them as linear, the same pixels with no translation', async ({ page }) => {
+    const desc = triangle({ colors: [0, 1, 2].flatMap(() => COLOUR) });
+    const r = await onBoth(page, 128, () => shoot(page, desc, { c: C8 }));
+    console.log('custom colours', JSON.stringify({ r, AS_LINEAR, AS_SRGB }));
+    for (const e of ENGINES) {
+      expect(r[e].c[3], `${e} alpha`).toBeGreaterThanOrEqual(250);
+      expect(maxDiff(r[e].c, AS_LINEAR), `${e} ${rgb(r[e].c)} as linear`).toBeLessThanOrEqual(SAME);
+      expect(maxDiff(r[e].c, AS_SRGB), `${e} ${rgb(r[e].c)} not as sRGB`).toBeGreaterThan(LOOK);
+    }
+    expect(maxDiff(r.babylon.c, r.three.c)).toBeLessThanOrEqual(SAME);
+  });
+
+  test('RGBA vertex colours, alpha 0.5, with the flags (Three.js transparent, Babylon.js hasVertexAlpha): framebuffer alpha 128 and the same RGBA on both', async ({ page }) => {
+    const desc = triangle({ colors: [0, 1, 2].flatMap(() => [...COLOUR, 0.5]), vertexAlpha: true });
+    const r = await onBoth(page, 128, () => shoot(page, desc, { c: C8 }));
+    console.log('custom alpha', JSON.stringify(r));
+    for (const e of ENGINES) {
+      expect(Math.abs(r[e].c[3] - 128), `${e} alpha ${r[e].c[3]}`).toBeLessThanOrEqual(SAME);
+      // Blended over the transparent clear (0, 0, 0, 0): the framebuffer holds the linear reading × 0.5 (94, 68, 112).
+      expect(maxDiff(r[e].c, AS_LINEAR.map((c) => c * 0.5)), `${e} ${rgb(r[e].c)}`).toBeLessThanOrEqual(SAME);
+    }
+    expect(maxDiff(r.babylon.c, r.three.c)).toBeLessThanOrEqual(SAME);
+    expect(Math.abs(r.babylon.c[3] - r.three.c[3])).toBeLessThanOrEqual(SAME);
+  });
+
+  test('control: RGBA vertex colours, alpha 0.5, without the flags: both draw opaque (alpha 255), the alpha dropped', async ({ page }) => {
+    const desc = triangle({ colors: [0, 1, 2].flatMap(() => [...COLOUR, 0.5]) });
+    const r = await onBoth(page, 128, () => shoot(page, desc, { c: C8 }));
+    console.log('custom alpha, no flags', JSON.stringify(r));
+    for (const e of ENGINES) expect(r[e].c[3], `${e} alpha`).toBeGreaterThanOrEqual(250);
+  });
+
+  // The quad (60 mm at −50 mm) covers about x, y 26..102 px; each region is 8 px well inside one quadrant. Screen up is
+  // marker +Y, so uv (0, 0) at the (−, −) corner puts texel row 0 (v = 0) at the bottom.
+  /** The harness's CHECKER (sRGB bytes, read as sRGB and encoded back), by row then column: red, green; blue, #808080. */
+  const CHECKER_TEXELS = [[255, 0, 0], [0, 255, 0], [0, 0, 255], [128, 128, 128]];
+  const QUADRANTS: Record<string, [number, number, number, number]> = { bottomLeft: [36, 84, 8, 8], bottomRight: [84, 84, 8, 8], topLeft: [36, 36, 8, 8], topRight: [84, 36, 8, 8] };
+  const EXPECTED: Record<string, number[]> = { bottomLeft: CHECKER_TEXELS[0], bottomRight: CHECKER_TEXELS[1], topLeft: CHECKER_TEXELS[2], topRight: CHECKER_TEXELS[3] };
+  const quad = (babylonInvertY?: boolean): SceneDesc => ({
+    size: 128,
+    objects: [{ ...FILL, shape: 'quad', size: 60, uvs: [0, 0, 1, 0, 1, 1, 0, 1], material: { kind: 'basic', color: '#ffffff', dataMap: 'checker', babylonInvertY } }],
+    lights: [],
+  });
+
+  test('uvs: a quad with a 2 × 2 data texture (four texels): each quadrant shows the texel its uvs name, the same on both with the uvs as given', async ({ page }) => {
+    const r = await onBoth(page, 128, () => shoot(page, quad(), QUADRANTS));
+    console.log('custom uvs', JSON.stringify(r));
+    for (const e of ENGINES)
+      for (const [k, want] of Object.entries(EXPECTED)) {
+        expect(r[e][k][3], `${e} ${k} alpha`).toBeGreaterThanOrEqual(250);
+        expect(maxDiff(r[e][k], want), `${e} ${k} ${rgb(r[e][k])}, want ${want}`).toBeLessThanOrEqual(SAME);
+      }
+    for (const k of Object.keys(QUADRANTS)) expect(maxDiff(r.babylon[k], r.three[k]), k).toBeLessThanOrEqual(SAME);
+  });
+
+  test('control: Babylon.js RawTexture with invertY swaps the top and bottom rows of texels', async ({ page }) => {
+    await open(page, 'babylon', 128);
+    const r = await shoot(page, quad(true), QUADRANTS);
+    console.log('custom uvs, invertY', JSON.stringify(r));
+    const swapped: Record<string, string> = { topLeft: 'bottomLeft', topRight: 'bottomRight', bottomLeft: 'topLeft', bottomRight: 'topRight' };
+    for (const [k, from] of Object.entries(swapped)) expect(maxDiff(r[k], EXPECTED[from]), `${k} ${rgb(r[k])}, want ${EXPECTED[from]}`).toBeLessThanOrEqual(SAME);
+  });
+});
+
 test.describe('conformance: material defaults', () => {
   test('a fresh PBR material on each engine', async ({ page }) => {
     const r = await onBoth(page, 64, () => page.evaluate(() => (window as never as { H: Harness }).H.state('materialDefaults')));
