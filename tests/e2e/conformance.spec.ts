@@ -22,6 +22,7 @@ import type { EnvironmentSpec } from '../../src/core/environment';
 import type { GeometrySpec } from '../../src/core/geometry';
 import { multiplyMatrices, nonZeroScale, transformMatrix, transformPoint } from '../../src/core/math';
 import { babylonFog, babylonPbrPixel, threeFog, threePixel } from '../unit/conformance/fog-model';
+import { AR_PROJECTION } from '../unit/conformance/ar-projection';
 
 const ENGINES = ['three', 'babylon'] as const;
 type Engine = (typeof ENGINES)[number];
@@ -2621,6 +2622,241 @@ test.describe('conformance: fog, three distances', () => {
     }
   });
 });
+
+/**
+ * Fog translated (#215 Task 7, for #219): can one set of fog params give one picture? Babylon.js with the harness's
+ * ThreeFog material plugin (tests/e2e/harness/three-fog-plugin.ts, registered for every PBR material before anything
+ * is built) against Three.js as it is. Each case shoots three pages: Three.js, Babylon.js with the plugin, and
+ * Babylon.js without it, the control: the plugin-on result must be `same` (SAME) as Three.js, the plugin-off one must
+ * not, so a case cannot pass because the plugin did nothing.
+ * Off-axis: the studio's AR projection (tests/unit/conformance/ar-projection.ts, a 640 × 480 video) on the square
+ * canvas, read at the centre, the right edge and the top-right corner, where Babylon.js's radial distance exceeds the
+ * view depth by up to 19 % (radialOverDepth). The plane is flat at d, so Three.js's view depth is d at every pixel.
+ */
+interface FogOpen {
+  fogTranslation?: boolean;
+  toneMapping?: 'aces';
+  projection?: number[];
+}
+async function openFog(page: Page, engine: Engine, opts: FogOpen) {
+  await page.setContent('<!doctype html><title>conformance</title><body style="margin:0">');
+  await page.addScriptTag({ content: bundle });
+  await page.evaluate(
+    async ([e, o]) => {
+      const w = window as never as { H: Harness; openConformance(e: string, s: number, o: object): Promise<Harness> };
+      w.H = await w.openConformance(e, 128, { exactSrgb: true, ...o });
+    },
+    [engine, opts] as const,
+  );
+}
+type FogRun = 'three' | 'babylon' | 'babylonOff';
+const FOG_RUNS: FogRun[] = ['three', 'babylon', 'babylonOff'];
+/** Three.js, Babylon.js with the plugin and Babylon.js without it, each in a fresh page with `opts`. */
+async function fogRuns<T>(page: Page, opts: FogOpen, run: () => Promise<T>): Promise<Record<FogRun, T>> {
+  const out = {} as Record<FogRun, T>;
+  for (const r of FOG_RUNS) {
+    await openFog(page, r === 'three' ? 'three' : 'babylon', { ...opts, fogTranslation: r === 'babylon' });
+    out[r] = await run();
+  }
+  return out;
+}
+const OFF_AXIS: Record<string, [number, number, number, number]> = { c: FOG_CENTRE, edge: [122, 62, 4, 4], corner: [122, 2, 4, 4] };
+
+/** Every region (all logged first): drawn on all three runs, Babylon.js with the plugin `same` as Three.js, without it not. */
+function expectTranslated(label: string, r: Record<FogRun, Record<string, number[]>>) {
+  for (const k of Object.keys(r.three)) {
+    const on = maxDiff(r.babylon[k], r.three[k]);
+    const off = maxDiff(r.babylonOff[k], r.three[k]);
+    console.log(`fogT ${label} [${k}]: three ${fmt(rgb(r.three[k]))}, babylon+plugin ${fmt(rgb(r.babylon[k]))} (Δ ${on.toFixed(1)}), babylon ${fmt(rgb(r.babylonOff[k]))} (Δ ${off.toFixed(1)})`);
+    test.info().annotations.push({ type: `fogT ${label} [${k}]`, description: `three ${fmt(rgb(r.three[k]))}, plugin ${fmt(rgb(r.babylon[k]))}, off ${fmt(rgb(r.babylonOff[k]))}` });
+  }
+  for (const k of Object.keys(r.three)) {
+    const on = maxDiff(r.babylon[k], r.three[k]);
+    const off = maxDiff(r.babylonOff[k], r.three[k]);
+    for (const run of FOG_RUNS) expect(r[run][k][3], `${run} drawn at ${k}`).toBeGreaterThanOrEqual(250);
+    expect(off, `${k}: control, Babylon.js without the plugin differs from Three.js`).toBeGreaterThan(SAME);
+    expect(on, `${k}: Babylon.js with the plugin, ${fmt(rgb(r.babylon[k]))}, against Three.js, ${fmt(rgb(r.three[k]))}`).toBeLessThanOrEqual(SAME);
+  }
+}
+
+const COLOURED_FOG: Fog = { mode: 'linear', color: '#3060c0', near: 100, far: 1000 };
+const TRANSLATED_CASES: Array<{ name: string; d: number; fog: Fog; color: string }> = [
+  ...[200, 500, 800].map((d) => ({ name: `linear 100–1000, ${d} mm, black in white`, d, fog: WHITE_LINEAR, color: '#000000' })),
+  ...[200, 500, 800].map((d) => ({ name: `exp2 0.002, ${d} mm, black in white`, d, fog: WHITE_EXP2, color: '#000000' })),
+  { name: 'linear 100–1000, 500 mm, #808080 in #3060c0', d: 500, fog: COLOURED_FOG, color: '#808080' },
+];
+const OFF_AXIS_CASES = [TRANSLATED_CASES[1], TRANSLATED_CASES[4], TRANSLATED_CASES[6]];
+/**
+ * With ACES on, a coloured object is not `same`, and the plugin is not the cause: the two engines' ACES curves differ on
+ * the object before the fog (the #808080 plane without fog: Three.js 141, Babylon.js 104), which #137 already treats as
+ * two looks the engines do not promise to share. The model, both engines mixing after the encode (threePixel):
+ *   Three.js   = T + (F − T)·a,   Babylon.js with the plugin = B + (F − B)·a,
+ * with T and B the tone-mapped object without fog, F the fog colour and a the amount (the same on both, Three.js's).
+ * So, exactly, Babylon.js = Three.js − (1 − a)·(T − B) per channel. At 500 mm in linear 100–1000, a = smoothstep(0.444)
+ * = 0.417: 102 − 0.583 × 37 = 80.4, measured 80. These cases assert that, with T and B read in the same test.
+ * A black object tone maps to black on both, so those cases are `same` with ACES on.
+ */
+const acesResidual = (toneMapping: 'aces' | undefined, c: { color: string }) => toneMapping === 'aces' && c.color !== '#000000';
+
+/** The ACES residual of a coloured object in fog: the model above, per region and channel, within SAME. */
+async function expectAcesResidual(page: Page, label: string, c: { d: number; fog: Fog; color: string }, opts: FogOpen, regions: Record<string, [number, number, number, number]>) {
+  const r = await fogRuns(page, opts, () => shoot(page, fogScene(c.d, c.fog, c.color), regions));
+  const nf = await fogRuns(page, opts, () => shoot(page, { ...fogScene(c.d, c.fog, c.color), fog: undefined }, regions));
+  const a = fogAmount('three', c.fog, c.d);
+  const predicted = (k: string) => [0, 1, 2].map((i) => r.three[k][i] - (1 - a) * (nf.three[k][i] - nf.babylon[k][i]));
+  for (const k of Object.keys(regions)) {
+    const p = predicted(k);
+    console.log(
+      `fogT ${label} [${k}]: three ${fmt(rgb(r.three[k]))}, babylon+plugin ${fmt(rgb(r.babylon[k]))}, predicted ${fmt(p)} (a ${a.toFixed(3)}; no fog: three ${fmt(rgb(nf.three[k]))}, babylon ${fmt(rgb(nf.babylon[k]))}), babylon without plugin ${fmt(rgb(r.babylonOff[k]))}`,
+    );
+    test.info().annotations.push({ type: `fogT ${label} [${k}]`, description: `three ${fmt(rgb(r.three[k]))}, plugin ${fmt(rgb(r.babylon[k]))}, predicted ${fmt(p)}, off ${fmt(rgb(r.babylonOff[k]))}` });
+  }
+  for (const k of Object.keys(regions)) {
+    const p = predicted(k);
+    for (const run of FOG_RUNS) expect(r[run][k][3], `${run} drawn at ${k}`).toBeGreaterThanOrEqual(250);
+    // The ACES gap itself, without fog: the plugin changes nothing there, and the engines differ.
+    expect(maxDiff(nf.babylon[k], nf.babylonOff[k]), `${k}: no fog, the plugin is a no-op`).toBeLessThanOrEqual(0);
+    expect(maxDiff(nf.babylon[k], nf.three[k]), `${k}: no fog, the ACES curves differ`).toBeGreaterThan(SAME);
+    // Control: without the plugin, Babylon.js is not the model.
+    expect(maxDiff(r.babylonOff[k], p), `${k}: control, Babylon.js without the plugin against the model`).toBeGreaterThan(SAME);
+    expect(maxDiff(r.babylon[k], p), `${k}: Babylon.js with the plugin, ${fmt(rgb(r.babylon[k]))}, against the model, ${fmt(p)}`).toBeLessThanOrEqual(SAME);
+  }
+}
+
+for (const toneMapping of [undefined, 'aces'] as const) {
+  const tm = toneMapping ? 'ACES on' : 'tone mapping off';
+  test.describe(`conformance: fog translated by a Babylon.js material plugin, ${tm} (#215)`, () => {
+    for (const c of TRANSLATED_CASES) {
+      if (acesResidual(toneMapping, c)) {
+        test(`fog ${c.name}, centre: with the plugin, Babylon.js is Three.js less (1 − amount) of the ACES gap (#137), without it not`, async ({ page }) => {
+          await expectAcesResidual(page, `${tm} ${c.name} centre`, c, { toneMapping }, { c: FOG_CENTRE });
+        });
+        continue;
+      }
+      test(`fog ${c.name}, centre: Babylon.js with the plugin the same as Three.js, without it not`, async ({ page }) => {
+        const r = await fogRuns(page, { toneMapping }, () => shoot(page, fogScene(c.d, c.fog, c.color), { c: FOG_CENTRE }));
+        if (!toneMapping) {
+          const model = fogModel('three', c.fog, c.color, c.d);
+          for (let i = 0; i < 3; i++) expect(Math.abs(r.three.c[i] - model[i]), `Three.js channel ${i} against its model ${fmt(model)}`).toBeLessThanOrEqual(1);
+        }
+        expectTranslated(`${tm} ${c.name} centre`, r);
+      });
+    }
+    for (const c of OFF_AXIS_CASES) {
+      if (acesResidual(toneMapping, c)) {
+        test(`fog ${c.name}, off-axis (AR projection: centre, edge, corner): with the plugin, Babylon.js is Three.js less (1 − amount) of the ACES gap (#137), without it not`, async ({ page }) => {
+          await expectAcesResidual(page, `${tm} ${c.name} off-axis`, c, { toneMapping, projection: [...AR_PROJECTION] }, OFF_AXIS);
+        });
+        continue;
+      }
+      test(`fog ${c.name}, off-axis (AR projection: centre, edge, corner): Babylon.js with the plugin the same as Three.js, without it not`, async ({ page }) => {
+        const r = await fogRuns(page, { toneMapping, projection: [...AR_PROJECTION] }, () => shoot(page, fogScene(c.d, c.fog, c.color), OFF_AXIS));
+        // A flat plane: Three.js fogs by view depth, the same at every pixel.
+        expect(maxDiff(r.three.corner, r.three.c), 'Three.js: corner as centre').toBeLessThanOrEqual(1);
+        expectTranslated(`${tm} ${c.name} off-axis`, r);
+      });
+    }
+  });
+}
+
+test.describe('conformance: fog translated, what the plugin reaches (#215)', () => {
+  test('fog control for ACES: the #808080 plane without fog, Three.js against Babylon.js (the tone curves alone)', async ({ page }) => {
+    const desc: SceneDesc = { size: 128, objects: [{ ...FILL, size: 1500, position: [0, 0, -500], material: { kind: 'basic', color: '#808080' } }], lights: [] };
+    const r = await fogRuns(page, { toneMapping: 'aces' }, () => shoot(page, desc, { c: FOG_CENTRE }));
+    const diff = maxDiff(r.babylon.c, r.three.c);
+    console.log(`fogT ACES no fog #808080: three ${fmt(rgb(r.three.c))}, babylon ${fmt(rgb(r.babylon.c))}, babylon without plugin ${fmt(rgb(r.babylonOff.c))} (Δ ${diff.toFixed(1)})`);
+    test.info().annotations.push({ type: 'fogT ACES no fog #808080', description: `three ${fmt(rgb(r.three.c))}, babylon ${fmt(rgb(r.babylon.c))}` });
+    // Without fog the plugin changes nothing.
+    expect(maxDiff(r.babylon.c, r.babylonOff.c)).toBeLessThanOrEqual(0);
+    // The engines' ACES curves differ on a mid grey (#137): the gap the fogged ACES cases carry.
+    expect(diff).toBeGreaterThan(SAME);
+  });
+
+  test('fog on a half-transparent plane (#808080, opacity 0.5) in #3060c0 linear fog at 500 mm: colour and alpha the same with the plugin, without it not', async ({ page }) => {
+    const desc: SceneDesc = { size: 128, objects: [{ ...FILL, size: 1500, position: [0, 0, -500], material: { kind: 'basic', color: '#808080', opacity: 0.5 } }], lights: [], fog: COLOURED_FOG };
+    const r = await fogRuns(page, {}, () => shoot(page, desc, { c: FOG_CENTRE }));
+    const four = (v: number[]) => v.map((x) => x.toFixed(1)).join('/');
+    const diff = (a: number[], b: number[]) => Math.max(...a.map((v, i) => Math.abs(v - b[i])));
+    console.log(`fogT alpha 0.5: three ${four(r.three.c)}, babylon+plugin ${four(r.babylon.c)} (Δ ${diff(r.babylon.c, r.three.c).toFixed(1)}), babylon ${four(r.babylonOff.c)} (Δ ${diff(r.babylonOff.c, r.three.c).toFixed(1)})`);
+    test.info().annotations.push({ type: 'fogT alpha 0.5', description: `three ${four(r.three.c)}, plugin ${four(r.babylon.c)}, off ${four(r.babylonOff.c)}` });
+    for (const run of FOG_RUNS) expect(r[run].c[3], `${run}: the plane is drawn, half transparent`).toBeGreaterThan(64);
+    expect(diff(r.babylonOff.c, r.three.c), 'control: Babylon.js without the plugin differs').toBeGreaterThan(SAME);
+    expect(diff(r.babylon.c, r.three.c), `Babylon.js with the plugin, ${four(r.babylon.c)}, against Three.js, ${four(r.three.c)} (RGBA)`).toBeLessThanOrEqual(SAME);
+  });
+
+  test('fog through the adapter: a black scene.primitive box (the adapter’s own PBRMaterial) in white linear fog at 500 mm', async ({ page }) => {
+    const d = 500;
+    const ops: AdapterOp[] = [
+      { op: 'createPrimitive', id: 'b', spec: { shape: 'box', size: 3 * d, color: '#000000' } },
+      { op: 'setPosition', id: 'b', position: [0, 0, -2.5 * d] },
+      { op: 'addRoot', id: 'b' },
+    ];
+    const r = await fogRuns(page, {}, () =>
+      page.evaluate(
+        async ([o, f, reg]) => {
+          const H = (window as never as { H: Harness }).H;
+          await H.buildAdapterScene(o);
+          await H.setFog(f);
+          H.render();
+          return { c: H.region(...reg), probe: H.fogProbe() };
+        },
+        [ops, WHITE_LINEAR, FOG_CENTRE] as const,
+      ),
+    );
+    console.log(`fogT adapter primitive probe: ${JSON.stringify(r.babylon.probe)}`);
+    expect(r.babylon.probe.length).toBeGreaterThan(0);
+    for (const p of r.babylon.probe) expect(p, 'the plugin reached the adapter’s material').toMatchObject({ className: 'PBRMaterial', plugin: true, babylonMix: 0, pluginMix: true });
+    expectTranslated('adapter primitive', { three: { c: r.three.c }, babylon: { c: r.babylon.c }, babylonOff: { c: r.babylonOff.c } });
+  });
+
+  test('fog through the adapter: a black unlit glTF square (the loader’s materials) in white linear fog at 500 mm', async ({ page }) => {
+    const d = 500;
+    const ops: AdapterOp[] = [
+      { op: 'loadModel', id: 'm', gltf: unlitSquareGltf(1.5 * d) },
+      { op: 'setPosition', id: 'm', position: [0, 0, -d] },
+      { op: 'addRoot', id: 'm' },
+    ];
+    const r = await fogRuns(page, {}, () =>
+      page.evaluate(
+        async ([o, f, reg]) => {
+          const H = (window as never as { H: Harness }).H;
+          await H.buildAdapterScene(o);
+          await H.setFog(f);
+          H.render();
+          return { c: H.region(...reg), probe: H.fogProbe() };
+        },
+        [ops, WHITE_LINEAR, FOG_CENTRE] as const,
+      ),
+    );
+    console.log(`fogT glTF probe: ${JSON.stringify(r.babylon.probe)}; without the plugin: ${JSON.stringify(r.babylonOff.probe)}`);
+    expect(r.babylon.probe.length).toBeGreaterThan(0);
+    // Reached by the global registration alone: nothing attaches the plugin to the loader's materials.
+    for (const p of r.babylon.probe) expect(p, 'the plugin reached the loader’s material').toMatchObject({ className: 'PBRMaterial', plugin: true, babylonMix: 0, pluginMix: true });
+    // The probe's control: without the plugin it finds Babylon.js's own mix.
+    for (const p of r.babylonOff.probe) expect(p).toMatchObject({ plugin: false, babylonMix: 1, pluginMix: false });
+    expectTranslated('glTF unlit', { three: { c: r.three.c }, babylon: { c: r.babylon.c }, babylonOff: { c: r.babylonOff.c } });
+  });
+
+  test('fog: the plugin’s regex key replaces Babylon.js’s mix in the compiled shader of the harness’s PBRMaterial', async ({ page }) => {
+    await openFog(page, 'babylon', { fogTranslation: true });
+    const probe = await page.evaluate(async ([d]) => {
+      const H = (window as never as { H: Harness }).H;
+      await H.build(d);
+      return H.fogProbe();
+    }, [fogScene(500, WHITE_LINEAR)] as const);
+    console.log(`fogT harness probe: ${JSON.stringify(probe)}`);
+    expect(probe).toHaveLength(1);
+    expect(probe[0]).toMatchObject({ className: 'PBRMaterial', plugin: true, babylonMix: 0, pluginMarker: true, pluginMix: true });
+  });
+});
+
+/** A square of half side `half` in glTF's XZ plane, facing +Y (the camera, once the adapter stands it up), black, KHR_materials_unlit. */
+function unlitSquareGltf(half: number): object {
+  const g = transparentSquareGltf(half, [0, 0, 0, 1], 1) as { materials: Array<Record<string, unknown>>; extensionsUsed?: string[] };
+  g.materials = [{ pbrMetallicRoughness: { baseColorFactor: [0, 0, 0, 1], metallicFactor: 0, roughnessFactor: 1 }, extensions: { KHR_materials_unlit: {} } }];
+  g.extensionsUsed = ['KHR_materials_unlit'];
+  return g;
+}
 
 test.describe('conformance: under the marker anchor (rotated 90° about X, translated)', () => {
   const ANCHOR = [1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 10, -5, -60, 1];
