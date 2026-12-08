@@ -15,7 +15,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { build } from 'esbuild';
 import { resolve } from 'node:path';
-import type { AdapterOp, Harness, SceneDesc, V3 } from './harness/conformance-harness';
+import type { AdapterOp, Harness, LinesDesc, SceneDesc, V3 } from './harness/conformance-harness';
 import type { MaterialSpec, TextureSpec } from '../../src/core/material';
 import type { LightSpec } from '../../src/core/light';
 import type { EnvironmentSpec } from '../../src/core/environment';
@@ -2673,5 +2673,190 @@ test.describe('conformance: renderer options, each engine its own (#137)', () =>
     expect(maxDiff(r.aces, r.plain), 'tone mapping on').toBeGreaterThan(LOOK);
     expect(maxDiff(r.final, r.plain), 'tone mapping off again').toBeLessThanOrEqual(SAME);
   });
+});
+
+// #215 (Phase 5, for #216's helpers: axes, grid, marker outline, bounds): 1 px lines on both engines, built in the
+// harness (SceneDesc `lines`: Three.js LineSegments + LineBasicMaterial, Babylon.js CreateLineSystem), since the
+// adapters have no lines yet. Node half: tests/unit/conformance/lines.test.ts. A 1 px line is read through rows and
+// columns, never `region`, whose average would mix in the background.
+//
+// Antialias: the adapters have no default (ThreeRendererOptions.antialias and BabylonRendererOptions.antialias are
+// required); the studio's renderer nodes default to true (src/nodes/catalog.ts); the harness opens both with false. Each
+// case states which it runs with.
+test.describe('conformance: lines', () => {
+  // At z −64 mm the 90° view at 128 px is 1 px per mm: column i's centre is x = i + 0.5 − 64, row j's is y = 64 − j − 0.5.
+  // The lines lie on pixel centres, off the middle so a mirror would show: the horizontal one on row 43 (y 20.5, x −40..10),
+  // the vertical one on column 84 (x 20.5, y −40..30). Row 90 crosses only the vertical one, column 40 only the horizontal.
+  const Z = -64;
+  const H_ROW = 43;
+  const V_COL = 84;
+  const READ_ROW = 90;
+  const READ_COL = 40;
+  const SEGMENTS: Array<[V3, V3]> = [
+    [[-40, 20.5, Z], [10, 20.5, Z]],
+    [[20.5, -40, Z], [20.5, 30, Z]],
+  ];
+  const scene = (l: Partial<LinesDesc> = {}): SceneDesc => ({ size: 128, objects: [], lights: [], lines: [{ segments: SEGMENTS, color: '#ffffff', ...l }] });
+
+  interface Frame {
+    /** Row READ_ROW, RGBA, one array per channel. */
+    row: number[][];
+    /** Column READ_COL, alpha. */
+    column: number[];
+  }
+  /** antialias: what the context granted (getContextAttributes), which may differ from what was asked for. */
+  type Frames = { first: Frame; second?: Frame; antialias: boolean };
+  /** Builds the lines, renders and reads; with `live`, changes their colour, renders and reads again. */
+  async function frames(page: Page, engine: Engine, desc: SceneDesc, antialias: boolean, live?: string): Promise<Frames> {
+    await page.setContent('<!doctype html><title>conformance</title><body style="margin:0">');
+    await page.addScriptTag({ content: bundle });
+    return page.evaluate(
+      async ([e, d, aa, change, r, c]) => {
+        const w = window as never as { H: Harness; openConformance(e: string, s: number, o: object): Promise<Harness> };
+        const H = (w.H = await w.openConformance(e, 128, { antialias: aa }));
+        await H.build(d);
+        const read = () => {
+          H.render();
+          return { row: [0, 1, 2, 3].map((ch) => H.channelRow(r, ch)), column: H.channelColumn(c, 3) };
+        };
+        const canvas = document.querySelector('canvas')!;
+        const granted = Boolean((canvas.getContext('webgl2') ?? canvas.getContext('webgl'))?.getContextAttributes()?.antialias);
+        const first = read();
+        if (change === null) return { first, antialias: granted };
+        H.setLinesColor(0, change);
+        return { first, second: read(), antialias: granted };
+      },
+      [engine, desc, antialias, live ?? null, READ_ROW, READ_COL] as const,
+    );
+  }
+  async function both(page: Page, desc: SceneDesc, antialias: boolean, live?: string): Promise<Record<Engine, Frames>> {
+    const out = {} as Record<Engine, Frames>;
+    for (const engine of ENGINES) out[engine] = await frames(page, engine, desc, antialias, live);
+    return out;
+  }
+  /** Where a line of alpha crosses 128, as the table's `edges` rule reads it. */
+  const transitions = (a: number[]) => a.flatMap((v, i) => (i > 0 && v > 128 !== a[i - 1] > 128 ? [i] : []));
+  /** The RGBA of the line's pixel on row READ_ROW. */
+  const linePixel = (f: Frame) => f.row.map((ch) => ch[V_COL]);
+  /** The largest alpha of row READ_ROW more than 2 px from the line. */
+  const besideAlpha = (f: Frame) => Math.max(...f.row[3].filter((_, i) => Math.abs(i - V_COL) > 2));
+  const log = (name: string, r: Record<Engine, Frames>) =>
+    console.log(
+      name,
+      JSON.stringify(
+        Object.fromEntries(
+          ENGINES.map((e) => [
+            e,
+            {
+              antialias: r[e].antialias,
+              rowEdges: transitions(r[e].first.row[3]),
+              columnEdges: transitions(r[e].first.column),
+              rowAlphaNear: r[e].first.row[3].slice(V_COL - 3, V_COL + 4),
+              columnAlphaNear: r[e].first.column.slice(H_ROW - 3, H_ROW + 4),
+              pixel: linePixel(r[e].first),
+              second: r[e].second && linePixel(r[e].second),
+              beside: besideAlpha(r[e].first),
+            },
+          ]),
+        ),
+      ),
+    );
+
+  test('a horizontal and a vertical 1 px line, antialias off on both: on a row and a column, two edges exactly 1 px apart, each within ±1 px of the expected one and of the other engine; alpha ≥ 250 on the line, ≤ 2 beside it', async ({ page }) => {
+    const WIDTH = 1;
+    const r = await both(page, scene(), false);
+    log('lines 1px', r);
+    const edges = (e: Engine) => ({ row: transitions(r[e].first.row[3]), column: transitions(r[e].first.column) });
+    for (const e of ENGINES) {
+      expect(r[e].antialias, `${e} context antialias`).toBe(false);
+      const { row, column } = edges(e);
+      expect(row.length, `${e} row ${row}`).toBe(2);
+      expect(row[1] - row[0], `${e} row width ${row}`).toBe(WIDTH);
+      expect(Math.abs(row[0] - V_COL), `${e} row ${row}`).toBeLessThanOrEqual(1);
+      expect(column.length, `${e} column ${column}`).toBe(2);
+      expect(column[1] - column[0], `${e} column width ${column}`).toBe(WIDTH);
+      expect(Math.abs(column[0] - H_ROW), `${e} column ${column}`).toBeLessThanOrEqual(1);
+      expect(linePixel(r[e].first)[3], `${e} line alpha`).toBeGreaterThanOrEqual(250);
+      expect(besideAlpha(r[e].first), `${e} beside`).toBeLessThanOrEqual(2);
+    }
+    // The table's `edges` rule across engines: each edge within ±1 px of the other engine's.
+    const three = edges('three');
+    const babylon = edges('babylon');
+    for (const k of ['row', 'column'] as const)
+      for (let i = 0; i < 2; i++) expect(Math.abs(babylon[k][i] - three[k][i]), `${k} edge ${i}: three ${three[k]}, babylon ${babylon[k]}`).toBeLessThanOrEqual(1);
+  });
+
+  // Babylon.js has no width to set: LinesMesh and CreateLineSystem take none (@babylonjs/core 9.30.0,
+  // Meshes/linesMesh.pure.js, Meshes/Builders/linesBuilder.pure.js), so with this control the conclusion holds on both.
+  test('Three.js, antialias off: linewidth 3 draws the same 1 px line as linewidth 1, so a helper cannot offer a width', async ({ page }) => {
+    const one = await frames(page, 'three', scene(), false);
+    const three = await frames(page, 'three', scene({ linewidth: 3 }), false);
+    expect(one.first.row[3][V_COL]).toBeGreaterThanOrEqual(250);
+    expect(three.first.row[3]).toEqual(one.first.row[3]);
+    expect(three.first.column).toEqual(one.first.column);
+  });
+
+  // Pinned from the run (see the #215 report): MSAA granted on both (Chromium 1248, SwiftShader), and a 1 px line on
+  // pixel centres keeps every sample of its pixel, so it reads as with antialias off. A line off pixel centres is not
+  // measured here.
+  const ANTIALIAS_PIN = { rowEdges: [V_COL, V_COL + 1], columnEdges: [H_ROW, H_ROW + 1], alpha: 255 };
+  test('antialias on on both (the studio default), granted: a pixel-centred line keeps the same edges and alpha 255', async ({ page }) => {
+    const r = await both(page, scene(), true);
+    log('lines antialias', r);
+    for (const e of ENGINES) {
+      expect(r[e].antialias, `${e} context antialias granted`).toBe(true);
+      expect(transitions(r[e].first.row[3]), `${e} row`).toEqual(ANTIALIAS_PIN.rowEdges);
+      expect(transitions(r[e].first.column), `${e} column`).toEqual(ANTIALIAS_PIN.columnEdges);
+      expect(Math.abs(linePixel(r[e].first)[3] - ANTIALIAS_PIN.alpha), `${e} line alpha ${linePixel(r[e].first)[3]}`).toBeLessThanOrEqual(SAME);
+    }
+  });
+
+  test('#8040c0, antialias off: Three.js converts the hex to linear and encodes it back; Babylon.js given the hex as is draws the same pixels', async ({ page }) => {
+    const r = await both(page, scene({ color: '#8040c0', babylonColor: 'srgb' }), false);
+    log('lines colour srgb', r);
+    const three = linePixel(r.three.first);
+    const babylon = linePixel(r.babylon.first);
+    expect(three[3]).toBeGreaterThanOrEqual(250);
+    expect(babylon[3]).toBeGreaterThanOrEqual(250);
+    expect(maxDiff(three, [0x80, 0x40, 0xc0]), `three ${three}`).toBeLessThanOrEqual(SAME);
+    expect(maxDiff(babylon, three), `babylon ${babylon}`).toBeLessThanOrEqual(SAME);
+  });
+
+  test('control, antialias off: Babylon.js given the linear colour draws it unencoded, darker than Three.js by more than same', async ({ page }) => {
+    const r = await both(page, scene({ color: '#8040c0', babylonColor: 'linear' }), false);
+    log('lines colour linear', r);
+    const three = linePixel(r.three.first);
+    const babylon = linePixel(r.babylon.first);
+    expect(babylon[3]).toBeGreaterThanOrEqual(250);
+    expect(maxDiff(babylon, three), `babylon ${babylon}`).toBeGreaterThan(SAME);
+    // The linear values written as they are: 0.216, 0.0513, 0.527 → 55, 13, 134.
+    expect(maxDiff(babylon, [55, 13, 134]), `babylon ${babylon}`).toBeLessThanOrEqual(SAME);
+  });
+
+  test('colour changed live (#20a040 to #8040c0), antialias off: each engine changed from its first frame, then the same across engines', async ({ page }) => {
+    const r = await both(page, scene({ color: '#20a040', babylonColor: 'srgb' }), false, '#8040c0');
+    log('lines live', r);
+    for (const e of ENGINES) {
+      const before = linePixel(r[e].first);
+      const after = linePixel(r[e].second!);
+      expect(before[3], `${e} first alpha`).toBeGreaterThanOrEqual(250);
+      expect(after[3], `${e} second alpha`).toBeGreaterThanOrEqual(250);
+      expect(maxDiff(after, before), `${e} ${before} → ${after}`).toBeGreaterThan(LOOK);
+    }
+    expect(maxDiff(linePixel(r.babylon.second!), linePixel(r.three.second!))).toBeLessThanOrEqual(SAME);
+    expect(maxDiff(linePixel(r.three.second!), [0x80, 0x40, 0xc0])).toBeLessThanOrEqual(SAME);
+  });
+
+  for (const useVertexAlpha of [true, false]) {
+    test(`alpha over a transparent clear, antialias off: the line's pixels at alpha 255 on both (Babylon.js useVertexAlpha ${useVertexAlpha})`, async ({ page }) => {
+      const r = await both(page, scene({ color: '#8040c0', babylonUseVertexAlpha: useVertexAlpha }), false);
+      log(`lines alpha useVertexAlpha ${useVertexAlpha}`, r);
+      for (const e of ENGINES) {
+        expect(linePixel(r[e].first)[3], `${e} line alpha`).toBe(255);
+        expect(besideAlpha(r[e].first), `${e} beside`).toBeLessThanOrEqual(2);
+      }
+      expect(maxDiff(linePixel(r.babylon.first), linePixel(r.three.first))).toBeLessThanOrEqual(SAME);
+    });
+  }
 });
 

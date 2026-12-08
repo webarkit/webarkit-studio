@@ -22,6 +22,8 @@ import { CreatePlane } from '@babylonjs/core/Meshes/Builders/planeBuilder';
 import { CreateSphere } from '@babylonjs/core/Meshes/Builders/sphereBuilder';
 import { CreateBox } from '@babylonjs/core/Meshes/Builders/boxBuilder';
 import { CreateCylinder } from '@babylonjs/core/Meshes/Builders/cylinderBuilder';
+import { CreateLineSystem } from '@babylonjs/core/Meshes/Builders/linesBuilder';
+import type { LinesMesh } from '@babylonjs/core/Meshes/linesMesh';
 import { PBRMaterial } from '@babylonjs/core/Materials/PBR/pbrMaterial';
 import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
 import { BackgroundMaterial } from '@babylonjs/core/Materials/Background/backgroundMaterial';
@@ -126,9 +128,28 @@ export interface LightDesc {
   shadow?: { mapSize?: number; bias?: number; normalBias?: number; extent?: number; near?: number; far?: number };
 }
 
+/**
+ * #215 (Phase 5, for #216's helpers): a list of segments drawn as 1 px lines, built as tests/unit/conformance/lines.test.ts
+ * does: Three.js LineSegments + LineBasicMaterial (its colour set from the hex, so converted to linear), Babylon.js
+ * CreateLineSystem, whose LinesMesh.color is used as given.
+ */
+export interface LinesDesc {
+  segments: Array<[V3, V3]>;
+  /** sRGB hex. */
+  color: string;
+  /** Three.js only: LineBasicMaterial.linewidth. */
+  linewidth?: number;
+  /** Babylon.js only: the hex as is (Color3.FromHexString, the default) or converted to linear with the exact curve. */
+  babylonColor?: 'srgb' | 'linear';
+  /** Babylon.js only: CreateLineSystem's useVertexAlpha (the engine's default: true). */
+  babylonUseVertexAlpha?: boolean;
+}
+
 export interface SceneDesc {
   size: number;
   objects: ObjectDesc[];
+  /** #215: line lists, kept apart from `objects` (bounds(i) indexes those). */
+  lines?: LinesDesc[];
   lights: LightDesc[];
   /** Everything under one group with this column-major matrix, as the marker's anchor. */
   anchor?: number[];
@@ -334,6 +355,10 @@ export interface Harness {
   alphaRow(y: number): number[];
   /** #134: one channel (0 red, 1 green, 2 blue, 3 alpha) of a row of the last frame read. */
   channelRow(y: number, channel: number): number[];
+  /** #215: one channel of a column of the last frame read, top to bottom. */
+  channelColumn(x: number, channel: number): number[];
+  /** #215: the colour (sRGB hex) of line list i of the last build, changed live, as SceneDesc's `lines` set it. */
+  setLinesColor(i: number, color: string): void;
   /** Two renders of the same frame give the same bytes. */
   repeatIdentical(): boolean;
   /** Renderer state that decides colours: output colour space, tone mapping, exposure, alpha. */
@@ -358,6 +383,12 @@ export interface OpenOptions {
    * (helperFunctions.js, toGammaSpace).
    */
   exactSrgb?: boolean;
+  /**
+   * #215: the renderer's antialias, passed to the adapter (ThreeRendererOptions / BabylonRendererOptions.antialias,
+   * which have no default of their own). Left out, false, as every case before #215 ran. The studio's renderer nodes
+   * default to true (src/nodes/catalog.ts, three.renderer and babylon.renderer).
+   */
+  antialias?: boolean;
 }
 
 async function open(engine: Engine, size: number, options: OpenOptions = {}): Promise<Harness> {
@@ -365,7 +396,7 @@ async function open(engine: Engine, size: number, options: OpenOptions = {}): Pr
   textures.set('alphaQuadrants', { canvas: alphaQuadrantCanvas() });
   textures.set('video', { video: await videoOf('#c08040') });
 
-  const renderer: RendererAdapter = engine === 'three' ? createThreeAdapter({ antialias: false }) : createBabylonAdapter({ antialias: false });
+  const renderer: RendererAdapter = engine === 'three' ? createThreeAdapter({ antialias: options.antialias ?? false }) : createBabylonAdapter({ antialias: options.antialias ?? false });
   document.body.appendChild(renderer.canvas);
   renderer.canvas.style.cssText = `position:absolute;left:0;top:0;width:${size}px;height:${size}px`;
   renderer.setSize(size, size);
@@ -376,6 +407,8 @@ async function open(engine: Engine, size: number, options: OpenOptions = {}): Pr
   let extras: Array<{ dispose(): void }> = [];
   let objects: Array<THREE.Mesh | AbstractMesh> = [];
   let adapterObjects: SceneObject[] = [];
+  /** #215: the line lists of the last build, with how their colour is given. */
+  let lines: Array<{ native: THREE.LineSegments | LinesMesh; desc: LinesDesc }> = [];
   /** The objects of buildAdapterScene, by id. */
   const named = new Map<string, SceneObject>();
   /** The geometries of buildAdapterScene, by id (#132). */
@@ -540,6 +573,15 @@ async function open(engine: Engine, size: number, options: OpenOptions = {}): Pr
       root.add(mesh);
       objects.push(mesh);
       extras.push(mesh.geometry, mesh.material as THREE.Material);
+    }
+    for (const d of desc.lines ?? []) {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(d.segments.flat(2), 3));
+      const m = new THREE.LineBasicMaterial({ color: d.color, linewidth: d.linewidth ?? 1 });
+      const line = new THREE.LineSegments(g, m);
+      root.add(line);
+      lines.push({ native: line, desc: d });
+      extras.push(g, m);
     }
     for (const l of desc.lights) {
       for (const light of threeLight(l)) root.add(light);
@@ -711,6 +753,13 @@ async function open(engine: Engine, size: number, options: OpenOptions = {}): Pr
       objects.push(mesh);
       extras.push(mesh);
     }
+    for (const d of desc.lines ?? []) {
+      const mesh = CreateLineSystem('lines', { lines: d.segments.map((s) => s.map((p) => new Vector3(...p))), useVertexAlpha: d.babylonUseVertexAlpha ?? true }, scene);
+      mesh.color = d.babylonColor === 'linear' ? linearColor3(d.color) : Color3.FromHexString(d.color);
+      mesh.parent = root;
+      lines.push({ native: mesh, desc: d });
+      extras.push(mesh);
+    }
     for (const l of desc.lights) {
       const colour = linearColor3(l.color ?? '#ffffff');
       let light: Light;
@@ -811,6 +860,7 @@ async function open(engine: Engine, size: number, options: OpenOptions = {}): Pr
     built = [];
     extras = [];
     objects = [];
+    lines = [];
   }
 
   function readAll(): Uint8Array {
@@ -1080,6 +1130,17 @@ async function open(engine: Engine, size: number, options: OpenOptions = {}): Pr
       const out: number[] = [];
       for (let i = 0; i < size; i++) out.push(last[((size - 1 - y) * size + i) * 4 + channel]);
       return out;
+    },
+    channelColumn(x, channel) {
+      const out: number[] = [];
+      for (let j = 0; j < size; j++) out.push(last[((size - 1 - j) * size + x) * 4 + channel]);
+      return out;
+    },
+    setLinesColor(i, color) {
+      const l = lines[i];
+      if (!l) throw new Error(`no line list ${i}`);
+      if (engine === 'three') ((l.native as THREE.LineSegments).material as THREE.LineBasicMaterial).color.set(color);
+      else (l.native as LinesMesh).color = l.desc.babylonColor === 'linear' ? linearColor3(color) : Color3.FromHexString(color);
     },
     repeatIdentical() {
       handle.render(PROJECTION);
