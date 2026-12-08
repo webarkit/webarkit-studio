@@ -226,10 +226,11 @@ setting, but would make `@babylonjs/materials` a runtime dependency; this report
 | Exp2, formula | Same formula at the centre, **not equivalent off-axis** | Three.js uses view depth (`fog_vertex.glsl.js`), Babylon the radial distance. With the studio's AR projection (640 × 480, `tests/unit/conformance/ar-projection.ts`, checked against `NftSession` by `tests/integration/conformance-projection.test.ts`): distance / depth is 1.132 at the edge and 1.200 at the corner, so the fog amount differs by up to **0.0911 (23/255) at the edge and 0.1331 (34/255) at the corner** | `fog.test.ts` › "exp2, off-axis with the AR projection …" | source |
 | Exp | **Missing** on Three.js | Babylon `FOGMODE_EXP` only | `fog.test.ts` › "exp: Babylon.js only …" | source |
 | Where the fog is blended | Not the same | Three.js after tone mapping and the sRGB encode (`meshphysical.glsl.js:221-223`), Babylon PBR before its image processing (`pbr.fragment.js`, `#include<fogFragment>` before `#include<pbrBlockImageProcessing>`). Babylon converts `scene.fogColor` from sRGB itself (`Materials/materialHelper.functions.js:44`) | `fog.test.ts` › "Three.js mixes fog after …" | source |
-| In the browser, centre | **Not equivalent, even at the centre** | Three.js follows its formula after the encode (within 1 level); Babylon shows more fog than its own formula with the distance predicts: linear 133 at 200 mm and 222 at 500 mm, exp2 150 and 242 (Three.js 9, 106, 38, 161). The blend order explains part; about a ×1.5 effective distance remains, **cause not established** here | e2e "conformance: fog in the browser …" (four cases) | run |
+| In the browser, centre | **Not equivalent, even at the centre** | Three.js follows its formula after the encode (within 1 level); Babylon shows more fog than its own formula with the distance predicts: measured here linear 133 at 200 mm and 222 at 500 mm, exp2 150 and 242 (Three.js 9, 106, 38, 161). **The cause is established by #215** ([phase5-equivalence.md](phase5-equivalence.md), "The cause of Babylon.js's extra fog"): Babylon PBR decodes the fog factor (`fogFragment.js`, `fog=toLinearSpace(fog)`), and a model with that decode gives 133.0, 222.1, 149.8 and 242.1. The four cases now assert the model, not these constants | e2e "conformance: fog in the browser …" (four cases) | run |
 
-Fog in Phase 5 is therefore engine-specific (`three.fog`, `babylon.fog`) unless that issue finds the cause of Babylon's
-extra fog and accepts the off-axis residual above.
+Fog in Phase 5 is therefore engine-specific (`three.fog`, `babylon.fog`) unless that issue translates it. #215 found
+the cause, and a translation that gives the same picture on the PBR materials it reaches, off-axis included
+([phase5-equivalence.md](phase5-equivalence.md), item 3).
 
 ### Under the marker anchor
 
@@ -396,5 +397,6 @@ aiming the light (`babylon-adapter.ts:294`), and gives 15 on the frame of the ch
 - Real GPUs: every tolerance holds for SwiftShader on Chromium 1248.
 - UVs on shapes other than the plane and the sphere, point-light shadows, environment intensity above 2, the neutral
   environments against each other, mipmaps and filtering.
-- The cause of Babylon's extra fog in the browser.
+- The cause of Babylon's extra fog in the browser (established since by #215: see
+  [phase5-equivalence.md](phase5-equivalence.md)).
 - Performance of any of these.
