@@ -18,7 +18,7 @@ const BABYLON_FOG_FRAGMENT = 'node_modules/@babylonjs/core/Shaders/ShadersInclud
 const BABYLON_HELPERS = 'node_modules/@babylonjs/core/Shaders/ShadersInclude/helperFunctions.js';
 const BABYLON_MATERIAL_HELPER = 'node_modules/@babylonjs/core/Materials/materialHelper.functions.js';
 const BABYLON_PBR_MATERIAL = 'node_modules/@babylonjs/core/Materials/PBR/pbrBaseMaterial.pure.js';
-const BABYLON_COLOR ='node_modules/@babylonjs/core/Shaders/color.fragment.js';
+const BABYLON_COLOR = 'node_modules/@babylonjs/core/Shaders/color.fragment.js';
 
 describe('fog conformance: the formulas in the shader sources', () => {
   test('Three.js: linear is smoothstep(near, far, depth), exp2 is 1 − exp(−ρ²d²)', () => {
@@ -125,7 +125,7 @@ describe('fog conformance: why Babylon.js shows more fog (shader sources, @babyl
 });
 
 describe('fog conformance: the pixel model reproduces #129 (black object, white fog)', () => {
-  // The browser measures of #129, the constants of tests/e2e/conformance.spec.ts ('conformance: fog in the browser').
+  // The browser measures of #129 ('conformance: fog in the browser' of tests/e2e/conformance.spec.ts).
   const MEASURED = [
     { name: 'linear 100–1000, 200 mm', d: 200, keep: 1 - babylonFog.linear(200, 100, 1000), level: 133 },
     { name: 'linear 100–1000, 500 mm', d: 500, keep: 1 - babylonFog.linear(500, 100, 1000), level: 222 },
@@ -139,22 +139,46 @@ describe('fog conformance: the pixel model reproduces #129 (black object, white 
     }
   });
 
-  test('Three.js: the pixel is the fog amount itself, in sRGB', () => {
+  // A check of the model's own algebra (black in white, and the encode undoing the decode), not of Three.js.
+  test('the model itself: threePixel of black in white fog is the fog amount, and srgbEncode undoes srgbDecode', () => {
     expect(255 * threePixel(0, 1, threeFog.exp2(500, 0.002))).toBeCloseTo(255 * (1 - Math.exp(-1)), 9);
     expect(srgbEncode(srgbDecode(0.5))).toBeCloseTo(0.5, 12);
   });
+});
 
-  // This shows that equal parameters (the same fog amount) do not give the same pixel for this pair of colours. It does
-  // not show that no translation of parameters exists: that is the experiment of #215's shader task.
-  test('for a #808080 object in #3060c0 fog, the two models differ by more than 3/255 at the same fog amount', () => {
-    const ch = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
-    const obj = ch('#808080');
-    const fog = ch('#3060c0');
+describe('fog conformance: a coloured object in coloured fog, on the models (#808080 in #3060c0)', () => {
+  /** "same" across engines, 3/255 (tests/e2e/conformance.spec.ts). */
+  const SAME = 3;
+  const ch = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+  const OBJ = ch('#808080');
+  const FOG = ch('#3060c0');
+  /** Largest channel difference, in levels, between Three.js at `amount` and Babylon.js PBR keeping `keep`. */
+  const gap = (amount: number, keep: number) =>
+    Math.max(...OBJ.map((o, i) => 255 * Math.abs(threePixel(o, FOG[i], amount) - babylonPbrPixel(o, FOG[i], keep))));
+
+  // This shows that equal parameters (the same fog amount) do not give the same pixel for this pair of colours. The
+  // search below asks whether another single fog amount on Babylon.js would.
+  test('the two models differ by more than 3/255 at the same fog amount (21.3/255 at 0.417, the amount at 500 mm)', () => {
     let worstDiff = 0;
-    for (const amount of [0.1, 0.3, 0.5, 0.7, 0.9]) {
-      const diffs = obj.map((o, i) => 255 * Math.abs(threePixel(o, fog[i], amount) - babylonPbrPixel(o, fog[i], 1 - amount)));
-      worstDiff = Math.max(worstDiff, ...diffs);
-    }
-    expect(worstDiff).toBeGreaterThan(3);
+    for (const amount of [0.1, 0.3, 0.5, 0.7, 0.9]) worstDiff = Math.max(worstDiff, gap(amount, 1 - amount));
+    expect(worstDiff).toBeGreaterThan(SAME);
+    const at500 = threeFog.linear(500, 100, 1000);
+    expect(at500).toBeCloseTo(0.417, 3);
+    expect(gap(at500, 1 - at500)).toBeCloseTo(21.3, 1);
+  });
+
+  // The best single Babylon.js fog amount for Three.js's linear 100–1000 fog at d: the share kept searched over 0..1 in
+  // steps of 1e-5, the largest channel residual minimised. Within SAME at 200 mm (0.87/255), above it at 500 mm
+  // (6.62/255): a change of the params alone matches the pixel at 200 mm, not at 500 mm. The models only, not a run.
+  test.each([
+    [200, 0.87, true],
+    [500, 6.62, false],
+  ] as const)('the best single Babylon.js fog amount, linear 100–1000 at %i mm: residual %f/255, within SAME: %s', (d, residual, within) => {
+    const amount = threeFog.linear(d, 100, 1000);
+    let best = Infinity;
+    for (let i = 0; i <= 100000; i++) best = Math.min(best, gap(amount, i / 100000));
+    expect(best).toBeCloseTo(residual, 1);
+    if (within) expect(best).toBeLessThanOrEqual(SAME);
+    else expect(best).toBeGreaterThan(SAME);
   });
 });

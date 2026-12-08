@@ -1,7 +1,7 @@
 /**
  * Renderer conformance, lines (#215, Phase 5, for geometry.lines / a grid helper): what each engine does with the
  * same list of segments. Node: Three.js LineSegments(BufferGeometry, LineBasicMaterial); Babylon.js
- * CreateLineSystem in a right-handed NullEngine scene (as the adapter, babylon-adapter.ts:90). What the lines look
+ * CreateLineSystem in a right-handed NullEngine scene (as the adapter, babylon-adapter.ts:328). What the lines look
  * like (width, colour on screen) is checked in the browser; this file pins the stored values and the update rules.
  */
 import { afterEach, describe, expect, test } from 'vitest';
@@ -57,7 +57,7 @@ describe('lines conformance', () => {
 
   test('babylon: getVerticesData(PositionKind) holds the same 18 numbers as the input and as Three.js', () => {
     // Stored data is kept as given whatever the handedness: handedness acts at render time, and is checked by the
-    // pixel cases (Task 5, e2e "conformance: lines").
+    // pixel cases (e2e "conformance: lines").
     const scene = newScene();
     const mesh = CreateLineSystem('l', { lines: toVectors(SEGMENTS), updatable: true }, scene);
     expectClose(mesh.getVerticesData(VertexBuffer.PositionKind)!, FLAT);

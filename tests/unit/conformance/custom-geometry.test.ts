@@ -32,7 +32,7 @@ afterEach(() => {
 function babylonMesh(data: VertexData): Mesh {
   engine = new NullEngine();
   const scene = new Scene(engine);
-  scene.useRightHandedSystem = true; // as the adapter (babylon-adapter.ts:90)
+  scene.useRightHandedSystem = true; // as the adapter (babylon-adapter.ts:328)
   const mesh = new Mesh('custom', scene);
   data.applyToMesh(mesh);
   return mesh;

@@ -2596,35 +2596,39 @@ test.describe('conformance: fog, three distances', () => {
     ['exp2 0.002', WHITE_EXP2],
   ] as const) {
     for (const d of [200, 500, 800]) {
-      test(`${mode}, ${d} mm, black in white fog: each engine within 1 level of its model`, async ({ page }) => {
-        await expectFogModel(page, `${mode} ${d} mm`, d, fog);
+      test(`${mode}, ${d} mm, black in white fog: each engine within 1 level of its model; not equivalent`, async ({ page }) => {
+        const r = await expectFogModel(page, `${mode} ${d} mm`, d, fog);
+        // Across engines, more than LOOK apart at every distance (the smallest gap, 800 mm: 223 / 250 linear, 235 / 254 exp2).
+        expect(maxDiff(r.babylon.c, r.three.c), `${rgb(r.three.c)} / ${rgb(r.babylon.c)}`).toBeGreaterThan(LOOK);
       });
     }
   }
 
-  test('#808080 in #3060c0 fog (linear 100–1000), 500 mm: each engine within 1 level of its model; the difference across engines reported', async ({ page }) => {
+  test('#808080 in #3060c0 fog (linear 100–1000), 500 mm: each engine within 1 level of its model; not equivalent, the difference across engines reported', async ({ page }) => {
     const r = await expectFogModel(page, 'coloured', 500, { mode: 'linear', color: '#3060c0', near: 100, far: 1000 }, '#808080');
     const diff = rgb(r.babylon.c).map((v, i) => v - r.three.c[i]);
     console.log(`fog coloured: Babylon.js − Three.js ${fmt(diff)}`);
     test.info().annotations.push({ type: 'fog coloured, Babylon.js − Three.js', description: fmt(diff) });
+    expect(maxDiff(r.babylon.c, r.three.c), `Babylon.js − Three.js ${fmt(diff)}`).toBeGreaterThan(LOOK);
   });
 
   test('the transparent clear colour stays transparent under fog', async ({ page }) => {
     // A half-transparent #808080 plane covering the centre (500 mm wide at 500 mm: px 32..96) in #3060c0 fog. The
-    // fog is mixed into drawn fragments only, so the corner, where nothing is drawn, keeps the clear colour's alpha.
+    // fog is mixed into drawn fragments only, so the corner, where nothing is drawn, keeps the clear colour's alpha, and
+    // the plane keeps its own (128 at opacity 0.5) on both. A test of the clear colour and of alpha, not of the fog's colour.
     const fog: Fog = { mode: 'linear', color: '#3060c0', near: 100, far: 1000 };
     const desc: SceneDesc = { size: 128, objects: [{ ...FILL, size: 500, position: [0, 0, -500], material: { kind: 'basic', color: '#808080', opacity: 0.5 } }], lights: [], fog };
     const r = await onBoth(page, 128, () => shoot(page, desc, { object: FOG_CENTRE, corner: [0, 0, 16, 16] }));
     for (const engine of ENGINES) {
       console.log(`fog transparent ${engine}: object ${r[engine].object.map((x) => x.toFixed(1)).join('/')}, corner ${r[engine].corner.map((x) => x.toFixed(1)).join('/')}`);
-      expect(r[engine].object[3], `${engine}: the object is drawn`).toBeGreaterThan(64);
+      expect(Math.abs(r[engine].object[3] - 128), `${engine}: the object's alpha ${r[engine].object[3]}, its opacity 0.5`).toBeLessThanOrEqual(SAME);
       expect(r[engine].corner[3], `${engine}: no fog where nothing is drawn`).toBeLessThanOrEqual(2);
     }
   });
 });
 
 /**
- * Fog translated (#215 Task 7, for #219): can one set of fog params give one picture? Babylon.js with the harness's
+ * Fog translated (#215, for #219): can one set of fog params give one picture? Babylon.js with the harness's
  * ThreeFog material plugin (tests/e2e/harness/three-fog-plugin.ts, registered for every PBR material before anything
  * is built) against Three.js as it is. Each case shoots three pages: Three.js, Babylon.js with the plugin, and
  * Babylon.js without it, the control: the plugin-on result must be `same` (SAME) as Three.js, the plugin-off one must
@@ -2651,7 +2655,7 @@ async function openFog(page: Page, engine: Engine, opts: FogOpen) {
 }
 type FogRun = 'three' | 'babylon' | 'babylonOff';
 const FOG_RUNS: FogRun[] = ['three', 'babylon', 'babylonOff'];
-/** Three.js, Babylon.js with the plugin and Babylon.js without it, each in a fresh page with `opts`. */
+/** Three.js, Babylon.js with the plugin and Babylon.js without it, each in a fresh document (the same page) with `opts`. */
 async function fogRuns<T>(page: Page, opts: FogOpen, run: () => Promise<T>): Promise<Record<FogRun, T>> {
   const out = {} as Record<FogRun, T>;
   for (const r of FOG_RUNS) {

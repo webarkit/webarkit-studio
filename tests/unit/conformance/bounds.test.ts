@@ -239,6 +239,8 @@ describe("bounds conformance (#215): the engines' boxes of the core shapes, unde
     'parent frame: the world box seen from a turned parent is not the parent-frame box, it is larger by more than 1 mm: %s',
     (_, spec) => {
       const want = through(OWN, geometryBounds(spec));
+      // THREE.Matrix4 is used here as plain maths, a 4 × 4 inverse applied alike to both engines' boxes, not an engine
+      // call under test.
       const inverse = new THREE.Matrix4().fromArray(PARENT).invert().elements;
       for (const engine of Object.keys(ENGINES) as Engine[]) {
         withScene(engine, (scene) => {

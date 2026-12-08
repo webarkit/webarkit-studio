@@ -2,9 +2,10 @@
  * #215 (Phase 5, for #219's scene.fog): an experiment, in the test harness only. A Babylon.js material plugin that makes
  * a PBRMaterial's fog follow Three.js's formula, so one set of fog params gives one picture on both engines.
  *
- * Way (a) of the plan: Babylon.js's FOG define stays on, so its fog varying (vFogDistance, the view-space position:
- * fogVertex.js) and uniforms (vFogInfos, vFogColor: fogFragmentDeclaration.js) stay declared and bound. Two keys:
- * - a `!` regex key that replaces Babylon.js's own mix (fogFragment.js:6, `color.rgb=mix(vFogColor,color.rgb,fog);`,
+ * The approach: mix after the image processing, with Babylon.js's own mix removed by a regex key. Babylon.js's FOG
+ * define stays on, so its fog varying (vFogDistance, the view-space position: fogVertex.js) and uniforms (vFogInfos,
+ * vFogColor: fogFragmentDeclaration.js) stay declared and bound. Two keys:
+ * - a `!` regex key that replaces Babylon.js's own mix (fogFragment.js:9, `color.rgb=mix(vFogColor,color.rgb,fog);`,
  *   included by pbr.fragment.js:623 as `#include<fogFragment>(color,finalColor)`). Plugin code runs as the effect's
  *   processCodeAfterIncludes (pbrBaseMaterial.pure.js:1194, shaderProcessor.js:33), so the key sees the expanded line,
  *   `finalColor.rgb=mix(vFogColor,finalColor.rgb,fog);`. The replacement keeps the mix for FOGMODE_EXP only, which

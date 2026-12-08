@@ -130,7 +130,7 @@ export interface ObjectDesc {
   /**
    * #215, custom shapes (triangle, quad) only: per-vertex colours, flat, 3 or 4 numbers a vertex (from the length),
    * linear or not as the case says, given to both engines as they are. Three.js: a `color` attribute of that item size
-   * and vertexColors on the material; Babylon.js: VertexData.colors, padded to RGBA with alpha 1 when given RGB.
+   * and vertexColors on the material; Babylon.js: VertexData.colors as given, with no padding of RGB to RGBA.
    */
   colors?: number[];
   /** #215, custom shapes only: per-vertex uvs, flat, as given to both (Three.js `uv`, Babylon.js VertexData.uvs). */
@@ -402,12 +402,12 @@ export interface Harness {
   /** #215: the colour (sRGB hex) of line list i of the last build, changed live, as SceneDesc's `lines` set it. */
   setLinesColor(i: number, color: string): void;
   /**
-   * #215 Task 7: sets the scene's fog after buildAdapterScene (which leaves it as it is), then renders until Babylon.js's
+   * #215, fog: sets the scene's fog after buildAdapterScene (which leaves it as it is), then renders until Babylon.js's
    * shaders are ready again (a fog change recompiles them).
    */
   setFog(fog: SceneDesc['fog']): Promise<void>;
   /**
-   * #215 Task 7, Babylon.js only (Three.js: []): each drawn mesh's material, its class, whether the ThreeFog plugin is
+   * #215, fog, Babylon.js only (Three.js: []): each drawn mesh's material, its class, whether the ThreeFog plugin is
    * attached, and in its compiled fragment shader whether Babylon.js's fog mix (`mix(vFogColor,`) is still there
    * unguarded and whether the plugin's code is.
    */
@@ -443,16 +443,16 @@ export interface OpenOptions {
    */
   antialias?: boolean;
   /**
-   * #215 Task 7: Babylon.js only, registers the ThreeFog material plugin (./three-fog-plugin.ts) for every PBR material
+   * #215, fog: Babylon.js only, registers the ThreeFog material plugin (./three-fog-plugin.ts) for every PBR material
    * created from then on, before anything is built: Babylon.js's fog drawn with Three.js's formula.
    */
   fogTranslation?: boolean;
   /**
-   * #215 Task 7: ACES tone mapping through each adapter's own options (Three.js toneMapping ACESFilmicToneMapping;
+   * #215, fog: ACES tone mapping through each adapter's own options (Three.js toneMapping ACESFilmicToneMapping;
    * Babylon.js toneMappingEnabled with TONEMAPPING_ACES). Left out, none: the studio's default.
    */
   toneMapping?: 'aces';
-  /** #215 Task 7: the projection every render uses (column-major). Left out, PROJECTION. */
+  /** #215, fog: the projection every render uses (column-major). Left out, PROJECTION. */
   projection?: number[];
 }
 
@@ -826,10 +826,8 @@ async function open(engine: Engine, size: number, options: OpenOptions = {}): Pr
         if (o.shape === 'quad') v.indices = o.raw ? QUAD_INDICES : [0, 2, 1, 0, 3, 2];
         const n = v.positions.length / 3;
         v.normals = Array.from({ length: n }, () => [0, 0, 1]).flat();
-        if (o.colors) {
-          const k = o.colors.length / n;
-          v.colors = k === 4 ? o.colors : o.colors.flatMap((c, i) => (i % 3 === 2 ? [c, 1] : [c]));
-        }
+        // As given, 3 or 4 numbers a vertex: Babylon.js infers the stride from the count (no padding of RGB to RGBA).
+        if (o.colors) v.colors = o.colors;
         if (o.uvs) v.uvs = o.uvs;
         v.applyToMesh(mesh);
         if (o.vertexAlpha) mesh.hasVertexAlpha = true;
