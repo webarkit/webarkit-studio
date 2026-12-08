@@ -819,7 +819,9 @@ async function open(engine: Engine, size: number, options: OpenOptions = {}): Pr
     if (desc.fog) {
       const f = desc.fog;
       scene.fogMode = f.mode === 'linear' ? BabylonScene.FOGMODE_LINEAR : f.mode === 'exp' ? BabylonScene.FOGMODE_EXP : BabylonScene.FOGMODE_EXP2;
-      scene.fogColor = linearColor3(f.color);
+      // In sRGB, as given: PBRMaterial binds it with BindFogParameters(…, true), which decodes it to linear itself
+      // (materialHelper.functions.js:39-46). Converting it here too decoded it twice (#215).
+      scene.fogColor = Color3.FromHexString(f.color);
       if (f.near !== undefined) scene.fogStart = f.near;
       if (f.far !== undefined) scene.fogEnd = f.far;
       if (f.density !== undefined) scene.fogDensity = f.density;

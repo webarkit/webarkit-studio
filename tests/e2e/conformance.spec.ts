@@ -21,6 +21,7 @@ import type { LightSpec } from '../../src/core/light';
 import type { EnvironmentSpec } from '../../src/core/environment';
 import type { GeometrySpec } from '../../src/core/geometry';
 import { multiplyMatrices, nonZeroScale, transformMatrix, transformPoint } from '../../src/core/math';
+import { babylonFog, babylonPbrPixel, threeFog, threePixel } from '../unit/conformance/fog-model';
 
 const ENGINES = ['three', 'babylon'] as const;
 type Engine = (typeof ENGINES)[number];
@@ -2530,25 +2531,95 @@ test.describe('conformance: environment (an .hdr written by the test, flat scanl
   });
 });
 
+/**
+ * Fog in the browser (#129, #215): what each engine draws, against the model of tests/unit/conformance/fog-model.ts.
+ * Three.js mixes the fog after the sRGB encode (threePixel); Babylon.js PBR mixes in linear, with the fog factor and the
+ * fog colour decoded, before its image processing encodes (babylonPbrPixel). The harness gives each engine the fog
+ * colour as the engine expects it: Three.js a hex, Babylon.js the sRGB Color3, which BindFogParameters decodes itself.
+ * Read at the centre of the harness's symmetric 90° view, 4 × 4 px, where Babylon's radial distance is the depth
+ * within 0.1 %. Tolerance: 1 level per channel (the model, not a residual).
+ */
+const FOG_CENTRE: [number, number, number, number] = [62, 62, 4, 4];
+type Fog = NonNullable<SceneDesc['fog']>;
+const hexChannels = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+/** The fog amount (0..1) each engine computes at distance d on the axis. */
+function fogAmount(engine: Engine, fog: Fog, d: number): number {
+  if (fog.mode === 'linear') return engine === 'three' ? threeFog.linear(d, fog.near!, fog.far!) : babylonFog.linear(d, fog.near!, fog.far!);
+  if (fog.mode === 'exp2') return engine === 'three' ? threeFog.exp2(d, fog.density!) : babylonFog.exp2(d, fog.density!);
+  throw new Error('exp: Babylon.js only');
+}
+/** The model's pixel (8-bit sRGB, RGB) of an unlit object of colour `object` at d mm in `fog`, on each engine. */
+function fogModel(engine: Engine, fog: Fog, object: string, d: number): number[] {
+  const a = fogAmount(engine, fog, d);
+  const f = hexChannels(fog.color);
+  return hexChannels(object).map((o, i) => 255 * (engine === 'three' ? threePixel(o, f[i], a) : babylonPbrPixel(o, f[i], 1 - a)));
+}
+/** An unlit plane filling the view at d mm. */
+const fogScene = (d: number, fog: Fog, color = '#000000'): SceneDesc => ({ size: 128, objects: [{ ...FILL, size: 3 * d, position: [0, 0, -d], material: { kind: 'basic', color } }], lights: [], fog });
+const fmt = (v: number[]) => v.map((x) => x.toFixed(1)).join('/');
+/** Each engine within 1 level of its model on every channel; the measured and model values logged. */
+async function expectFogModel(page: Page, label: string, d: number, fog: Fog, color = '#000000') {
+  const r = await onBoth(page, 128, () => shoot(page, fogScene(d, fog, color), { c: FOG_CENTRE }));
+  for (const engine of ENGINES) {
+    const model = fogModel(engine, fog, color, d);
+    console.log(`fog ${label} ${engine}: measured ${fmt(rgb(r[engine].c))}, model ${fmt(model)}, alpha ${r[engine].c[3]}`);
+    expect(r[engine].c[3], `${engine} drawn`).toBeGreaterThanOrEqual(250);
+    for (let i = 0; i < 3; i++) expect(Math.abs(r[engine].c[i] - model[i]), `${engine} channel ${i}: measured ${fmt(rgb(r[engine].c))}, model ${fmt(model)}`).toBeLessThanOrEqual(1);
+  }
+  return r;
+}
+
+const WHITE_LINEAR: Fog = { mode: 'linear', color: '#ffffff', near: 100, far: 1000 };
+const WHITE_EXP2: Fog = { mode: 'exp2', color: '#ffffff', density: 0.002 };
+
 test.describe('conformance: fog in the browser (centre of the view)', () => {
-  // A black unlit plane at depth d in white fog: the pixel is the fog as each engine blends it. Three.js mixes after the
-  // sRGB encode (so the pixel is f · 255), Babylon.js before it (fogFragment before pbrBlockImageProcessing).
-  const at = (d: number, fog: SceneDesc['fog']): SceneDesc => ({ size: 128, objects: [{ ...FILL, size: 3 * d, position: [0, 0, -d], material: { kind: 'basic', color: '#000000' } }], lights: [], fog });
-  const smooth = (t: number) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
-  const cases: Array<{ name: string; d: number; fog: SceneDesc['fog']; three: number; babylon: number }> = [
-    { name: 'linear 100–1000, 200 mm', d: 200, fog: { mode: 'linear', color: '#ffffff', near: 100, far: 1000 }, three: 255 * smooth(100 / 900), babylon: 133 },
-    { name: 'linear 100–1000, 500 mm', d: 500, fog: { mode: 'linear', color: '#ffffff', near: 100, far: 1000 }, three: 255 * smooth(400 / 900), babylon: 222 },
-    { name: 'exp2 0.002, 200 mm', d: 200, fog: { mode: 'exp2', color: '#ffffff', density: 0.002 }, three: 255 * (1 - Math.exp(-0.16)), babylon: 150 },
-    { name: 'exp2 0.002, 500 mm', d: 500, fog: { mode: 'exp2', color: '#ffffff', density: 0.002 }, three: 255 * (1 - Math.exp(-1)), babylon: 242 },
+  // #129's four cases: a black unlit plane in white fog. #129 measured Babylon.js at 133, 222, 150 and 242 and could not
+  // explain it; the model (Babylon PBR decodes the fog factor, fogFragment.js) gives 133.0, 222.1, 149.8 and 242.1.
+  const cases: Array<{ name: string; d: number; fog: Fog }> = [
+    { name: 'linear 100–1000, 200 mm', d: 200, fog: WHITE_LINEAR },
+    { name: 'linear 100–1000, 500 mm', d: 500, fog: WHITE_LINEAR },
+    { name: 'exp2 0.002, 200 mm', d: 200, fog: WHITE_EXP2 },
+    { name: 'exp2 0.002, 500 mm', d: 500, fog: WHITE_EXP2 },
   ];
   for (const c of cases) {
-    test(`${c.name}: Three.js follows its formula after the encode; Babylon.js pinned, not equivalent`, async ({ page }) => {
-      const r = await onBoth(page, 128, () => shoot(page, at(c.d, c.fog), { c: CENTRE }));
-      expect(Math.abs(r.three.c[0] - c.three), `three ${r.three.c[0]}`).toBeLessThanOrEqual(SAME);
-      expect(Math.abs(r.babylon.c[0] - c.babylon), `babylon ${r.babylon.c[0]}`).toBeLessThanOrEqual(SAME);
+    test(`${c.name}: each engine follows its model (Three.js after the encode, Babylon.js with the factor decoded); not equivalent`, async ({ page }) => {
+      const r = await expectFogModel(page, c.name, c.d, c.fog);
       expect(Math.abs(r.babylon.c[0] - r.three.c[0])).toBeGreaterThan(LOOK);
     });
   }
+});
+
+test.describe('conformance: fog, three distances', () => {
+  for (const [mode, fog] of [
+    ['linear 100–1000', WHITE_LINEAR],
+    ['exp2 0.002', WHITE_EXP2],
+  ] as const) {
+    for (const d of [200, 500, 800]) {
+      test(`${mode}, ${d} mm, black in white fog: each engine within 1 level of its model`, async ({ page }) => {
+        await expectFogModel(page, `${mode} ${d} mm`, d, fog);
+      });
+    }
+  }
+
+  test('#808080 in #3060c0 fog (linear 100–1000), 500 mm: each engine within 1 level of its model; the difference across engines reported', async ({ page }) => {
+    const r = await expectFogModel(page, 'coloured', 500, { mode: 'linear', color: '#3060c0', near: 100, far: 1000 }, '#808080');
+    const diff = rgb(r.babylon.c).map((v, i) => v - r.three.c[i]);
+    console.log(`fog coloured: Babylon.js − Three.js ${fmt(diff)}`);
+    test.info().annotations.push({ type: 'fog coloured, Babylon.js − Three.js', description: fmt(diff) });
+  });
+
+  test('the transparent clear colour stays transparent under fog', async ({ page }) => {
+    // A half-transparent #808080 plane covering the centre (500 mm wide at 500 mm: px 32..96) in #3060c0 fog. The
+    // fog is mixed into drawn fragments only, so the corner, where nothing is drawn, keeps the clear colour's alpha.
+    const fog: Fog = { mode: 'linear', color: '#3060c0', near: 100, far: 1000 };
+    const desc: SceneDesc = { size: 128, objects: [{ ...FILL, size: 500, position: [0, 0, -500], material: { kind: 'basic', color: '#808080', opacity: 0.5 } }], lights: [], fog };
+    const r = await onBoth(page, 128, () => shoot(page, desc, { object: FOG_CENTRE, corner: [0, 0, 16, 16] }));
+    for (const engine of ENGINES) {
+      console.log(`fog transparent ${engine}: object ${r[engine].object.map((x) => x.toFixed(1)).join('/')}, corner ${r[engine].corner.map((x) => x.toFixed(1)).join('/')}`);
+      expect(r[engine].object[3], `${engine}: the object is drawn`).toBeGreaterThan(64);
+      expect(r[engine].corner[3], `${engine}: no fog where nothing is drawn`).toBeLessThanOrEqual(2);
+    }
+  });
 });
 
 test.describe('conformance: under the marker anchor (rotated 90° about X, translated)', () => {
