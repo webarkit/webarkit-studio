@@ -312,7 +312,8 @@ pixel ratio cap is not the table's `setPixelRatio` / hardware scaling level: AR 
 engines (`mountArFrame`), so the cap goes there, the same on both (the ruling on #137). Tone mapping keeps each
 engine's meaning; the cases are in `tests/e2e/conformance.spec.ts` ("renderer options, each engine its own").
 
-**#138, engine-specific nodes.** Fog, if Phase 5 adds it, is a candidate for `three.*` / `babylon.*` (above). Spot
+**#138, engine-specific nodes.** Fog is not one: #219 takes a common `scene.fog`, with a Babylon.js material plugin
+that mixes as Three.js does (decided 2026-12-09; see item 3 of [phase5-equivalence.md](phase5-equivalence.md)). Spot
 penumbra and point decay are candidates for engine-specific params if a common node cannot document them.
 
 ## Candidates for further WebAR nodes
