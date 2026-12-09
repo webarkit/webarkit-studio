@@ -247,7 +247,7 @@ renamed them.
 | Is the 4 GB needed for this image | No. With `NODE_OPTIONS` unset, Node v24.21.0's own heap limit on this machine is 4288 MB (`v8.getHeapStatistics().heap_size_limit`, measured with no flag), so the CLI's 4096 does not raise it here. With `--max-old-space-size=256` (V8 reported a heap limit of 448 MB) the run succeeds with the same files, and the JS heap peaked at 102 MB (139 MB with 4096). Larger images were not tried | run |
 | The browser build's heap limit | Growable up to 2 GiB (`getHeapMax=()=>2147483648` in `build/NftMarkerCreator_ES6_wasm.js`); 256 MB was enough here | source, run |
 | Where the dpi comes from | The CLI reads `metadata.density` from sharp (220 for this image), or uses 150 with a warning (`src/NFTMarkerCreator.js:311-315`, and `:365-369`). A canvas gives no density: the probe passed 220 in | source |
-| The `-NoConf` flag | Inverted, and spelt differently from its documentation. The parser matches `-NoConf` exactly (`src/cli/parseArgs.js:32-33`), which sets `noConf = true`, and the CLI then **asks** for confirmation (`src/NFTMarkerCreator.js:164-165`). The package's README documents `-noConf`, "Skip the confidence confirmation prompt" (`README.md:90`): the parser does not recognise that spelling, so it changes nothing. Without either, the CLI does not ask | source |
+| The `-NoConf` flag | Inverted, and spelt differently from its documentation. The parser matches `-NoConf` exactly (`src/cli/parseArgs.js:33-34`), which sets `noConf = true`, and the CLI then **asks** for confirmation (`src/NFTMarkerCreator.js:164-165`). The package's README documents `-noConf`, "Skip the confidence confirmation prompt" (`README.md:90`). The parser does not match that spelling, and pushes every argument it does not recognise into `params` (`src/cli/parseArgs.js:60-61`), which the CLI joins into `paramStr`, the last argument of `createNftDataSet` (`src/NFTMarkerCreator.js:168`): `-noConf` reaches the generator as an unknown option. What the generator does with it was not checked (the runs here passed none: `paramStr` was empty). Without either flag, the CLI does not ask | source |
 | A module worker and a top-level `await` | The first decode attempt hung: a top-level `await` before `onmessage` was set lost the posted message. The worker imports the build without awaiting at the top level | run |
 | The trackability check reads them | Yes. `npm run trackability -- <dataset>` (`scripts/trackability.mjs`, which calls `checkTrackability` on the `.fset3` and `.fset` through `checkDatasetFiles`) | run |
 
@@ -341,8 +341,10 @@ is not byte-comparable; it may come from another source image.
   the tablet and phone measures remain #221's.
 - **The rating:** `checkTrackability()` reads the generated `.fset3` and `.fset`; the browser's dataset rates the same
   as the CLI's.
-- **`-NoConf`** is inverted in the CLI: the flag makes it ask, and the README's `-noConf` is not recognised. Any text
-  that describes the CLI step should not tell users to pass either to skip a prompt.
+- **`-NoConf`** is inverted in the CLI: the flag makes it ask. The README's `-noConf` is not matched; it reaches the
+  generator as an unknown option in `paramStr`, and what the generator does with it was not checked. Any text that
+  describes the CLI step should not tell users to pass either to skip a prompt. `docs/agents/creative-tools.md:106`
+  tells users to pass `-noConf`: #221 drops it there.
 
 ## What this report could not tell
 
