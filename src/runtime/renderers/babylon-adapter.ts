@@ -34,8 +34,9 @@ import type { Node as BabylonNode } from '@babylonjs/core/node';
 import type { AbstractMesh } from '@babylonjs/core/Meshes/abstractMesh';
 import { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { CreateLineSystem } from '@babylonjs/core/Meshes/Builders/linesBuilder';
-import type { LinesMesh } from '@babylonjs/core/Meshes/linesMesh';
+import { LinesMesh } from '@babylonjs/core/Meshes/linesMesh';
 import type { LineSpec } from '../../core/helpers';
+import { boxInFrame, type MeshBox } from '../../core/bounds';
 import { Geometry } from '@babylonjs/core/Meshes/geometry';
 import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
 // Three.js's own geometry generators, imported from their files so this chunk carries them and not the rest of three
@@ -796,7 +797,28 @@ function createBabylonScene(adapter: RendererAdapter, engine: Engine, defaultLig
         current.dispose(false, true);
       }
     },
-    isLines: (o) => linesObjects.has(node(o)),
+    bounds(o) {
+      const root = node(o);
+      // World matrices from the top down, forced: a setMatrix since the last render is seen (a child reads its parent's
+      // matrix without forcing it).
+      const ancestors: TransformNode[] = [];
+      for (let p = root.parent; p; p = p.parent) if (p instanceof TransformNode) ancestors.unshift(p);
+      for (const a of ancestors) a.computeWorldMatrix(true);
+      const nodes = [root, ...root.getDescendants(false)];
+      const meshes: MeshBox[] = [];
+      for (const n of nodes) {
+        if (n instanceof TransformNode) n.computeWorldMatrix(true);
+        // Lines (a LinesMesh under a lines node) are left out; so is anything that is not a mesh or has no vertices.
+        if (n instanceof LinesMesh || typeof (n as AbstractMesh).getBoundingInfo !== 'function') continue;
+        const mesh = n as AbstractMesh;
+        if (mesh.getTotalVertices() === 0) continue;
+        const { minimum, maximum } = mesh.getBoundingInfo();
+        meshes.push({ min: [minimum.x, minimum.y, minimum.z], max: [maximum.x, maximum.y, maximum.z], world: Array.from(mesh.getWorldMatrix().m) });
+      }
+      // A root object has no parent: its frame is the world.
+      const parent = root.parent instanceof TransformNode ? Array.from(root.parent.getWorldMatrix().m) : null;
+      return boxInFrame(parent, meshes);
+    },
     // Detached and disposed with its descendants, their materials and textures: the same as Three.js's release.
     release: (o) => {
       const n = node(o);

@@ -81,8 +81,6 @@ describe.each(['three', 'babylon'] as Engine[])('createLines / setLines on %s', 
     expectClose(positions(lines), flat(SEGMENTS));
     expect(vertexCount(lines)).toBe(6);
     if (engine === 'babylon') expect(Array.from(babylonMesh(lines).getIndices()!)).toEqual([0, 1, 2, 3, 4, 5]);
-    expect(scene.isLines(lines)).toBe(true);
-    expect(scene.isLines(scene.createGroup())).toBe(false);
     dispose();
   });
 
@@ -167,7 +165,6 @@ describe.each(['three', 'babylon'] as Engine[])('createLines / setLines on %s', 
     const { scene, dispose } = setup(engine);
     const group = scene.createGroup();
     expect(() => scene.setLines(group, spec(SEGMENTS))).not.toThrow();
-    expect(scene.isLines(group)).toBe(false);
     dispose();
   });
 

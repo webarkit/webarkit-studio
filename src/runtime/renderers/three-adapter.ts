@@ -36,6 +36,7 @@ import {
   type SceneObject,
 } from './adapter';
 import type { LineSpec } from '../../core/helpers';
+import { boxInFrame, type MeshBox } from '../../core/bounds';
 import { readContextInfo } from './renderer-info';
 import { environmentRotation, normalizeEnvironment, ONE_ENVIRONMENT, type EnvironmentSpec } from '../../core/environment';
 import { disposeObject3D } from './three-dispose';
@@ -507,6 +508,7 @@ function createThreeScene(
         // Same count: the attribute is rewritten in place.
         fillLinePositions(position.array as Float32Array, spec);
         position.needsUpdate = true;
+        segments.geometry.boundingBox = null;
         segments.geometry.computeBoundingSphere();
       } else {
         const old = segments.geometry;
@@ -515,7 +517,31 @@ function createThreeScene(
       }
       (segments.material as THREE.LineBasicMaterial).color.set(spec.color);
     },
-    isLines: (o) => linesObjects.has(obj(o)),
+    bounds(o) {
+      const root = obj(o);
+      // The ancestors' world matrices, top down, then the object's and its descendants', are rebuilt from the local
+      // ones, forced: a group and a model have matrixAutoUpdate off, so a setMatrix since the last render flags no world
+      // matrix, and updateWorldMatrix() alone would skip it (as the hemisphere's sky does, #145).
+      const ancestors: THREE.Object3D[] = [];
+      for (let p = root.parent; p; p = p.parent) ancestors.unshift(p);
+      for (const a of ancestors) a.updateWorldMatrix(false, false, true);
+      root.updateWorldMatrix(false, true, true);
+      const meshes: MeshBox[] = [];
+      root.traverse((x) => {
+        const mesh = x as THREE.Mesh;
+        if (!mesh.isMesh || linesObjects.has(x)) return;
+        const geometry = mesh.geometry;
+        // A mesh with no vertices is skipped, as on Babylon.js: its empty box would null the whole result.
+        if (!geometry.getAttribute('position')?.count) return;
+        if (!geometry.boundingBox) geometry.computeBoundingBox();
+        const box = geometry.boundingBox;
+        if (!box || box.isEmpty()) return;
+        meshes.push({ min: box.min.toArray(), max: box.max.toArray(), world: mesh.matrixWorld.elements });
+      });
+      // A root object's parent is the scene (identity): its frame is the world.
+      const parent = root.parent && root.parent !== scene ? root.parent.matrixWorld.elements : null;
+      return boxInFrame(parent, meshes);
+    },
     release(o) {
       const root = obj(o);
       // A released mesh, or one under a released group, leaves its geometry's meshes: setGeometry no longer touches it.

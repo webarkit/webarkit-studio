@@ -18,6 +18,7 @@ import type { MaterialSpec, TextureSpec } from '../../core/material';
 import type { LightSpec, ShadowCatcherSpec } from '../../core/light';
 import type { EnvironmentSpec } from '../../core/environment';
 import type { LineSpec } from '../../core/helpers';
+import type { Box } from '../../core/bounds';
 import { transformMatrix } from '../../core/math';
 import type { RendererContextInfo, RendererFrameStats } from './renderer-info';
 
@@ -203,7 +204,7 @@ export interface SceneHandle {
   /**
    * Line segments (#216): the segments are in the parent's frame, in mm, two ends each; the colour is sRGB `#rrggbb`.
    * Drawn 1 px wide, opaque and not fogged, the same on both engines. The returned object is a node like a group:
-   * addChild, setMatrix, setVisible and release work on it, and a bounds query leaves it out (isLines()).
+   * addChild, setMatrix, setVisible and release work on it, and bounds() leaves it out.
    */
   createLines(spec: LineSpec): SceneObject;
   /**
@@ -212,8 +213,15 @@ export interface SceneHandle {
    * is: a no-op, never a throw.
    */
   setLines(lines: SceneObject, spec: LineSpec): void;
-  /** Whether the object was made by createLines: what a bounds query skips. */
-  isLines(object: SceneObject): boolean;
+  /**
+   * The box (marker space, mm) of every mesh under the object, the object itself included, in the object's parent's
+   * frame: the union of the eight local corners of each mesh's own box through the matrices down to that frame. Lines
+   * (createLines) are left out, whether the object itself or a descendant; hidden meshes count, on both engines, and
+   * meshes with no vertices are skipped. Null for no mesh, or a frame that cannot be
+   * inverted. World matrices are refreshed first, so no render is needed, and setGeometry is followed. A root object's
+   * parent frame is the world.
+   */
+  bounds(object: SceneObject): Box | null;
   /**
    * Detaches an object from its parent and frees what it holds: the geometries, materials and textures under it
    * (#36: a script's group, rebuilt on a live code change). The object is not used again. Called only on a script
