@@ -10,6 +10,8 @@ alike. This report checks, by running code, whether they do and what each adapte
   `@webarkit/nft-marker-creator-app` 0.4.0 was installed outside the repository, in a throwaway probe folder (item 5).
 - **Browser:** Playwright's Chromium revision **1248**, as in #129's header, installed by the locked Playwright, with
   no `PW_CHROMIUM_PATH`, rendering with ANGLE on SwiftShader. **Every pixel value below was measured on this revision.**
+- **Output colour space:** every pixel claim holds with the renderers' default sRGB output. `three.renderer` can also
+  output `srgb-linear` (`src/nodes/catalog.ts:637`), which skips Three.js's encode; with it, nothing was measured.
 - **Machine:** a Windows 11 desktop. No phone or tablet was used.
 - **Sources:** "run" is a test in this repository, or for item 5 a measured run of the probe; "source" is a package's
   own code in `node_modules`, with its path and line.
@@ -237,14 +239,15 @@ renamed them.
 | Behaviour | Result | Run or source |
 |---|---|---|
 | The ES6 build in a Web Worker in Chromium | Works: a module worker imports it, generates and reads the three files from its file system | run |
-| The same output as the CLI | Byte for byte, from the CLI's own pixels (raw) and from Chromium's own decode of the JPEG: for this image Chromium decodes the same pixels as sharp | run |
+| The same output as the CLI | Byte for byte, from the CLI's own pixels (raw) and from Chromium's own decode of the JPEG | run |
+| The same pixels as sharp | Compared directly, with no generation: the RGB array decoded in the worker (`createImageBitmap`, `OffscreenCanvas`, RGBA reduced to RGB) and the array the CLI passed to `createNftDataSet` are both 10 057 728 bytes, SHA-256 `448cc3eeb909994365108b079cc8adbf2fd7a663c25d574c6539c09fb9ba48dc`, with no byte different | run |
 | Deterministic | Yes: the CLI at two heap limits and the three browser decode runs give the same three SHA-256 | run |
 | Time | About 215 to 238 s on this desktop, in Node and in the browser alike | run |
 | Where the CLI raises Node's memory limit, and what for | `src/NFTMarkerCreator.js:1-10`: when `NODE_OPTIONS` is unset, it sets `--max-old-space-size=4096` and respawns itself (the comment says "Set memory limit to 4GB"; no other reason is given). That limit is V8's old space, the JS heap, not the wasm memory | source |
 | Is the 4 GB needed for this image | No. With `NODE_OPTIONS` unset, Node v24.21.0's own heap limit on this machine is 4288 MB (`v8.getHeapStatistics().heap_size_limit`, measured with no flag), so the CLI's 4096 does not raise it here. With `--max-old-space-size=256` (V8 reported a heap limit of 448 MB) the run succeeds with the same files, and the JS heap peaked at 102 MB (139 MB with 4096). Larger images were not tried | run |
 | The browser build's heap limit | Growable up to 2 GiB (`getHeapMax=()=>2147483648` in `build/NftMarkerCreator_ES6_wasm.js`); 256 MB was enough here | source, run |
 | Where the dpi comes from | The CLI reads `metadata.density` from sharp (220 for this image), or uses 150 with a warning (`src/NFTMarkerCreator.js:311-315`, and `:365-369`). A canvas gives no density: the probe passed 220 in | source |
-| The `-NoConf` flag | Inverted: it sets `noConf = true` (`src/cli/parseArgs.js:33-34`), and the CLI then **asks** for confirmation (`src/NFTMarkerCreator.js:164-165`). Without it, the CLI does not ask | source |
+| The `-NoConf` flag | Inverted, and spelt differently from its documentation. The parser matches `-NoConf` exactly (`src/cli/parseArgs.js:32-33`), which sets `noConf = true`, and the CLI then **asks** for confirmation (`src/NFTMarkerCreator.js:164-165`). The package's README documents `-noConf`, "Skip the confidence confirmation prompt" (`README.md:90`): the parser does not recognise that spelling, so it changes nothing. Without either, the CLI does not ask | source |
 | A module worker and a top-level `await` | The first decode attempt hung: a top-level `await` before `onmessage` was set lost the posted message. The worker imports the build without awaiting at the top level | run |
 | The trackability check reads them | Yes. `npm run trackability -- <dataset>` (`scripts/trackability.mjs`, which calls `checkTrackability` on the `.fset3` and `.fset` through `checkDatasetFiles`) | run |
 
@@ -326,8 +329,8 @@ is not byte-comparable; it may come from another source image.
 
 - **The build:** `build/NftMarkerCreator_ES6_wasm.js`, imported in a module worker, gives the CLI's files byte for
   byte. The worker must set `onmessage` before awaiting anything at the top level.
-- **The decode in the worker:** `createImageBitmap` and an `OffscreenCanvas`, RGBA reduced to RGB, matched sharp's
-  pixels for this image.
+- **The decode in the worker:** `createImageBitmap` and an `OffscreenCanvas`, RGBA reduced to RGB, gave the same RGB
+  array as sharp for this image, compared byte for byte.
 - **The dpi:** a canvas does not give it. The worker must read the image's density from the file itself (JPEG or PNG
   header), or ask the author, and fall back to 150 as the CLI does. The dpi sets the marker's size in mm.
 - **The 4 GB:** it is the CLI's setting of V8's JS heap limit (`--max-old-space-size=4096`, with a respawn; Node
@@ -338,12 +341,13 @@ is not byte-comparable; it may come from another source image.
   the tablet and phone measures remain #221's.
 - **The rating:** `checkTrackability()` reads the generated `.fset3` and `.fset`; the browser's dataset rates the same
   as the CLI's.
-- **`-NoConf`** is inverted in the CLI: the flag makes it ask. Any text that describes the CLI step should not tell
-  users to pass it to skip a prompt.
+- **`-NoConf`** is inverted in the CLI: the flag makes it ask, and the README's `-noConf` is not recognised. Any text
+  that describes the CLI step should not tell users to pass either to skip a prompt.
 
 ## What this report could not tell
 
 - **Real GPUs:** every pixel value holds for SwiftShader on Chromium 1248. A phone GPU may differ.
+- **Output colour space:** Three.js with `outputColorSpace` `srgb-linear`; every case ran with the default sRGB output.
 - **Lines:**
   - diagonal lines, and lines off pixel centres or on a pixel boundary, where antialias and the engines'
     rasterisation may differ;
