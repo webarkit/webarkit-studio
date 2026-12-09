@@ -43,7 +43,9 @@ export interface EmittedNode {
   frame?: string;
   /**
    * The variable (or expression) each output port gives to the nodes it is wired to, with the same values as the
-   * studio's ports (a `video` is a playing HTMLVideoElement). Extra keys are read through `from()`.
+   * studio's ports (a `video` is a playing HTMLVideoElement). Extra keys are read through `from()`. An output left
+   * out has no value, as a runtime node's undefined one: a `multiple` input skips it, any other input wired to it is
+   * refused by name.
    */
   outputs?: Record<string, string>;
   /**

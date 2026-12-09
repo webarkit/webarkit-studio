@@ -96,6 +96,61 @@ describe('source code export, Three.js (#64)', () => {
     expect(() => generateSource(doc, 'three', emitters)).toThrow(new RegExp(`${id} \\(scene\\.[a-z]+\\): its ${port} input`));
   });
 
+  describe('scene helpers (#216)', () => {
+    const withHelper = (type: string, params: Record<string, unknown>) => {
+      const doc = graph('pinball-three');
+      doc.nodes.push({ id: 'helper_a', type, params, position: { x: 0, y: 0 } } as GraphDocument['nodes'][number]);
+      doc.edges.push({ id: 'h_scene', from: { node: 'scene', port: 'scene' }, to: { node: 'helper_a', port: 'scene' } });
+      doc.edges.push({ id: 'h_child', from: { node: 'helper_a', port: 'object' }, to: { node: 'anchor_pinball', port: 'children' } });
+      return doc;
+    };
+    const anchorAdds = (main: string) => main.split('\n').filter((l) => /^\w+\.add\(/.test(l));
+
+    it.each([
+      ['helper.axes', 'Axes'],
+      ['helper.grid', 'Grid'],
+    ])('%s with Show in exported apps off is one comment, and no child of its parent', (type, label) => {
+      const base = anchorAdds(generateSource(graph('pinball-three'), 'three', codeEmittersFor('three')).files['src/main.js']);
+      const main = generateSource(withHelper(type, {}), 'three', codeEmittersFor('three')).files['src/main.js'];
+      expect(main).toContain(`// ${label} helper: shown in the studio only.`);
+      expect(main).not.toMatch(/\.add\([^)]*helper_a/);
+      expect(anchorAdds(main)).toEqual(base);
+      expect(() => parse(main, { ecmaVersion: 'latest', sourceType: 'module' })).not.toThrow();
+    });
+
+    it('a helper beside other children leaves them in the list, with no stray comma', () => {
+      const doc = withHelper('helper.axes', { inExport: false });
+      const main = generateSource(doc, 'three', codeEmittersFor('three')).files['src/main.js'];
+      for (const line of anchorAdds(main)) expect(line).not.toMatch(/,\s*\)|\(\s*,|,\s*,/);
+      expect(main).toContain('// Axes helper: shown in the studio only.');
+    });
+
+    it('a single input wired to a studio-only helper is refused, naming both nodes', () => {
+      // A stand-in for a consumer of one object (action.playAnimation has no emitter yet).
+      const emitters = { ...codeEmittersFor('three'), 'action.playAnimation': (ctx: { inputs: Record<string, unknown> }) => ({ setup: `// ${String(ctx.inputs.target)}` }) };
+      const doc = withHelper('helper.axes', {});
+      doc.edges = doc.edges.filter((e) => e.id !== 'h_child');
+      doc.nodes.push({ id: 'player', type: 'action.playAnimation', params: {}, position: { x: 0, y: 0 } } as GraphDocument['nodes'][number]);
+      doc.edges.push({ id: 'h_target', from: { node: 'helper_a', port: 'object' }, to: { node: 'player', port: 'target' } });
+      expect(() => generateSource(doc, 'three', emitters as never)).toThrow(/player \(action\.playAnimation\): it takes helper_a's object/);
+    });
+
+    it.each(['helper.axes', 'helper.grid', 'helper.markerOutline', 'helper.bounds'])('%s with Show in exported apps on is refused by name, with the way out', (type) => {
+      let error: unknown;
+      try {
+        generateSource(withHelper(type, { inExport: true }), 'three', codeEmittersFor('three'));
+      } catch (e) {
+        error = e;
+      }
+      expect(error).toBeInstanceOf(CodegenError);
+      const message = (error as Error).message;
+      expect(message).toContain(`helper_a (${type}): `);
+      expect(message).toContain('Show in exported apps');
+      expect(message).toContain('inExport');
+      expect(message).toContain('Standalone app (.zip)');
+    });
+  });
+
   it('the first frame has a delta of 0, as the renderer adapters do', () => {
     const main = generateSource(graph('pinball-three'), 'three', codeEmittersFor('three')).files['src/main.js'];
     expect(main).toContain('const delta = last === null ? 0 : time - last;');

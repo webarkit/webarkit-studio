@@ -10,7 +10,8 @@ The project is in its prototype stage: versions follow SemVer, and 0.x releases 
 
 - Scene helpers (#216): `helper.axes`, `helper.grid`, `helper.markerOutline` and `helper.bounds` draw the marker axes, a grid, the
   marker's rectangle and the box of an object as 1 px lines, the same on Three.js and Babylon.js. They show in the studio only,
-  unless "Show in exported apps" is on. `helper` is a reserved namespace.
+  unless "Show in exported apps" is on. `helper` is a reserved namespace. The source code export writes them as a comment, and
+  refuses one with that on: export a Standalone app for it.
 
 ## [0.4.2] - 2026-12-03
 

@@ -501,7 +501,8 @@ uses), and on nothing of the studio:
 
 The first version writes the nodes of "Pinball · Three.js" (camera, the jsartoolkitNFT camera
 parameters, dataset, settings and controller, the One Euro filter, Select Marker, Three.js renderer,
-scene, AR camera, light, mesh and geometry, anchor, AR view, Inspector and Tracking stats) and glTF models. A
+scene, AR camera, light, mesh and geometry, anchor, AR view, Inspector and Tracking stats, and the
+`helper.*` nodes as a comment only, refused with Show in exported apps on) and glTF models. A
 graph with any other node (math, logic, actions, scripts, `page.*`, `ui.*`, Babylon.js…) is refused,
 with the list of those nodes: export a Standalone app for it. The controller's Threaded and Auto
 builds are refused too, as they need a cross-origin isolated page. Plugins write their own nodes'
