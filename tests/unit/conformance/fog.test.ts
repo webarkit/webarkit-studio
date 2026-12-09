@@ -117,10 +117,17 @@ describe('fog conformance: why Babylon.js shows more fog (shader sources, @babyl
     expect(read(BABYLON_PBR_MATERIAL)).toContain('BindFogParameters(scene, mesh, this._activeEffect, true);');
   });
 
+  // A shader that defines PBR matches this; the control below shows that it can.
+  const DEFINES_PBR = /#define\s+PBR\b/;
+
   test('the line shader (color.fragment) includes fogFragment without PBR, so lines are not decoded', () => {
     const src = read(BABYLON_COLOR);
     expect(src).toContain('#include<fogFragment>(color,gl_FragColor)');
-    expect(src).not.toMatch(/#define\s+PBR/);
+    expect(src).not.toMatch(DEFINES_PBR);
+  });
+
+  test('control: the PBR define pattern matches a shader that defines PBR', () => {
+    expect('#define PBR\n').toMatch(DEFINES_PBR);
   });
 });
 
