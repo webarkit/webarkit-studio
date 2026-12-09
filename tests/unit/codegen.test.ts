@@ -109,9 +109,15 @@ describe('source code export, Three.js (#64)', () => {
     it.each([
       ['helper.axes', 'Axes'],
       ['helper.grid', 'Grid'],
+      ['helper.markerOutline', 'Marker Outline'],
+      ['helper.bounds', 'Bounds'],
     ])('%s with Show in exported apps off is one comment, and no child of its parent', (type, label) => {
       const base = anchorAdds(generateSource(graph('pinball-three'), 'three', codeEmittersFor('three')).files['src/main.js']);
-      const main = generateSource(withHelper(type, {}), 'three', codeEmittersFor('three')).files['src/main.js'];
+      const doc = withHelper(type, {});
+      // The bounds measures an object: wired from the mesh the emitter writes.
+      if (type === 'helper.bounds')
+        doc.edges.push({ id: 'h_measure', from: { node: 'prim_pinball', port: 'object' }, to: { node: 'helper_a', port: 'object' } });
+      const main = generateSource(doc, 'three', codeEmittersFor('three')).files['src/main.js'];
       expect(main).toContain(`// ${label} helper: shown in the studio only.`);
       expect(main).not.toMatch(/\.add\([^)]*helper_a/);
       expect(anchorAdds(main)).toEqual(base);

@@ -4,7 +4,9 @@
  * false and whose "Show in exported apps" (`inExport`) is off returns no `init`, so an exported app builds nothing.
  * `inExport` only matters outside the studio, where params never change; in the studio it changes nothing on screen,
  * so it is live (no restart) and onParamChange ignores it.
- * Like scene.shadowCatcher, a helper's object is freed by its scene's teardown.
+ * Like scene.shadowCatcher, a helper's object is freed by its scene's teardown: on Three.js the adapter keeps the lines'
+ * geometry and material in the set its dispose() frees (and takes them out when the object is released), on Babylon.js
+ * the lines mesh belongs to the engine's scene, which its disposal frees.
  */
 import { sameBox, type Box } from '../../core/bounds';
 import {

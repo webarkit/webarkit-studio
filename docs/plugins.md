@@ -423,8 +423,9 @@ codeEmitters: { three: { 'acme.tracker': tracker } },
   the upstream emitter gave for that output (an array for a port with several links). `from(port)`
   gives everything that node exposed, extra keys included. Values are the studio's port values: a
   `video` is a playing `HTMLVideoElement`, a `trackingResult` the array of markers. An output an emitter
-  leaves out has no value: a port that takes several skips it, and any other input wired to it refuses
-  the node.
+  leaves out has no value: a port that takes several skips it (so `inputs[port]` can be shorter than
+  `fromEach(port)`, which keeps every link), and any other input wired to it refuses the node when the
+  emitter reads it.
 - An input's value is resolved when the emitter reads it, so an input it never reads (an Inspector's)
   needs no value upstream. `port in inputs` tells whether a port is wired without reading it.
   `fromEach(port)` gives, for each link of a port that takes several, the upstream node's id and

@@ -203,7 +203,7 @@ export interface SceneHandle {
   createGroup(): SceneObject;
   /**
    * Line segments (#216): the segments are in the parent's frame, in mm, two ends each; the colour is sRGB `#rrggbb`.
-   * Drawn 1 px wide, opaque and not fogged, the same on both engines. The returned object is a node like a group:
+   * Drawn 1 px wide, opaque, not fogged and not tone-mapped, the same on both engines. The returned object is a node like a group:
    * addChild, setMatrix, setVisible and release work on it, and bounds() leaves it out.
    */
   createLines(spec: LineSpec): SceneObject;

@@ -1691,7 +1691,7 @@ export const CORE_NODES: NodeDefinition[] = [
     provider: 'core',
     description:
       'The marker axes, from the anchor\'s origin (the marker\'s centre when the anchor\'s Center is on): X red, Y green, Z blue, each Length mm long. Wire it into a Marker Anchor\'s children. ' +
-      'Studio only unless Show in exported apps is on. Drawn 1 px wide (no width), opaque and not fogged.',
+      'Studio only unless Show in exported apps is on. Drawn 1 px wide (no width), opaque, not fogged and not tone-mapped.',
     inputs: { scene: { type: 'scene', label: 'Scene' } },
     outputs: { object: { type: 'sceneObject', label: 'Helper' } },
     params: {
@@ -1707,7 +1707,7 @@ export const CORE_NODES: NodeDefinition[] = [
     description:
       'A grid on the marker plane, centred on the anchor\'s origin (the marker\'s centre when the anchor\'s Center is on), Size mm across with a line every Step mm. At most 401 lines a ' +
       'direction: a smaller step is raised, and the node says which step it drew at. Wire it into a Marker Anchor\'s children. ' +
-      'Studio only unless Show in exported apps is on. Drawn 1 px wide (no width), opaque and not fogged.',
+      'Studio only unless Show in exported apps is on. Drawn 1 px wide (no width), opaque, not fogged and not tone-mapped.',
     inputs: { scene: { type: 'scene', label: 'Scene' } },
     outputs: { object: { type: 'sceneObject', label: 'Helper' } },
     params: {
@@ -1725,7 +1725,7 @@ export const CORE_NODES: NodeDefinition[] = [
     description:
       'The marker\'s rectangle, from the size of the Marker info wired in; hidden while there is none. Its own Center decides where it ' +
       'lies: it must match the Center of the Marker Anchor it is wired into (it never reads the anchor\'s). ' +
-      'Studio only unless Show in exported apps is on. Drawn 1 px wide (no width), opaque and not fogged.',
+      'Studio only unless Show in exported apps is on. Drawn 1 px wide (no width), opaque, not fogged and not tone-mapped.',
     inputs: { scene: { type: 'scene', label: 'Scene' }, markerInfo: { type: 'markerInfo', label: 'Marker info' } },
     outputs: { object: { type: 'sceneObject', label: 'Helper' } },
     params: {
@@ -1742,7 +1742,7 @@ export const CORE_NODES: NodeDefinition[] = [
     description:
       'The box around an object, in its parent\'s frame, redrawn when it changes; hidden while the object has no mesh. A group\'s box is ' +
       'that of the meshes in it. Wire it into the same parent as the object it measures. ' +
-      'Studio only unless Show in exported apps is on. Drawn 1 px wide (no width), opaque and not fogged.',
+      'Studio only unless Show in exported apps is on. Drawn 1 px wide (no width), opaque, not fogged and not tone-mapped.',
     inputs: { scene: { type: 'scene', label: 'Scene' }, object: { type: 'sceneObject', label: 'Object' } },
     outputs: { object: { type: 'sceneObject', label: 'Box' } },
     params: {

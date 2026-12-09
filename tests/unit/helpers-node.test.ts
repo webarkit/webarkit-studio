@@ -56,6 +56,10 @@ describe('the helper nodes in the catalog and the registry (#216)', () => {
     }
   });
 
+  it('draw the marker outline from the centre, as the anchor does, by default', () => {
+    expect(NODE_CATALOG['helper.markerOutline'].params.center).toMatchObject({ kind: 'boolean', default: true });
+  });
+
   it('say where to wire them', () => {
     expect(NODE_CATALOG['helper.markerOutline'].description).toMatch(/Center[^.]*match[^.]*anchor|match[^.]*anchor[^.]*Center/i);
     expect(NODE_CATALOG['helper.bounds'].description).toMatch(/same parent/i);

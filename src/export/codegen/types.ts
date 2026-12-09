@@ -17,7 +17,9 @@ export interface CodeEmitContext {
   /**
    * The source expression of each wired input: the variable an upstream emitter named for that output. A port
    * that takes several links gets an array (in link order); an unwired port is absent. A value is resolved when it
-   * is read, so `port in inputs` tells whether a port is wired without needing an upstream value.
+   * is read, so `port in inputs` tells whether a port is wired without needing an upstream value. On a port that takes
+   * several, an array leaves out the links whose source gave no value (see `outputs`), so its indices may differ from
+   * `fromEach(port)`'s, which keeps every link.
    */
   inputs: Record<string, string | string[] | undefined>;
   /**
@@ -25,7 +27,10 @@ export interface CodeEmitContext {
    * the nodes after it (the Scene gives `renderer`). Undefined when the port is unwired.
    */
   from(port: string): Record<string, string> | undefined;
-  /** As `from`, for every link of a port that takes several: the upstream node's id, and what it gives. */
+  /**
+   * As `from`, for every link of a port that takes several: the upstream node's id, and what it gives. It keeps every
+   * link, also those whose source gave no value for the port, which `inputs[port]` leaves out.
+   */
   fromEach(port: string): Array<{ node: string; outputs: Record<string, string> }>;
   /** A variable name of this node's, unique in the file: `name()` is the node's own, `name('x')` one derived from it. */
   name(suffix?: string): string;
@@ -44,8 +49,8 @@ export interface EmittedNode {
   /**
    * The variable (or expression) each output port gives to the nodes it is wired to, with the same values as the
    * studio's ports (a `video` is a playing HTMLVideoElement). Extra keys are read through `from()`. An output left
-   * out has no value, as a runtime node's undefined one: a `multiple` input skips it, any other input wired to it is
-   * refused by name.
+   * out has no value, as a runtime node's undefined one: a `multiple` input skips it, and any other input wired to it is
+   * refused by name when the emitter reads it.
    */
   outputs?: Record<string, string>;
   /**

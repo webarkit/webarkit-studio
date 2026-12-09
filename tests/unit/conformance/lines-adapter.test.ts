@@ -91,6 +91,7 @@ describe.each(['three', 'babylon'] as Engine[])('createLines / setLines on %s', 
       const material = threeLines(lines).material as THREE.LineBasicMaterial;
       expect(material.color.getHexString(THREE.SRGBColorSpace)).toBe('8040c0');
       expect(material.fog).toBe(false);
+      expect(material.toneMapped).toBe(false);
     } else {
       const mesh = babylonMesh(lines);
       expect(mesh.color.equals(Color3.FromHexString(COLOR))).toBe(true);
@@ -192,6 +193,48 @@ describe.each(['three', 'babylon'] as Engine[])('createLines / setLines on %s', 
       expect(mesh.getScene().materials).not.toContain(material);
     }
     dispose();
+  });
+
+  test("the scene's teardown frees the lines' geometry and material once, also after a count change", () => {
+    const { scene, dispose } = setup(engine);
+    const lines = scene.createLines(spec(SEGMENTS));
+    if (engine === 'three') {
+      const geometry = vi.fn();
+      const material = vi.fn();
+      const watch = () => {
+        threeLines(lines).geometry.addEventListener('dispose', geometry);
+        (threeLines(lines).material as THREE.Material).addEventListener('dispose', material);
+      };
+      watch();
+      scene.setLines(lines, spec(MORE));
+      watch();
+      dispose();
+      // The first geometry went with the count change, the second and the material with the teardown.
+      expect(geometry).toHaveBeenCalledTimes(2);
+      expect(material).toHaveBeenCalledTimes(1);
+    } else {
+      const mesh = babylonMesh(lines);
+      dispose();
+      expect(mesh.isDisposed()).toBe(true);
+    }
+  });
+
+  test('release, then the scene teardown, frees the lines once', () => {
+    const { scene, dispose } = setup(engine);
+    const lines = scene.createLines(spec(SEGMENTS));
+    if (engine === 'three') {
+      const geometry = vi.fn();
+      const material = vi.fn();
+      threeLines(lines).geometry.addEventListener('dispose', geometry);
+      (threeLines(lines).material as THREE.Material).addEventListener('dispose', material);
+      scene.release(lines);
+      dispose();
+      expect(geometry).toHaveBeenCalledTimes(1);
+      expect(material).toHaveBeenCalledTimes(1);
+    } else {
+      scene.release(lines);
+      expect(() => dispose()).not.toThrow();
+    }
   });
 });
 

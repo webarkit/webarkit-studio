@@ -493,8 +493,13 @@ function createThreeScene(
       return wrap(g);
     },
     createLines(spec) {
-      const lines = new THREE.LineSegments(lineGeometry(spec), new THREE.LineBasicMaterial({ color: spec.color, fog: false }));
+      // Not tone-mapped, as Babylon's lines shader has no image processing: the colour is the one given on both engines.
+      const material = new THREE.LineBasicMaterial({ color: spec.color, fog: false, toneMapped: false });
+      const lines = new THREE.LineSegments(lineGeometry(spec), material);
       lines.matrixAutoUpdate = false;
+      // The scene's teardown frees them, as a shadow catcher's (release takes them out of the set before it frees them).
+      disposables.add(lines.geometry);
+      disposables.add(material);
       linesObjects.add(lines);
       return wrap(lines);
     },
@@ -514,6 +519,8 @@ function createThreeScene(
         const old = segments.geometry;
         segments.geometry = lineGeometry(spec);
         old.dispose();
+        disposables.delete(old);
+        disposables.add(segments.geometry);
       }
       (segments.material as THREE.LineBasicMaterial).color.set(spec.color);
     },
@@ -564,6 +571,11 @@ function createThreeScene(
         if (catchers.has(x)) {
           disposables.delete((x as THREE.Mesh).geometry);
           disposables.delete((x as THREE.Mesh).material as THREE.Material);
+        }
+        // A lines object's geometry and material leave the set too (disposeObject3D frees them below, once).
+        if (linesObjects.has(x)) {
+          disposables.delete((x as THREE.LineSegments).geometry);
+          disposables.delete((x as THREE.LineSegments).material as THREE.Material);
         }
         meshGeometry.get(x)?.meshes.delete(x as THREE.Mesh);
         meshGeometry.delete(x);
