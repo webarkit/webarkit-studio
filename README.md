@@ -965,10 +965,18 @@ The source of truth for the roadmap is
 - [x] Node selection and macros in the editor
 - [x] Scene nodes on both engines (geometry, mesh, materials, lights, shadows, environment), with a conformance suite
 
-**Phase 5 — Authoring tools and interaction (v0.5.0)**
-- [ ] Near / far on AR Camera, a preview camera, scene helpers, fog, custom geometry
+**Phase 5 — Authoring tools (v0.5.0; [#224](https://github.com/webarkit/webarkit-studio/issues/224) has the full list)**
+- [ ] A scene view with a preview camera, scene helpers
+- [ ] Near / far on AR Camera, fog, custom geometry
 - [ ] NFT dataset generation from an uploaded image
-- [ ] Touch and mouse interaction with meshes and markers
+- [ ] Compatible sockets highlighted while wiring
+
+**Phase 6 — Interaction (v0.6.0)**
+- [ ] Touch and mouse interaction with meshes and markers, through `@webarkit/ar-interaction` (its own repository) and its studio plugin
+- [ ] The author's page shell around the AR view ([#94](https://github.com/webarkit/webarkit-studio/issues/94))
+
+The plan of 2026-11-05 had one Phase 5, "Authoring tools and interaction" (v0.5.0). On 2026-12-04 it was split into
+Phase 5 and Phase 6.
 
 **Unscheduled**
 - [ ] WebARKit integration ([#4](https://github.com/webarkit/webarkit-studio/issues/4)): no phase and no version; it starts when webarkit/webarkit publishes `@webarkit/nft-tracker`
