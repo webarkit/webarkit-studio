@@ -177,8 +177,8 @@ describe('custom geometry conformance, normals and colours (#215)', () => {
     const mesh = babylonMesh(data);
     expect(mesh.getVertexBuffer(VertexBuffer.ColorKind)!.getSize()).toBe(4);
     const pbr = new PBRMaterial('m', mesh.getScene());
-    // As the adapter's materials (blendLikeThree, babylon-adapter.ts): an alpha mode, no transparencyMode, so
-    // needAlphaBlendingForMesh reaches mesh.hasVertexAlpha (material.pure.js).
+    // An alpha mode and no transparencyMode, so needAlphaBlendingForMesh reaches mesh.hasVertexAlpha (material.pure.js).
+    // The adapter's scene.material sets a transparencyMode: the next test shows what that changes.
     pbr.alphaMode = Constants.ALPHA_LAYER_ACCUMULATE;
     const defines = (): Record<string, unknown> => {
       const d: Record<string, unknown> = { _areAttributesDirty: true, _needNormals: true, _needUVs: false };
@@ -191,6 +191,22 @@ describe('custom geometry conformance, normals and colours (#215)', () => {
     expect(pbr.needAlphaBlendingForMesh(mesh)).toBe(false);
     mesh.hasVertexAlpha = true;
     expect(defines().VERTEXALPHA).toBe(true);
+    expect(pbr.needAlphaBlendingForMesh(mesh)).toBe(true);
+  });
+
+  test("colours RGBA with a transparency mode: Babylon.js's PBRMATERIAL_OPAQUE, as the adapter sets at opacity 1, does not blend even with hasVertexAlpha; PBRMATERIAL_ALPHABLEND does", () => {
+    const data = new VertexData();
+    data.positions = POSITIONS;
+    data.indices = [0, 1, 2];
+    data.colors = [1, 0, 0, 0.5, 0, 1, 0, 0.5, 0, 0, 1, 0.5];
+    const mesh = babylonMesh(data);
+    mesh.hasVertexAlpha = true;
+    const pbr = new PBRMaterial('m', mesh.getScene());
+    // With a transparency mode set, needAlphaBlendingForMesh returns it before it reads mesh.hasVertexAlpha
+    // (material.pure.js, needAlphaBlendingForMesh). The adapter's material sets one (babylon-adapter.ts, writeMaterial).
+    pbr.transparencyMode = PBRMaterial.PBRMATERIAL_OPAQUE;
+    expect(pbr.needAlphaBlendingForMesh(mesh)).toBe(false);
+    pbr.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
     expect(pbr.needAlphaBlendingForMesh(mesh)).toBe(true);
   });
 });
