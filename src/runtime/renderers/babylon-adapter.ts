@@ -33,6 +33,9 @@ import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
 import type { Node as BabylonNode } from '@babylonjs/core/node';
 import type { AbstractMesh } from '@babylonjs/core/Meshes/abstractMesh';
 import { Mesh } from '@babylonjs/core/Meshes/mesh';
+import { CreateLineSystem } from '@babylonjs/core/Meshes/Builders/linesBuilder';
+import type { LinesMesh } from '@babylonjs/core/Meshes/linesMesh';
+import type { LineSpec } from '../../core/helpers';
 import { Geometry } from '@babylonjs/core/Meshes/geometry';
 import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
 // Three.js's own geometry generators, imported from their files so this chunk carries them and not the rest of three
@@ -345,6 +348,25 @@ function createBabylonScene(adapter: RendererAdapter, engine: Engine, defaultLig
   };
   const node = (o: SceneObject) => (assertOwned(handle, o), o.native as BabylonNode);
   const geometryOf = (g: GeometryObject) => (assertOwned(handle, g), g.native as Geometry);
+  /**
+   * The objects createLines made (#216): each TransformNode and the LinesMesh it holds now. A bounds query leaves them
+   * out, setLines acts on these only. The mesh is replaced when the segment count changes: the node stays.
+   */
+  const linesObjects = new WeakMap<BabylonNode, LinesMesh>();
+  const buildLines = (parent: TransformNode, spec: LineSpec, instance?: LinesMesh): LinesMesh => {
+    // CreateLineSystem, never CreateLines (which strings the points into one polyline). Raw sRGB, never fogged, and no
+    // vertex alpha, so the line is opaque. `instance` keeps only the original count of segments (setLines checks it).
+    const lines = CreateLineSystem(
+      'lines',
+      { lines: spec.segments.map(([a, b]) => [new Vector3(a[0], a[1], a[2]), new Vector3(b[0], b[1], b[2])]), useVertexAlpha: false, updatable: true, instance },
+      scene,
+    );
+    lines.color = Color3.FromHexString(spec.color);
+    lines.applyFog = false;
+    lines.isPickable = false;
+    lines.parent = parent;
+    return lines;
+  };
   /** The geometries createGeometry made: a release never disposes one, the scene's teardown does (#132). */
   const sharedGeometries = new WeakSet<Geometry>();
   /** Each light's kind (setLight keeps it), its shadow generator if it casts, and the meshes that cast (#134). */
@@ -755,6 +777,26 @@ function createBabylonScene(adapter: RendererAdapter, engine: Engine, defaultLig
       return wrap(model);
     },
     createGroup: () => wrap(new TransformNode('group', scene)),
+    createLines(spec) {
+      const root = new TransformNode('lines', scene);
+      linesObjects.set(root, buildLines(root, spec));
+      return wrap(root);
+    },
+    setLines(o, spec) {
+      const root = node(o);
+      const current = linesObjects.get(root);
+      // Not a lines object: left as it is (a no-op, never a throw).
+      if (!current || !(root instanceof TransformNode)) return;
+      if (current.getTotalVertices() === spec.segments.length * 2) {
+        // Same count: updated in place through instance.
+        buildLines(root, spec, current);
+      } else {
+        // instance drops the segments beyond the original count: a new mesh draws a different count, the node stays.
+        linesObjects.set(root, buildLines(root, spec));
+        current.dispose(false, true);
+      }
+    },
+    isLines: (o) => linesObjects.has(node(o)),
     // Detached and disposed with its descendants, their materials and textures: the same as Three.js's release.
     release: (o) => {
       const n = node(o);

@@ -35,6 +35,7 @@ import {
   type SceneHandle,
   type SceneObject,
 } from './adapter';
+import type { LineSpec } from '../../core/helpers';
 import { readContextInfo } from './renderer-info';
 import { environmentRotation, normalizeEnvironment, ONE_ENVIRONMENT, type EnvironmentSpec } from '../../core/environment';
 import { disposeObject3D } from './three-dispose';
@@ -43,6 +44,28 @@ import { threeShape } from './three-shapes';
 
 /** A core shape as a Three.js geometry, in marker space: the generators both adapters build with (three-shapes.ts). */
 export const threeGeometry = (spec: GeometrySpec): THREE.BufferGeometry => threeShape(spec, THREE);
+
+/** The segments' ends, written two by two into `out` (6 numbers per segment). */
+function fillLinePositions(out: Float32Array, spec: LineSpec): void {
+  let i = 0;
+  for (const [a, b] of spec.segments) {
+    out[i++] = a[0];
+    out[i++] = a[1];
+    out[i++] = a[2];
+    out[i++] = b[0];
+    out[i++] = b[1];
+    out[i++] = b[2];
+  }
+}
+
+/** A BufferGeometry holding a lines spec's segments (no index: two positions per segment). */
+function lineGeometry(spec: LineSpec): THREE.BufferGeometry {
+  const array = new Float32Array(spec.segments.length * 6);
+  fillLinePositions(array, spec);
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(array, 3));
+  return geometry;
+}
 
 /** A geometry handle's own state: the geometry its meshes use now, and those meshes (setGeometry swaps it on each). */
 export interface ThreeGeometryState {
@@ -241,6 +264,8 @@ function createThreeScene(
   const geometryState = (g: GeometryObject) => (assertOwned(handle, g), g.native as ThreeGeometryState);
   /** Each mesh of a createGeometry geometry, and that geometry's state: release() takes the mesh out of it (#132). */
   const meshGeometry = new WeakMap<THREE.Object3D, ThreeGeometryState>();
+  /** The objects createLines made (#216): a bounds query leaves them out, setLines acts on these only. */
+  const linesObjects = new WeakSet<THREE.Object3D>();
   /** The geometries createGeometry made and keeps: a release never disposes one, the scene's teardown does. */
   const sharedGeometries = new WeakSet<THREE.BufferGeometry>();
   /** The shadow catchers and their size (setShadowCatcher rebuilds the plane only when it changes); setShadowCasting
@@ -466,6 +491,31 @@ function createThreeScene(
       g.matrixAutoUpdate = false;
       return wrap(g);
     },
+    createLines(spec) {
+      const lines = new THREE.LineSegments(lineGeometry(spec), new THREE.LineBasicMaterial({ color: spec.color, fog: false }));
+      lines.matrixAutoUpdate = false;
+      linesObjects.add(lines);
+      return wrap(lines);
+    },
+    setLines(o, spec) {
+      const lines = obj(o);
+      // Not a lines object: left as it is (a no-op, never a throw).
+      if (!linesObjects.has(lines)) return;
+      const segments = lines as THREE.LineSegments;
+      const position = segments.geometry.getAttribute('position');
+      if (position && position.count === spec.segments.length * 2) {
+        // Same count: the attribute is rewritten in place.
+        fillLinePositions(position.array as Float32Array, spec);
+        position.needsUpdate = true;
+        segments.geometry.computeBoundingSphere();
+      } else {
+        const old = segments.geometry;
+        segments.geometry = lineGeometry(spec);
+        old.dispose();
+      }
+      (segments.material as THREE.LineBasicMaterial).color.set(spec.color);
+    },
+    isLines: (o) => linesObjects.has(obj(o)),
     release(o) {
       const root = obj(o);
       // A released mesh, or one under a released group, leaves its geometry's meshes: setGeometry no longer touches it.
