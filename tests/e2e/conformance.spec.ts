@@ -20,6 +20,7 @@ import type { MaterialSpec, TextureSpec } from '../../src/core/material';
 import type { LightSpec } from '../../src/core/light';
 import type { EnvironmentSpec } from '../../src/core/environment';
 import type { GeometrySpec } from '../../src/core/geometry';
+import { axesSegments, gridSegments, HELPER_DEFAULTS, outlineSegments, type LineSpec } from '../../src/core/helpers';
 import { multiplyMatrices, nonZeroScale, transformMatrix, transformPoint } from '../../src/core/math';
 import { babylonFog, babylonPbrPixel, threeFog, threePixel } from '../unit/conformance/fog-model';
 import { AR_PROJECTION } from '../unit/conformance/ar-projection';
@@ -681,6 +682,26 @@ test.describe('conformance: SceneHandle (the adapters as the studio drives them)
     { op: 'setMatrix', id, matrix },
     parent ? { op: 'addChild', parent, child: id } : { op: 'addRoot', id },
   ];
+
+  /**
+   * #216: the group `g` the helpers' lines hang from, at (0.5, 0.5, −64): 1 px per mm there, and a line through the
+   * group's origin lies on a pixel centre (column 64, row 63).
+   */
+  const HELPER_GROUP: AdapterOp[] = [
+    { op: 'createGroup', id: 'g' },
+    { op: 'setPosition', id: 'g', position: [0.5, 0.5, -64] },
+    { op: 'addRoot', id: 'g' },
+  ];
+  /** A lines object `id` under `g`. */
+  const linesOps = (id: string, segments: LineSpec['segments'], color: string): AdapterOp[] => [
+    { op: 'createLines', id, spec: { segments, color } },
+    { op: 'addChild', parent: 'g', child: id },
+  ];
+  /** The three axes, one lines object each (a lines object has one colour), in the helpers' axis colours. */
+  const axesOps = (length: number): AdapterOp[] => {
+    const a = axesSegments(length);
+    return (['x', 'y', 'z'] as const).flatMap((k) => linesOps(`axis_${k}`, [a[k]], HELPER_DEFAULTS.axes[k]));
+  };
 
   /** #137: the centre of a 40 mm plane 80 mm away (px 48..79), and a corner of the canvas it leaves empty. */
   const TONE_REGIONS: Record<string, Region> = { centre: [60, 60, 8, 8], corner: [4, 4, 8, 8] };
@@ -1616,6 +1637,114 @@ test.describe('conformance: SceneHandle (the adapters as the studio drives them)
         { region: 'centre', is: 'drawn' },
         { region: 'corner', is: 'empty' },
         { region: 'centre', is: 'changed', from: 'plain' },
+      ],
+    },
+    // #216: the helpers' lines, drawn through SceneHandle.createLines. 128 px, antialias off, 1 px per mm at z −64
+    // (HELPER_GROUP), so the helpers' own coordinates stay as the nodes write them. `edges` reads a row that crosses
+    // the lines across their width (the grid's row 50 crosses only its vertical lines; a row along a line gives two).
+    {
+      name: 'helper lines, axes of length 40: each axis its own colour, 1 px (#216)',
+      ops: [...HELPER_GROUP, ...axesOps(40)],
+      regions: { x: [74, 63, 10, 1], y: [64, 34, 1, 10] },
+      rules: [
+        { region: 'x', is: 'drawn' },
+        { region: 'y', is: 'drawn' },
+        { region: 'x', is: 'same' },
+        { region: 'y', is: 'same' },
+        { row: 63, is: 'edges' },
+        { row: 40, is: 'edges' },
+        // Row 40 crosses only the Y axis: lit in green only if it is green (not channel 0, which row 63's X axis owns).
+        { row: 40, is: 'edges', channel: 1 },
+      ],
+    },
+    {
+      // The grid cases draw white, not HELPER_DEFAULTS.grid (#202020): a dark grey on a transparent canvas would still
+      // pass alpha rules, but `same` and `changed` read colour and need a colour well away from black.
+      name: 'helper lines, a grid of size 80 and step 20: five lines each way, 20 px apart (#216)',
+      ops: [...HELPER_GROUP, ...linesOps('grid', gridSegments(80, 20).segments, '#ffffff')],
+      regions: { line: [60, 83, 10, 1], gap: [66, 50, 16, 1] },
+      rules: [
+        { region: 'line', is: 'drawn' },
+        { region: 'line', is: 'same' },
+        { region: 'gap', is: 'empty' },
+        { row: 50, is: 'edges' },
+      ],
+    },
+    {
+      name: 'helper lines, a marker outline of 60 x 40, centred: a closed rectangle (#216)',
+      ops: [...HELPER_GROUP, ...linesOps('outline', outlineSegments(60, 40, true)!, HELPER_DEFAULTS.outline)],
+      regions: { top: [60, 43, 10, 1], inside: [50, 60, 10, 10] },
+      rules: [
+        { region: 'top', is: 'drawn' },
+        { region: 'top', is: 'same' },
+        { region: 'inside', is: 'empty' },
+        { row: 60, is: 'edges' },
+        { row: 43, is: 'edges' },
+      ],
+    },
+    {
+      // The mesh is hidden, so only the lines of its box draw: bounds() counts hidden meshes. The box is 1 mm thick, so
+      // its front and back edges fall on the same pixel.
+      name: 'helper lines, the bounds box of a hidden box mesh: its edges, 1 px (#216)',
+      ops: [
+        ...HELPER_GROUP,
+        { op: 'createGeometry', id: 'm_g', spec: { shape: 'box', width: 60, depth: 40, height: 1 } },
+        { op: 'createMesh', id: 'm', geometry: 'm_g' },
+        { op: 'addChild', parent: 'g', child: 'm' },
+        { op: 'setVisible', id: 'm', visible: false },
+        { op: 'bounds', id: 'm', into: 'g' },
+      ],
+      regions: { top: [60, 43, 10, 1], inside: [50, 60, 10, 10] },
+      rules: [
+        { region: 'top', is: 'drawn' },
+        { region: 'top', is: 'same' },
+        { region: 'inside', is: 'empty' },
+        { row: 60, is: 'edges' },
+        { row: 43, is: 'edges' },
+      ],
+    },
+    {
+      // setLines with more segments: the handle stays, the grid gets denser.
+      name: 'helper lines, a grid of step 20 then 10, live (setLines): the edges of a row follow (#216)',
+      ops: [
+        ...HELPER_GROUP,
+        ...linesOps('grid', gridSegments(80, 20).segments, '#ffffff'),
+        { op: 'render', capture: 'before' },
+        { op: 'setLines', id: 'grid', spec: { segments: gridSegments(80, 10).segments, color: '#ffffff' } },
+      ],
+      // `line` (row 83, y −20) is a line at both steps; `new` (row 73, y −10) is a gap at step 20 and a line at step 10,
+      // so a setLines that did nothing on both engines fails here.
+      regions: { line: [60, 83, 10, 1], new: [66, 73, 10, 1] },
+      rules: [
+        { frame: 'before', region: 'line', is: 'drawn' },
+        { frame: 'before', region: 'line', is: 'same' },
+        { frame: 'before', region: 'new', is: 'empty' },
+        { frame: 'before', row: 50, is: 'edges' },
+        { region: 'line', is: 'drawn' },
+        { region: 'line', is: 'same' },
+        { region: 'new', is: 'drawn' },
+        { region: 'new', is: 'changed', from: 'before' },
+        { row: 50, is: 'edges' },
+      ],
+    },
+    {
+      // The same segments, a new colour: the shape stays, the colour changes on both engines alike.
+      name: 'helper lines, an outline whose colour changes live (setLines), #ff00ff then #20a040 (#216)',
+      ops: [
+        ...HELPER_GROUP,
+        ...linesOps('outline', outlineSegments(60, 40, true)!, '#ff00ff'),
+        { op: 'render', capture: 'before' },
+        { op: 'setLines', id: 'outline', spec: { segments: outlineSegments(60, 40, true)!, color: '#20a040' } },
+      ],
+      regions: { top: [60, 43, 10, 1] },
+      rules: [
+        { frame: 'before', region: 'top', is: 'drawn' },
+        { frame: 'before', region: 'top', is: 'same' },
+        { frame: 'before', row: 60, is: 'edges' },
+        { region: 'top', is: 'drawn' },
+        { region: 'top', is: 'same' },
+        { row: 60, is: 'edges' },
+        { region: 'top', is: 'changed', from: 'before' },
       ],
     },
   ];
