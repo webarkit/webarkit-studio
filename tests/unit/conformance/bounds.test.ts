@@ -373,9 +373,9 @@ describe('bounds conformance (#215): a glTF model through loadModel, under its u
   const toWorld = multiply(WORLD, [...Y_UP_TO_Z_UP]);
   const want = union(through(toWorld, square), through(toWorld, shifted));
 
-  const boxes = {} as Record<Engine, Bounds>;
-  test.each(Object.keys(ENGINES) as Engine[])("%s: the model's hierarchy box is the two squares' corners through upright, own and group matrices, within 1e-4 mm", async (engine) => {
-    boxes[engine] = await withSceneAsync(engine, async (scene) => {
+  // Each test loads its own models, so any one of them runs alone, filtered or shuffled.
+  const modelBox = (engine: Engine) =>
+    withSceneAsync(engine, async (scene) => {
       const group = scene.createGroup();
       scene.addRoot(group);
       scene.setMatrix(group, new Float32Array(PARENT));
@@ -384,11 +384,12 @@ describe('bounds conformance (#215): a glTF model through loadModel, under its u
       scene.setMatrix(model, new Float32Array(OWN));
       return worldBox(engine, model);
     });
-    expectBox(boxes[engine], want, `${engine} model`);
+
+  test.each(Object.keys(ENGINES) as Engine[])("%s: the model's hierarchy box is the two squares' corners through upright, own and group matrices, within 1e-4 mm", async (engine) => {
+    expectBox(await modelBox(engine), want, `${engine} model`);
   });
 
-  test('Three.js and Babylon.js give the same model box within 1e-4 mm', () => {
-    expect(Object.keys(boxes).sort(), 'both engine cases ran').toEqual(['babylon', 'three']);
-    expectBox(boxes.three, boxes.babylon, 'Three.js / Babylon.js');
+  test('Three.js and Babylon.js give the same model box within 1e-4 mm', async () => {
+    expectBox(await modelBox('three'), await modelBox('babylon'), 'Three.js / Babylon.js');
   });
 });
