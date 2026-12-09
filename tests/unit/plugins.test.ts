@@ -75,6 +75,11 @@ describe('validatePlugin', () => {
     }
   });
 
+  it('refuses a plugin named helper (#216)', () => {
+    expect(RESERVED_NAMESPACES).toContain('helper');
+    expect(problemsOf(plugin({ id: 'helper', nodes: [], factories: {}, sockets: [] }))).toContainEqual(expect.stringMatching(/reserved/));
+  });
+
   it('reports malformed node types and socket ids instead of crashing', () => {
     const p = plugin({ sockets: [{ id: 7 as unknown as PluginSocketType, label: 'M', color: '#fff' }] });
     p.nodes[0] = { ...p.nodes[0], type: undefined as unknown as string };

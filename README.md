@@ -649,7 +649,7 @@ Key decisions:
 
 Node types are `<namespace>.<name>`, with the wrapped library as namespace:
 `jsartoolkitNFT.controller`, `three.renderer`, `babylon.renderer`. Built-ins
-use functional namespaces (`scene.*`, `geometry.*`, `filter.*`, `tracking.*`, `debug.*`,
+use functional namespaces (`scene.*`, `geometry.*`, `filter.*`, `tracking.*`, `debug.*`, `helper.*`,
 `output.*`, `source.*`, `math.*`, `color.*`, `logic.*`, `action.*`, `page.*`, `ui.*`).
 `macro` is reserved for the macro node, whose ports come from its definition in the
 graph (#140). **`webarkit.*` is reserved** for the webarkit/webarkit packages, so a future
@@ -825,6 +825,10 @@ Planned split once the format stabilises (npm workspaces):
 | `debug.inspector` | ✅ | any → (value shown in the node) |
 | `debug.stats` | ✅ ⚡ | stats? → (fps, process ms, latency; optional overlay on the AR view) |
 | `debug.trace` | ✅ ⚡ | trace → (records while *Recording* is on, downloads a JSONL trace) |
+| `helper.axes` | ✅ ⚡ | scene → sceneObject (the marker axes, X red, Y green, Z blue; *length*; studio only unless *Show in exported apps*) |
+| `helper.grid` | ✅ ⚡ | scene → sceneObject (a grid on the marker plane; *size*, *step*, *color*; at most 401 lines a direction; studio only unless *Show in exported apps*) |
+| `helper.markerOutline` | ✅ ⚡ | scene, markerInfo → sceneObject (the marker's rectangle; its own *center* must match the anchor's; *color*; studio only unless *Show in exported apps*) |
+| `helper.bounds` | ✅ ⚡ | scene, object → sceneObject (the box of an object in its parent's frame; wire it into the same parent; *color*; studio only unless *Show in exported apps*) |
 | `jsartoolkitNFT.datasetZft` | planned | → NFT dataset (`.zft`) |
 | `webarkit.cvBackend` | planned | → cvBackend (jsfeatNext / PureCV, @webarkit/cv-backend-spec) |
 | `webarkit.target` | planned | → wnftTarget (`.wnft`) |

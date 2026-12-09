@@ -42,7 +42,7 @@ const isVec3 = (p: unknown): p is Vec3 =>
   Array.isArray(p) && p.length === 3 && p.every((c) => typeof c === 'number' && Number.isFinite(c));
 
 /**
- * A line spec from a value of the `lines` socket: segments with a non-finite coordinate or
+ * A line spec from a line spec: segments with a non-finite coordinate or
  * a wrong shape are dropped, a colour that is not `#rrggbb` becomes `fallbackColor`.
  * Always a new spec, with new arrays.
  */
