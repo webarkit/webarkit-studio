@@ -297,6 +297,23 @@ describe("bounds conformance (#215): the engines' boxes of the core shapes, unde
     });
   });
 
+  test("a turned group in its parent's frame: each descendant's local corners through the matrices down to the parent are tighter than the group's own box through the group's matrix, by more than 1 mm on an axis", () => {
+    // Plain maths on the core's boxes, no engine: what bounds() must define for a group. The group (two meshes) is
+    // turned in its parent; its own box, in its own frame, is the union of its meshes' boxes there.
+    const a: GeometrySpec = SHAPES[0];
+    const b: GeometrySpec = SHAPES[5];
+    const offset = transformMatrix({ position: [60, 10, -15], rotation: [10, 0, 70], scale: 0.5 });
+    const groupMatrix = transformMatrix({ position: [5, -10, 20], rotation: [30, 40, 0], scale: 1 });
+    const descendants = union(through(multiply(groupMatrix, OWN), geometryBounds(a)), through(multiply(groupMatrix, offset), geometryBounds(b)));
+    const groupBox = through(groupMatrix, union(through(OWN, geometryBounds(a)), through(offset, geometryBounds(b))));
+    for (let k = 0; k < 3; k++) {
+      expect(groupBox.min[k]).toBeLessThanOrEqual(descendants.min[k] + GEOMETRY);
+      expect(groupBox.max[k]).toBeGreaterThanOrEqual(descendants.max[k] - GEOMETRY);
+    }
+    const grow = size(groupBox).map((s, k) => s - size(descendants)[k]);
+    expect(Math.max(...grow), `${show(groupBox)} / ${show(descendants)}`).toBeGreaterThan(1);
+  });
+
   test('an empty group: Three.js gives an empty box (min +Infinity, max -Infinity), Babylon.js ±Number.MAX_VALUE', () => {
     const three = withScene('three', (scene) => {
       const group = scene.createGroup();

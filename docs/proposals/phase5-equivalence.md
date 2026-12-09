@@ -61,7 +61,7 @@ Babylon.js gives `getHierarchyBoundingVectors(true)`.
 |---|---|---|---|---|
 | The world box (loose: the eight corners of the local box) | Equivalent | None. The engines agree within 1.35e-6 mm (torus knot, the largest); Three.js is within 2.2e-6 mm of the reference, Babylon.js within 3.0e-6 mm | "world box: Box3.setFromObject (precise false) and getHierarchyBoundingVectors agree within 1e-4 mm: <shape>" (7 tests) | run |
 | A tight box (from the vertices) | **Missing** on Babylon.js | Three.js's `Box3.setFromObject(o, true)` is tighter on a turned shape: sphere by 23.8 / 26.6 / 19.4 mm, torus by 28.9 / 26.8 / 10.0 mm on X / Y / Z. Babylon.js's `getHierarchyBoundingVectors` has no precise mode. **This is an observation of the API, not a test of every Babylon.js call.** A tight box would have to be computed from the vertices, in the core | "world box, precise: Box3.setFromObject(o, true) is tighter on a turned sphere and torus, by more than 1 mm on an axis"; control "world box, precise: on a box, precise and loose agree within 1e-4 mm (its corners are vertices)" | run |
-| The box in the parent's frame (#216's `bounds()`) | Equivalent with a translation | No engine call gives it. Computed from the local box through the object's own matrix, it is the same on both (Δ 0, within 8.3e-7 mm of the reference). The world box seen from a turned parent is **not** it: it is larger by 17.0 to 118.1 mm on an axis on the shapes reported (box +38.5 / 17.0 / 38.5 mm, sphere +63.5 / 26.6 / 55.8 mm, torus knot +118.1 / 36.7 / 115.7 mm). The core must define the box from the local box and the own matrix | "parent frame: the box of the eight local corners through the object's own matrix is the same on both: <shape>"; "parent frame: the world box seen from a turned parent is not the parent-frame box, it is larger by more than 1 mm: <shape>" (7 tests each) | run |
+| The box in the parent's frame (#216's `bounds()`) | Equivalent with a translation | No engine call gives it. Computed from the local box through the object's own matrix, it is the same on both (Δ 0, within 8.3e-7 mm of the reference). The world box seen from a turned parent is **not** it: it is larger by 17.0 to 118.1 mm on an axis on the shapes reported (box +38.5 / 17.0 / 38.5 mm, sphere +63.5 / 26.6 / 55.8 mm, torus knot +118.1 / 36.7 / 115.7 mm). The core must define the box from the local box and the own matrix. For a group, from every descendant mesh's local corners through the matrices down to the parent's frame: the group's own box through its matrix is larger on a turned group (33.2 / 12.1 / 24.2 mm in the case measured) | "parent frame: the box of the eight local corners through the object's own matrix is the same on both: <shape>"; "parent frame: the world box seen from a turned parent is not the parent-frame box, it is larger by more than 1 mm: <shape>" (7 tests each); "a turned group in its parent's frame: each descendant's local corners through the matrices down to the parent are tighter than the group's own box through the group's matrix, by more than 1 mm on an axis" (plain maths on the core's boxes) | run |
 | After `setGeometry` | Equivalent | None. Both follow the new geometry with no refresh call: the Babylon.js adapter's `setAllVerticesData(…, true)` rebuilds the bounding info; Three.js gets a new geometry with no cached box. (Babylon.js might have been expected to need `refreshBoundingInfo()`: it does not.) | "after setGeometry, <engine> reports the new world box with no refresh call (Babylon.js: no refreshBoundingInfo())" | run; `src/runtime/renderers/babylon-adapter.ts:595`, `three-adapter.ts:365-376` |
 | A group with two meshes | Equivalent | None: the union of both children, within 1.7e-6 mm | "a group with two meshes: the <engine> hierarchy box includes both children" | run |
 | An empty group | Equivalent with a translation | Three.js gives min +Infinity / max −Infinity; Babylon.js ±`Number.MAX_VALUE`. `bounds()` must turn both into one core value | "an empty group: Three.js gives an empty box (min +Infinity, max -Infinity), Babylon.js ±Number.MAX_VALUE" | run |
@@ -273,11 +273,14 @@ is not byte-comparable; it may come from another source image.
   draw order was not measured).
 - **`bounds()`:** the loose box (the local box's eight corners) is the one both engines give. The box "in the parent's
   frame" must be computed by the core from the local box and the object's own matrix (or the parent's inverse world
-  times the object's world, on the local corners), never from the engine's world box. An empty object gets one core
-  value (null, or an empty box). No refresh is needed after `setGeometry`. A model's box from `loadModel` is already in
+  times the object's world, on the local corners), never from the engine's world box. That recipe is for a mesh. For
+  a group, the core takes every descendant mesh's local corners through the matrices down to the parent's frame, never
+  the group's own box through the group's matrix: on a turned group the second is larger (by 33.2 / 12.1 / 24.2 mm on
+  X / Y / Z in the case measured). #216 decides which of the two `bounds()` shows; they differ. An empty object gets
+  one core value (null, or an empty box). No refresh is needed after `setGeometry`. A model's box from `loadModel` is already in
   marker space.
-- **Fog:** lines are not reached by #219's translation. Whether helpers are fogged is #216's or #219's choice; the
-  pixels of fogged lines were not measured.
+- **Fog:** lines are not reached by #219's translation. Helpers are not fogged on either engine (decided 2026-12-09,
+  in the maintainer's comment on #219); the pixels of fogged lines were not measured.
 
 ### #219, fog
 
@@ -285,7 +288,7 @@ is not byte-comparable; it may come from another source image.
   sRGB). With the same params, the engines are not equivalent.
 - **A common `scene.fog` is possible only with the translation:** a Babylon.js material plugin, as above, which
   gives Δ 0 with tone mapping off (the studio's default), measured on unlit surfaces and on a black lit box only. Without it, #129's proposal
-  stands: `three.fog` / `babylon.fog`.
+  stands: `three.fog` / `babylon.fog`. Decided 2026-12-09: #219 takes the common `scene.fog`, with the plugin.
 - **The plugin is page-global:** `RegisterMaterialPlugin` reaches every PBR material created afterwards, including a
   user's own Babylon.js code and a second scene. The adapter should register it once and act only for its own scenes.
 - **Register again on each engine:** Babylon.js drops every registered plugin when the last engine is disposed
@@ -294,7 +297,9 @@ is not byte-comparable; it may come from another source image.
   compiled shader, as the harness's `fogProbe()` does, must stay with it, so that an update which brings Babylon.js's
   mix back fails a test.
 - **Not reached:** `BackgroundMaterial` (`scene.shadowCatcher` keeps Babylon.js's fog), lines, OpenPBR glTF materials,
-  `NodeMaterial` and scripts. The node's description should say so, or the node should not fog them.
+  `NodeMaterial` and scripts. The node's description should say so, or the node should not fog them. Decided
+  2026-12-09, in the maintainer's comment on #219: `scene.shadowCatcher` and #216's helpers are not fogged on either
+  engine.
 - **"Exponential" is exp2**, density in 1/mm, on both. Three.js has no plain exponential fog; `FOGMODE_EXP` can only be
   a `babylon.*` option.
 - **ACES:** with tone mapping on, a coloured object keeps the two tone curves' difference (22 levels in the coloured
