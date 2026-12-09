@@ -22,10 +22,16 @@ import { CreatePlane } from '@babylonjs/core/Meshes/Builders/planeBuilder';
 import { CreateSphere } from '@babylonjs/core/Meshes/Builders/sphereBuilder';
 import { CreateBox } from '@babylonjs/core/Meshes/Builders/boxBuilder';
 import { CreateCylinder } from '@babylonjs/core/Meshes/Builders/cylinderBuilder';
+import { CreateLineSystem } from '@babylonjs/core/Meshes/Builders/linesBuilder';
+import type { LinesMesh } from '@babylonjs/core/Meshes/linesMesh';
 import { PBRMaterial } from '@babylonjs/core/Materials/PBR/pbrMaterial';
 import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
 import { BackgroundMaterial } from '@babylonjs/core/Materials/Background/backgroundMaterial';
 import { Texture } from '@babylonjs/core/Materials/Textures/texture';
+import { RawTexture } from '@babylonjs/core/Materials/Textures/rawTexture';
+import { Constants } from '@babylonjs/core/Engines/constants';
+// RawTexture uploads through the engine's raw-texture extension, which a side-effect import registers (#135).
+import '@babylonjs/core/Engines/Extensions/engine.rawTexture';
 import { VideoTexture } from '@babylonjs/core/Materials/Textures/videoTexture';
 import { HDRCubeTexture } from '@babylonjs/core/Materials/Textures/hdrCubeTexture';
 import { DirectionalLight } from '@babylonjs/core/Lights/directionalLight';
@@ -51,6 +57,7 @@ import type { ShadowCatcherSpec } from '../../../src/core/light';
 import type { EnvironmentSpec } from '../../../src/core/environment';
 import type { GeometrySpec } from '../../../src/core/geometry';
 import { createPrimitive, type PrimitiveSpec } from '../../helpers/primitive';
+import { registerThreeFog, THREE_FOG_PLUGIN } from './three-fog-plugin';
 
 /** Looking down −Z from the origin, 90° field of view, near 0.1: the animation harness's projection. */
 export const PROJECTION = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1, -1, 0, 0, -0.2, 0];
@@ -79,10 +86,30 @@ export interface MaterialDesc {
   babylonUv?: { uOffset?: number; vOffset?: number; uScale?: number; vScale?: number };
   repeat?: number;
   wrap?: 'repeat' | 'clamp';
+  /**
+   * #215: a 2 × 2 data texture, nearest, no mipmaps (Three.js DataTexture, Babylon.js RawTexture), its first row of data
+   * at v = 0 on both (Three.js flipY false, Babylon.js invertY false). CHECKER's texels, by row then column.
+   * babylonInvertY: Babylon.js's RawTexture invertY (default false), to see what a flip does. `map`, `wrap`, `repeat` and
+   * `babylonUv` are ignored with a dataMap (clamp, no repeat, no offset).
+   */
+  dataMap?: 'checker';
+  babylonInvertY?: boolean;
 }
 
+/**
+ * #215: the 2 × 2 "checker", four distinct texels (a two-colour checker would look the same turned 180° or transposed),
+ * as sRGB bytes; a channel at 128 would show a colour space read differently (both engines read it as sRGB here).
+ * Row 0 (v = 0): red, green; row 1 (v = 1): blue, mid grey #808080.
+ */
+export const CHECKER: number[][] = [
+  [255, 0, 0, 255],
+  [0, 255, 0, 255],
+  [0, 0, 255, 255],
+  [128, 128, 128, 255],
+];
+
 export interface ObjectDesc {
-  shape: 'plane' | 'sphere' | 'box' | 'cylinder' | 'triangle' | 'triangleUnindexed';
+  shape: 'plane' | 'sphere' | 'box' | 'cylinder' | 'triangle' | 'triangleUnindexed' | 'quad';
   /** plane: width = height = size; sphere: diameter; box: edge; cylinder: diameter and height. */
   size: number;
   position: V3;
@@ -96,10 +123,23 @@ export interface ObjectDesc {
    * (Babylon's right-handed scene shows clockwise faces). raw: build as the engine does, untranslated.
    */
   raw?: boolean;
-  /** Both engines: the custom triangle wound the other way (clockwise seen from +Z). */
+  /** Both engines: the custom triangle wound the other way (clockwise seen from +Z). Ignored for `quad`. */
   clockwise?: boolean;
   castShadow?: boolean;
   receiveShadow?: boolean;
+  /**
+   * #215, custom shapes (triangle, quad) only: per-vertex colours, flat, 3 or 4 numbers a vertex (from the length),
+   * linear or not as the case says, given to both engines as they are. Three.js: a `color` attribute of that item size
+   * and vertexColors on the material; Babylon.js: VertexData.colors as given, with no padding of RGB to RGBA.
+   */
+  colors?: number[];
+  /** #215, custom shapes only: per-vertex uvs, flat, as given to both (Three.js `uv`, Babylon.js VertexData.uvs). */
+  uvs?: number[];
+  /**
+   * #215: what RGBA vertex colours need for their alpha to show (tests/unit/conformance/custom-geometry.test.ts):
+   * Three.js material.transparent, Babylon.js mesh.hasVertexAlpha.
+   */
+  vertexAlpha?: boolean;
 }
 
 export interface LightDesc {
@@ -126,9 +166,28 @@ export interface LightDesc {
   shadow?: { mapSize?: number; bias?: number; normalBias?: number; extent?: number; near?: number; far?: number };
 }
 
+/**
+ * #215 (Phase 5, for #216's helpers): a list of segments drawn as 1 px lines, built as tests/unit/conformance/lines.test.ts
+ * does: Three.js LineSegments + LineBasicMaterial (its colour set from the hex, so converted to linear), Babylon.js
+ * CreateLineSystem, whose LinesMesh.color is used as given.
+ */
+export interface LinesDesc {
+  segments: Array<[V3, V3]>;
+  /** sRGB hex. */
+  color: string;
+  /** Three.js only: LineBasicMaterial.linewidth. */
+  linewidth?: number;
+  /** Babylon.js only: the hex as is (Color3.FromHexString, the default) or converted to linear with the exact curve. */
+  babylonColor?: 'srgb' | 'linear';
+  /** Babylon.js only: CreateLineSystem's useVertexAlpha (the engine's default: true). */
+  babylonUseVertexAlpha?: boolean;
+}
+
 export interface SceneDesc {
   size: number;
   objects: ObjectDesc[];
+  /** #215: line lists, kept apart from `objects` (bounds(i) indexes those). */
+  lines?: LinesDesc[];
   lights: LightDesc[];
   /** Everything under one group with this column-major matrix, as the marker's anchor. */
   anchor?: number[];
@@ -197,6 +256,10 @@ export type AdapterOp =
   | { op: 'setRendererOption'; three?: Record<string, unknown>; babylon?: Record<string, unknown> };
 
 const DEG = Math.PI / 180;
+
+/** #215: a square of side s in the XY plane, counter-clockwise seen from +Z: (−,−), (+,−), (+,+), (−,+). */
+const QUAD_CORNERS = (s: number) => [-s / 2, -s / 2, 0, s / 2, -s / 2, 0, s / 2, s / 2, 0, -s / 2, s / 2, 0];
+const QUAD_INDICES = [0, 1, 2, 0, 2, 3];
 
 /**
  * sRGB hex to Babylon's linear Color3 with the exact sRGB curve, as Three.js's ColorManagement converts a hex string.
@@ -334,6 +397,21 @@ export interface Harness {
   alphaRow(y: number): number[];
   /** #134: one channel (0 red, 1 green, 2 blue, 3 alpha) of a row of the last frame read. */
   channelRow(y: number, channel: number): number[];
+  /** #215: one channel of a column of the last frame read, top to bottom. */
+  channelColumn(x: number, channel: number): number[];
+  /** #215: the colour (sRGB hex) of line list i of the last build, changed live, as SceneDesc's `lines` set it. */
+  setLinesColor(i: number, color: string): void;
+  /**
+   * #215, fog: sets the scene's fog after buildAdapterScene (which leaves it as it is), then renders until Babylon.js's
+   * shaders are ready again (a fog change recompiles them).
+   */
+  setFog(fog: SceneDesc['fog']): Promise<void>;
+  /**
+   * #215, fog, Babylon.js only (Three.js: []): each drawn mesh's material, its class, whether the ThreeFog plugin is
+   * attached, and in its compiled fragment shader whether Babylon.js's fog mix (`mix(vFogColor,`) is still there
+   * unguarded and whether the plugin's code is.
+   */
+  fogProbe(): Array<{ mesh: string; material: string; className: string; plugin: boolean; babylonMix: number; pluginMarker: boolean; pluginMix: boolean }>;
   /** Two renders of the same frame give the same bytes. */
   repeatIdentical(): boolean;
   /** Renderer state that decides colours: output colour space, tone mapping, exposure, alpha. */
@@ -358,6 +436,24 @@ export interface OpenOptions {
    * (helperFunctions.js, toGammaSpace).
    */
   exactSrgb?: boolean;
+  /**
+   * #215: the renderer's antialias, passed to the adapter (ThreeRendererOptions / BabylonRendererOptions.antialias,
+   * which have no default of their own). Left out, false, as every case before #215 ran. The studio's renderer nodes
+   * default to true (src/nodes/catalog.ts, three.renderer and babylon.renderer).
+   */
+  antialias?: boolean;
+  /**
+   * #215, fog: Babylon.js only, registers the ThreeFog material plugin (./three-fog-plugin.ts) for every PBR material
+   * created from then on, before anything is built: Babylon.js's fog drawn with Three.js's formula.
+   */
+  fogTranslation?: boolean;
+  /**
+   * #215, fog: ACES tone mapping through each adapter's own options (Three.js toneMapping ACESFilmicToneMapping;
+   * Babylon.js toneMappingEnabled with TONEMAPPING_ACES). Left out, none: the studio's default.
+   */
+  toneMapping?: 'aces';
+  /** #215, fog: the projection every render uses (column-major). Left out, PROJECTION. */
+  projection?: number[];
 }
 
 async function open(engine: Engine, size: number, options: OpenOptions = {}): Promise<Harness> {
@@ -365,7 +461,13 @@ async function open(engine: Engine, size: number, options: OpenOptions = {}): Pr
   textures.set('alphaQuadrants', { canvas: alphaQuadrantCanvas() });
   textures.set('video', { video: await videoOf('#c08040') });
 
-  const renderer: RendererAdapter = engine === 'three' ? createThreeAdapter({ antialias: false }) : createBabylonAdapter({ antialias: false });
+  const projection = options.projection ?? PROJECTION;
+  if (engine === 'babylon' && options.fogTranslation) registerThreeFog();
+  const aces = options.toneMapping === 'aces';
+  const renderer: RendererAdapter =
+    engine === 'three'
+      ? createThreeAdapter({ antialias: options.antialias ?? false, ...(aces ? { toneMapping: 'ACESFilmicToneMapping' } : {}) })
+      : createBabylonAdapter({ antialias: options.antialias ?? false, ...(aces ? { toneMappingEnabled: true, toneMappingType: 'TONEMAPPING_ACES' } : {}) });
   document.body.appendChild(renderer.canvas);
   renderer.canvas.style.cssText = `position:absolute;left:0;top:0;width:${size}px;height:${size}px`;
   renderer.setSize(size, size);
@@ -376,6 +478,8 @@ async function open(engine: Engine, size: number, options: OpenOptions = {}): Pr
   let extras: Array<{ dispose(): void }> = [];
   let objects: Array<THREE.Mesh | AbstractMesh> = [];
   let adapterObjects: SceneObject[] = [];
+  /** #215: the line lists of the last build, with how their colour is given. */
+  let lines: Array<{ native: THREE.LineSegments | LinesMesh; desc: LinesDesc }> = [];
   /** The objects of buildAdapterScene, by id. */
   const named = new Map<string, SceneObject>();
   /** The geometries of buildAdapterScene, by id (#132). */
@@ -387,7 +491,7 @@ async function open(engine: Engine, size: number, options: OpenOptions = {}): Pr
     if (engine !== 'babylon') return;
     const scene = babylonScene();
     for (let i = 0; i < 200 && !scene.isReady(); i++) {
-      handle.render(PROJECTION);
+      handle.render(projection);
       await new Promise((r) => setTimeout(r, 10));
     }
     if (!scene.isReady()) throw new Error('the Babylon.js scene is not ready after 2 s');
@@ -406,12 +510,44 @@ async function open(engine: Engine, size: number, options: OpenOptions = {}): Pr
   };
   const babylonScene = () => (probe.native as TransformNode).getScene() as BScene;
 
+  /** The scene's fog (#129, #215) on each engine's own scene; none when `fog` is left out. */
+  function applyFog(fog: SceneDesc['fog']) {
+    if (engine === 'three') {
+      const scene = threeScene();
+      if (!fog) scene.fog = null;
+      else if (fog.mode === 'linear') scene.fog = new THREE.Fog(fog.color, fog.near, fog.far);
+      else if (fog.mode === 'exp2') scene.fog = new THREE.FogExp2(fog.color, fog.density);
+      else throw new Error('Three.js has no plain exponential fog');
+      return;
+    }
+    const scene = babylonScene();
+    if (fog) {
+      scene.fogMode = fog.mode === 'linear' ? BabylonScene.FOGMODE_LINEAR : fog.mode === 'exp' ? BabylonScene.FOGMODE_EXP : BabylonScene.FOGMODE_EXP2;
+      // In sRGB, as given: PBRMaterial binds it with BindFogParameters(…, true), which decodes it to linear itself
+      // (materialHelper.functions.js:39-46). Converting it here too decoded it twice (#215).
+      scene.fogColor = Color3.FromHexString(fog.color);
+      if (fog.near !== undefined) scene.fogStart = fog.near;
+      if (fog.far !== undefined) scene.fogEnd = fog.far;
+      if (fog.density !== undefined) scene.fogDensity = fog.density;
+    } else scene.fogMode = BabylonScene.FOGMODE_NONE;
+  }
+
   // ---------------------------------------------------------------- Three.js builders
-  function threeMaterial(m: MaterialDesc): THREE.Material {
+  function threeMaterial(m: MaterialDesc, o?: ObjectDesc): THREE.Material {
     const side = m.side === 'back' ? THREE.BackSide : m.side === 'double' ? THREE.DoubleSide : THREE.FrontSide;
-    const common = { side, transparent: (m.opacity ?? 1) < 1, opacity: m.opacity ?? 1 };
+    const common = { side, transparent: (m.opacity ?? 1) < 1 || !!o?.vertexAlpha, opacity: m.opacity ?? 1, vertexColors: !!o?.colors };
     let map: THREE.Texture | null = null;
-    if (m.map) {
+    if (m.dataMap) {
+      const data = new THREE.DataTexture(new Uint8Array(CHECKER.flat()), 2, 2, THREE.RGBAFormat, THREE.UnsignedByteType);
+      data.colorSpace = THREE.SRGBColorSpace;
+      data.flipY = false;
+      data.magFilter = THREE.NearestFilter;
+      data.minFilter = THREE.NearestFilter;
+      data.generateMipmaps = false;
+      data.needsUpdate = true;
+      map = data;
+      extras.push(data);
+    } else if (m.map) {
       const t = textures.get(m.map)!;
       map = 'canvas' in t ? new THREE.CanvasTexture(t.canvas) : new THREE.VideoTexture(t.video);
       map.colorSpace = THREE.SRGBColorSpace;
@@ -450,13 +586,18 @@ async function open(engine: Engine, size: number, options: OpenOptions = {}): Pr
       case 'cylinder':
         return new THREE.CylinderGeometry(s / 2, s / 2, s, 64);
       case 'triangle':
-      case 'triangleUnindexed': {
+      case 'triangleUnindexed':
+      case 'quad': {
         const g = new THREE.BufferGeometry();
-        const corners = [-s / 2, -s / 2, 0, s / 2, -s / 2, 0, 0, s / 2, 0];
+        const corners = o.shape === 'quad' ? QUAD_CORNERS(s) : [-s / 2, -s / 2, 0, s / 2, -s / 2, 0, 0, s / 2, 0];
         // Clockwise: the second and third corners swapped, so an unindexed geometry is wound that way too.
-        if (o.clockwise) corners.splice(3, 6, 0, s / 2, 0, s / 2, -s / 2, 0);
+        if (o.clockwise && o.shape !== 'quad') corners.splice(3, 6, 0, s / 2, 0, s / 2, -s / 2, 0);
         g.setAttribute('position', new THREE.Float32BufferAttribute(corners, 3));
         if (o.shape === 'triangle') g.setIndex([0, 1, 2]);
+        if (o.shape === 'quad') g.setIndex(QUAD_INDICES);
+        const n = corners.length / 3;
+        if (o.colors) g.setAttribute('color', new THREE.Float32BufferAttribute(o.colors, o.colors.length / n));
+        if (o.uvs) g.setAttribute('uv', new THREE.Float32BufferAttribute(o.uvs, 2));
         g.computeVertexNormals();
         return g;
       }
@@ -531,7 +672,7 @@ async function open(engine: Engine, size: number, options: OpenOptions = {}): Pr
     built.push(root);
     let shadows = false;
     for (const o of desc.objects) {
-      const mesh = new THREE.Mesh(threeGeometry(o), threeMaterial(o.material));
+      const mesh = new THREE.Mesh(threeGeometry(o), threeMaterial(o.material, o));
       mesh.position.set(...o.position);
       if (o.rotation) mesh.rotation.set(o.rotation[0] * DEG, o.rotation[1] * DEG, o.rotation[2] * DEG, 'XYZ');
       if (o.scale) mesh.scale.set(...o.scale);
@@ -541,18 +682,22 @@ async function open(engine: Engine, size: number, options: OpenOptions = {}): Pr
       objects.push(mesh);
       extras.push(mesh.geometry, mesh.material as THREE.Material);
     }
+    for (const d of desc.lines ?? []) {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(d.segments.flat(2), 3));
+      const m = new THREE.LineBasicMaterial({ color: d.color, linewidth: d.linewidth ?? 1 });
+      const line = new THREE.LineSegments(g, m);
+      root.add(line);
+      lines.push({ native: line, desc: d });
+      extras.push(g, m);
+    }
     for (const l of desc.lights) {
       for (const light of threeLight(l)) root.add(light);
       if (l.shadow) shadows = true;
     }
-    if (desc.fog) {
-      const f = desc.fog;
-      if (f.mode === 'linear') scene.fog = new THREE.Fog(f.color, f.near, f.far);
-      else if (f.mode === 'exp2') scene.fog = new THREE.FogExp2(f.color, f.density);
-      else throw new Error('Three.js has no plain exponential fog');
-    } else scene.fog = null;
+    applyFog(desc.fog);
     // The renderer exists once the adapter has rendered.
-    handle.render(PROJECTION);
+    handle.render(projection);
     const r = threeRenderer!;
     r.shadowMap.enabled = shadows;
     r.shadowMap.type = THREE.PCFShadowMap;
@@ -587,7 +732,12 @@ async function open(engine: Engine, size: number, options: OpenOptions = {}): Pr
   function babylonMaterial(m: MaterialDesc, scene: BScene): Promise<BMaterial> {
     const colour = (hex: string) => (m.rawHex ? Color3.FromHexString(hex) : linearColor3(hex));
     let mapTexture: Promise<BaseTexture | null> = Promise.resolve(null);
-    if (m.map) {
+    if (m.dataMap) {
+      const raw = new RawTexture(new Uint8Array(CHECKER.flat()), 2, 2, Constants.TEXTUREFORMAT_RGBA, scene, false, m.babylonInvertY ?? false, Texture.NEAREST_SAMPLINGMODE);
+      raw.wrapU = raw.wrapV = Texture.CLAMP_ADDRESSMODE;
+      extras.push(raw);
+      mapTexture = Promise.resolve(raw);
+    } else if (m.map) {
       const t = textures.get(m.map)!;
       mapTexture = new Promise((resolve) => {
         let tex: Texture;
@@ -665,14 +815,22 @@ async function open(engine: Engine, size: number, options: OpenOptions = {}): Pr
       case 'cylinder':
         return CreateCylinder('cylinder', { diameter: s, height: s, tessellation: 64 }, scene);
       case 'triangle':
-      case 'triangleUnindexed': {
+      case 'triangleUnindexed':
+      case 'quad': {
         const mesh = new Mesh(o.shape, scene);
         const v = new VertexData();
-        v.positions = [-s / 2, -s / 2, 0, s / 2, -s / 2, 0, 0, s / 2, 0];
-        if (o.clockwise) v.positions.splice(3, 6, 0, s / 2, 0, s / 2, -s / 2, 0);
+        v.positions = o.shape === 'quad' ? QUAD_CORNERS(s) : [-s / 2, -s / 2, 0, s / 2, -s / 2, 0, 0, s / 2, 0];
+        if (o.clockwise && o.shape !== 'quad') v.positions.splice(3, 6, 0, s / 2, 0, s / 2, -s / 2, 0);
         if (o.shape === 'triangle') v.indices = o.raw ? [0, 1, 2] : [0, 2, 1];
-        v.normals = [0, 0, 1, 0, 0, 1, 0, 0, 1];
+        // Each triangle's last two corners swapped, as the triangle's (Babylon.js's right-handed scene shows clockwise faces).
+        if (o.shape === 'quad') v.indices = o.raw ? QUAD_INDICES : [0, 2, 1, 0, 3, 2];
+        const n = v.positions.length / 3;
+        v.normals = Array.from({ length: n }, () => [0, 0, 1]).flat();
+        // As given, 3 or 4 numbers a vertex: Babylon.js infers the stride from the count (no padding of RGB to RGBA).
+        if (o.colors) v.colors = o.colors;
+        if (o.uvs) v.uvs = o.uvs;
         v.applyToMesh(mesh);
+        if (o.vertexAlpha) mesh.hasVertexAlpha = true;
         return mesh;
       }
     }
@@ -709,6 +867,13 @@ async function open(engine: Engine, size: number, options: OpenOptions = {}): Pr
       if (o.castShadow) casters.push(mesh);
       mesh.parent = root;
       objects.push(mesh);
+      extras.push(mesh);
+    }
+    for (const d of desc.lines ?? []) {
+      const mesh = CreateLineSystem('lines', { lines: d.segments.map((s) => s.map((p) => new Vector3(...p))), useVertexAlpha: d.babylonUseVertexAlpha ?? true }, scene);
+      mesh.color = d.babylonColor === 'linear' ? linearColor3(d.color) : Color3.FromHexString(d.color);
+      mesh.parent = root;
+      lines.push({ native: mesh, desc: d });
       extras.push(mesh);
     }
     for (const l of desc.lights) {
@@ -767,14 +932,7 @@ async function open(engine: Engine, size: number, options: OpenOptions = {}): Pr
       }
       light.parent = root;
     }
-    if (desc.fog) {
-      const f = desc.fog;
-      scene.fogMode = f.mode === 'linear' ? BabylonScene.FOGMODE_LINEAR : f.mode === 'exp' ? BabylonScene.FOGMODE_EXP : BabylonScene.FOGMODE_EXP2;
-      scene.fogColor = linearColor3(f.color);
-      if (f.near !== undefined) scene.fogStart = f.near;
-      if (f.far !== undefined) scene.fogEnd = f.far;
-      if (f.density !== undefined) scene.fogDensity = f.density;
-    } else scene.fogMode = BabylonScene.FOGMODE_NONE;
+    applyFog(desc.fog);
     if (desc.environment) {
       const env = desc.environment;
       if (env.kind === 'hdr') {
@@ -795,7 +953,7 @@ async function open(engine: Engine, size: number, options: OpenOptions = {}): Pr
     } else scene.environmentTexture = null;
     // Shaders compile asynchronously: render until every material is ready.
     for (let i = 0; i < 200 && !scene.isReady(); i++) {
-      handle.render(PROJECTION);
+      handle.render(projection);
       await new Promise((r) => setTimeout(r, 10));
     }
     // A frame read before the shaders are ready is blank: fail loudly rather than measure it.
@@ -811,6 +969,7 @@ async function open(engine: Engine, size: number, options: OpenOptions = {}): Pr
     built = [];
     extras = [];
     objects = [];
+    lines = [];
   }
 
   function readAll(): Uint8Array {
@@ -851,7 +1010,7 @@ async function open(engine: Engine, size: number, options: OpenOptions = {}): Pr
       if (engine === 'babylon') {
         const scene = babylonScene();
         for (let i = 0; i < 200 && !scene.isReady(); i++) {
-          handle.render(PROJECTION);
+          handle.render(projection);
           await new Promise((r) => setTimeout(r, 10));
         }
       }
@@ -880,12 +1039,12 @@ async function open(engine: Engine, size: number, options: OpenOptions = {}): Pr
       if (engine === 'babylon') {
         const scene = babylonScene();
         for (let i = 0; i < 200 && !scene.isReady(); i++) {
-          handle.render(PROJECTION);
+          handle.render(projection);
           await new Promise((r) => setTimeout(r, 10));
         }
       }
       const red = () => {
-        handle.render(PROJECTION);
+        handle.render(projection);
         last = readAll();
         let sum = 0;
         for (let j = 60; j < 68; j++) for (let i = 60; i < 68; i++) sum += last[((size - 1 - j) * size + i) * 4];
@@ -1022,7 +1181,7 @@ async function open(engine: Engine, size: number, options: OpenOptions = {}): Pr
           case 'render':
             // Babylon.js skips a mesh whose shaders are not compiled yet: an intermediate frame counts only once ready.
             await babylonReady();
-            handle.render(PROJECTION);
+            handle.render(projection);
             if (step.capture !== undefined) {
               last = readAll();
               onCapture?.(step.capture);
@@ -1054,7 +1213,7 @@ async function open(engine: Engine, size: number, options: OpenOptions = {}): Pr
       return { min: b.minimumWorld.asArray() as V3, max: b.maximumWorld.asArray() as V3 };
     },
     render() {
-      handle.render(PROJECTION);
+      handle.render(projection);
       last = readAll();
     },
     region(x, y, w, h) {
@@ -1081,17 +1240,53 @@ async function open(engine: Engine, size: number, options: OpenOptions = {}): Pr
       for (let i = 0; i < size; i++) out.push(last[((size - 1 - y) * size + i) * 4 + channel]);
       return out;
     },
+    channelColumn(x, channel) {
+      const out: number[] = [];
+      for (let j = 0; j < size; j++) out.push(last[((size - 1 - j) * size + x) * 4 + channel]);
+      return out;
+    },
+    setLinesColor(i, color) {
+      const l = lines[i];
+      if (!l) throw new Error(`no line list ${i}`);
+      if (engine === 'three') ((l.native as THREE.LineSegments).material as THREE.LineBasicMaterial).color.set(color);
+      else (l.native as LinesMesh).color = l.desc.babylonColor === 'linear' ? linearColor3(color) : Color3.FromHexString(color);
+    },
+    async setFog(fog) {
+      applyFog(fog);
+      await babylonReady();
+    },
+    fogProbe() {
+      if (engine === 'three') return [];
+      const scene = babylonScene();
+      handle.render(projection);
+      return scene.meshes
+        .filter((m) => m.material && m.isEnabled() && m.isVisible && m.subMeshes?.length)
+        .map((m) => {
+          const mat = m.material!;
+          const code = m.subMeshes[0].effect?.fragmentSourceCode ?? '';
+          return {
+            mesh: m.name,
+            material: mat.name,
+            className: mat.getClassName(),
+            plugin: !!(mat as unknown as { pluginManager?: { getPlugin(n: string): unknown } }).pluginManager?.getPlugin(THREE_FOG_PLUGIN),
+            // Babylon.js's own mix, outside the plugin's FOGMODE_EXP guard.
+            babylonMix: (code.match(/(?<![{\w])\w+\.rgb\s*=\s*mix\(vFogColor,/g) ?? []).length,
+            pluginMarker: code.includes('ThreeFog: mixed after the image processing'),
+            pluginMix: code.includes('threeFogAmount'),
+          };
+        });
+    },
     repeatIdentical() {
-      handle.render(PROJECTION);
+      handle.render(projection);
       const a = readAll();
-      handle.render(PROJECTION);
+      handle.render(projection);
       const b = readAll();
       return a.every((v, i) => v === b[i]);
     },
     calibration() {
       const common = { userAgent: navigator.userAgent, glRenderer: gl.getParameter(gl.RENDERER), contextAlpha: gl.getContextAttributes()?.alpha, premultipliedAlpha: gl.getContextAttributes()?.premultipliedAlpha };
       if (engine === 'three') {
-        handle.render(PROJECTION);
+        handle.render(projection);
         const r = threeRenderer!;
         return { ...common, outputColorSpace: r.outputColorSpace, toneMapping: r.toneMapping, toneMappingExposure: r.toneMappingExposure, clearAlpha: r.getClearAlpha() };
       }

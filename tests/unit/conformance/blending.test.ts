@@ -3,7 +3,8 @@
  * objects at 0.5 must come out 0.75, as Three.js's NormalBlending gives (alpha factors ONE, ONE_MINUS_SRC_ALPHA). Babylon's
  * default, ALPHA_COMBINE, adds alpha up (ONE, ONE). The browser measures the result (tests/e2e/conformance.spec.ts,
  * "two overlapping … (#155)", meshes and glTF models); this checks, without WebGL, that a mesh's material is set up for
- * it. A loaded model is checked in the browser only: Babylon's glTF loader needs browser APIs (ProgressEvent) in Node.
+ * it. A loaded model is checked in the browser only. In Node, Three.js's GLTFLoader needs a ProgressEvent global, which
+ * Node lacks; Babylon's loader needs none (#215, bounds.test.ts).
  */
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import * as THREE from 'three';

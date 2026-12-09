@@ -6,7 +6,7 @@
  */
 import { describe, expect, test } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { AR_PROJECTION } from './ar-projection';
+import { threeFog, babylonFog, radialOverDepth, srgbDecode, srgbEncode, threePixel, babylonPbrPixel } from './fog-model';
 
 const read = (path: string) => readFileSync(path, 'utf8');
 const THREE_FOG = 'node_modules/three/src/renderers/shaders/ShaderChunk/fog_fragment.glsl.js';
@@ -14,28 +14,11 @@ const THREE_FOG_VERTEX = 'node_modules/three/src/renderers/shaders/ShaderChunk/f
 const THREE_PHYSICAL = 'node_modules/three/src/renderers/shaders/ShaderLib/meshphysical.glsl.js';
 const BABYLON_FOG = 'node_modules/@babylonjs/core/Shaders/ShadersInclude/fogFragmentDeclaration.js';
 const BABYLON_PBR = 'node_modules/@babylonjs/core/Shaders/pbr.fragment.js';
-
-/** Fog amount (0: none, 1: fog colour only) as each engine computes it. */
-export const threeFog = {
-  linear: (d: number, near: number, far: number) => {
-    const t = Math.min(1, Math.max(0, (d - near) / (far - near)));
-    return t * t * (3 - 2 * t); // GLSL smoothstep
-  },
-  exp2: (d: number, density: number) => 1 - Math.exp(-density * density * d * d),
-};
-export const babylonFog = {
-  linear: (d: number, start: number, end: number) => 1 - Math.min(1, Math.max(0, (end - d) / (end - start))),
-  exp: (d: number, density: number) => 1 - Math.min(1, Math.max(0, Math.exp(-d * density))),
-  exp2: (d: number, density: number) => 1 - Math.min(1, Math.max(0, Math.exp(-d * d * density * density))),
-};
-
-/** Radial distance over view depth for the ray through a point in normalised device coordinates. */
-export function radialOverDepth(ndcX: number, ndcY: number, p: readonly number[] = AR_PROJECTION): number {
-  // clip.x = p0·x + p8·z and w = -z, so x / -z = (ndcX + p8) / p0; likewise y.
-  const tx = (ndcX + p[8]) / p[0];
-  const ty = (ndcY + p[9]) / p[5];
-  return Math.hypot(1, tx, ty);
-}
+const BABYLON_FOG_FRAGMENT = 'node_modules/@babylonjs/core/Shaders/ShadersInclude/fogFragment.js';
+const BABYLON_HELPERS = 'node_modules/@babylonjs/core/Shaders/ShadersInclude/helperFunctions.js';
+const BABYLON_MATERIAL_HELPER = 'node_modules/@babylonjs/core/Materials/materialHelper.functions.js';
+const BABYLON_PBR_MATERIAL = 'node_modules/@babylonjs/core/Materials/PBR/pbrBaseMaterial.pure.js';
+const BABYLON_COLOR = 'node_modules/@babylonjs/core/Shaders/color.fragment.js';
 
 describe('fog conformance: the formulas in the shader sources', () => {
   test('Three.js: linear is smoothstep(near, far, depth), exp2 is 1 − exp(−ρ²d²)', () => {
@@ -107,5 +90,102 @@ describe('fog conformance: the same parameters on both', () => {
   test('exp: Babylon.js only (FOGMODE_EXP); Three.js has no plain exponential fog', () => {
     expect(babylonFog.exp(100, 0.01)).toBeCloseTo(1 - Math.exp(-1), 12);
     expect('exp' in threeFog).toBe(false);
+  });
+});
+
+describe('fog conformance: why Babylon.js shows more fog (shader sources, @babylonjs/core 9.30.0)', () => {
+  test('Babylon.js PBR decodes the fog factor: fogFragment has "#ifdef PBR / fog=toLinearSpace(fog)"', () => {
+    const src = read(BABYLON_FOG_FRAGMENT);
+    expect(src).toContain('float fog=CalcFogFactor();\n#ifdef PBR\nfog=toLinearSpace(fog);\n#endif\ncolor.rgb=mix(vFogColor,color.rgb,fog);');
+  });
+
+  test('toLinearSpace(float) is the exact sRGB decode under USE_EXACT_SRGB_CONVERSIONS', () => {
+    const src = read(BABYLON_HELPERS);
+    const start = src.indexOf('float toLinearSpace(float color)');
+    const body = src.slice(start, src.indexOf('vec3 toLinearSpace(vec3 color)'));
+    expect(start).toBeGreaterThan(-1);
+    expect(body).toContain('#if USE_EXACT_SRGB_CONVERSIONS\n');
+    expect(body).toContain('float nearZeroSection=0.0773993808*color;float remainingSection=pow(0.947867299*(color+0.055),2.4);return color<=0.04045 ? nearZeroSection : remainingSection;');
+    expect(body).toContain('#else\nreturn pow(color,LinearEncodePowerApprox);');
+  });
+
+  test('Babylon.js PBR binds the fog colour in linear: scene.fogColor is given in sRGB', () => {
+    const helper = read(BABYLON_MATERIAL_HELPER);
+    const bind = helper.slice(helper.indexOf('export function BindFogParameters'));
+    expect(bind).toContain('if (linearSpace) {');
+    expect(bind).toContain('scene.fogColor.toLinearSpaceToRef(TempFogColor, scene.getEngine().useExactSrgbConversions);');
+    expect(read(BABYLON_PBR_MATERIAL)).toContain('BindFogParameters(scene, mesh, this._activeEffect, true);');
+  });
+
+  // A shader that defines PBR matches this; the control below shows that it can.
+  const DEFINES_PBR = /#define\s+PBR\b/;
+
+  test('the line shader (color.fragment) includes fogFragment without PBR, so lines are not decoded', () => {
+    const src = read(BABYLON_COLOR);
+    expect(src).toContain('#include<fogFragment>(color,gl_FragColor)');
+    expect(src).not.toMatch(DEFINES_PBR);
+  });
+
+  test('control: the PBR define pattern matches a shader that defines PBR', () => {
+    expect('#define PBR\n').toMatch(DEFINES_PBR);
+  });
+});
+
+describe('fog conformance: the pixel model reproduces #129 (black object, white fog)', () => {
+  // The browser measures of #129 ('conformance: fog in the browser' of tests/e2e/conformance.spec.ts).
+  const MEASURED = [
+    { name: 'linear 100–1000, 200 mm', d: 200, keep: 1 - babylonFog.linear(200, 100, 1000), level: 133 },
+    { name: 'linear 100–1000, 500 mm', d: 500, keep: 1 - babylonFog.linear(500, 100, 1000), level: 222 },
+    { name: 'exp2 0.002, 200 mm', d: 200, keep: 1 - babylonFog.exp2(200, 0.002), level: 150 },
+    { name: 'exp2 0.002, 500 mm', d: 500, keep: 1 - babylonFog.exp2(500, 0.002), level: 242 },
+  ];
+
+  test('Babylon.js PBR: encode(1 − decode(keep)) gives 133, 222, 150, 242 within 1 level', () => {
+    for (const m of MEASURED) {
+      expect(Math.abs(255 * babylonPbrPixel(0, 1, m.keep) - m.level), m.name).toBeLessThanOrEqual(1);
+    }
+  });
+
+  // A check of the model's own algebra (black in white, and the encode undoing the decode), not of Three.js.
+  test('the model itself: threePixel of black in white fog is the fog amount, and srgbEncode undoes srgbDecode', () => {
+    expect(255 * threePixel(0, 1, threeFog.exp2(500, 0.002))).toBeCloseTo(255 * (1 - Math.exp(-1)), 9);
+    expect(srgbEncode(srgbDecode(0.5))).toBeCloseTo(0.5, 12);
+  });
+});
+
+describe('fog conformance: a coloured object in coloured fog, on the models (#808080 in #3060c0)', () => {
+  /** "same" across engines, 3/255 (tests/e2e/conformance.spec.ts). */
+  const SAME = 3;
+  const ch = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+  const OBJ = ch('#808080');
+  const FOG = ch('#3060c0');
+  /** Largest channel difference, in levels, between Three.js at `amount` and Babylon.js PBR keeping `keep`. */
+  const gap = (amount: number, keep: number) =>
+    Math.max(...OBJ.map((o, i) => 255 * Math.abs(threePixel(o, FOG[i], amount) - babylonPbrPixel(o, FOG[i], keep))));
+
+  // This shows that equal parameters (the same fog amount) do not give the same pixel for this pair of colours. The
+  // search below asks whether another single fog amount on Babylon.js would.
+  test('the two models differ by more than 3/255 at the same fog amount (21.3/255 at 0.417, the amount at 500 mm)', () => {
+    let worstDiff = 0;
+    for (const amount of [0.1, 0.3, 0.5, 0.7, 0.9]) worstDiff = Math.max(worstDiff, gap(amount, 1 - amount));
+    expect(worstDiff).toBeGreaterThan(SAME);
+    const at500 = threeFog.linear(500, 100, 1000);
+    expect(at500).toBeCloseTo(0.417, 3);
+    expect(gap(at500, 1 - at500)).toBeCloseTo(21.3, 1);
+  });
+
+  // The best single Babylon.js fog amount for Three.js's linear 100–1000 fog at d: the share kept searched over 0..1 in
+  // steps of 1e-5, the largest channel residual minimised. Within SAME at 200 mm (0.87/255), above it at 500 mm
+  // (6.62/255): a change of the params alone matches the pixel at 200 mm, not at 500 mm. The models only, not a run.
+  test.each([
+    [200, 0.87, true],
+    [500, 6.62, false],
+  ] as const)('the best single Babylon.js fog amount, linear 100–1000 at %i mm: residual %f/255, within SAME: %s', (d, residual, within) => {
+    const amount = threeFog.linear(d, 100, 1000);
+    let best = Infinity;
+    for (let i = 0; i <= 100000; i++) best = Math.min(best, gap(amount, i / 100000));
+    expect(best).toBeCloseTo(residual, 1);
+    if (within) expect(best).toBeLessThanOrEqual(SAME);
+    else expect(best).toBeGreaterThan(SAME);
   });
 });
