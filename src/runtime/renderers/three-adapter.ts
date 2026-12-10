@@ -68,6 +68,34 @@ function lineGeometry(spec: LineSpec): THREE.BufferGeometry {
   return geometry;
 }
 
+/** The local box of a geometry with position morph targets, computed once (#216). */
+const morphBoxes = new WeakMap<THREE.BufferGeometry, THREE.Box3>();
+
+/**
+ * A geometry's local box for bounds() (#216): its own boundingBox, computed when missing; with position morph targets,
+ * BufferGeometry.computeBoundingBox's box (every target at full weight, whatever its weight), which Babylon.js's adapter
+ * replicates. GLTFLoader presets a loaded geometry's boundingBox with a different, symmetric widening by the largest
+ * delta, so that box is computed on a shell sharing the attributes, and the geometry's own (used for raycasts) is kept.
+ */
+function localBox(geometry: THREE.BufferGeometry): THREE.Box3 | null {
+  const morphs = geometry.morphAttributes.position;
+  if (!morphs?.length) {
+    if (!geometry.boundingBox) geometry.computeBoundingBox();
+    return geometry.boundingBox;
+  }
+  let box = morphBoxes.get(geometry);
+  if (!box) {
+    const shell = new THREE.BufferGeometry();
+    shell.setAttribute('position', geometry.getAttribute('position'));
+    shell.morphAttributes.position = morphs;
+    shell.morphTargetsRelative = geometry.morphTargetsRelative;
+    shell.computeBoundingBox();
+    box = shell.boundingBox!;
+    morphBoxes.set(geometry, box);
+  }
+  return box;
+}
+
 /** A geometry handle's own state: the geometry its meshes use now, and those meshes (setGeometry swaps it on each). */
 export interface ThreeGeometryState {
   geometry: THREE.BufferGeometry;
@@ -540,8 +568,7 @@ function createThreeScene(
         const geometry = mesh.geometry;
         // A mesh with no vertices is skipped, as on Babylon.js: its empty box would null the whole result.
         if (!geometry.getAttribute('position')?.count) return;
-        if (!geometry.boundingBox) geometry.computeBoundingBox();
-        const box = geometry.boundingBox;
+        const box = localBox(geometry);
         if (!box || box.isEmpty()) return;
         meshes.push({ min: box.min.toArray(), max: box.max.toArray(), world: mesh.matrixWorld.elements });
       });

@@ -219,7 +219,9 @@ export interface SceneHandle {
    * (createLines) are left out, whether the object itself or a descendant; hidden meshes count, on both engines, and
    * meshes with no vertices are skipped. Null for no mesh, or a frame that cannot be
    * inverted. World matrices are refreshed first, so no render is needed, and setGeometry is followed. A root object's
-   * parent frame is the world.
+   * parent frame is the world. A mesh's own box is static: its position morph targets count at full weight, whatever
+   * their weights (Three.js's BufferGeometry.computeBoundingBox, which Babylon.js's adapter replicates). The box does not
+   * follow a skinned or morphed pose.
    */
   bounds(object: SceneObject): Box | null;
   /**

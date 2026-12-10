@@ -32,6 +32,9 @@ import '@babylonjs/core/Materials/standardMaterial';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
 import type { Node as BabylonNode } from '@babylonjs/core/node';
 import type { AbstractMesh } from '@babylonjs/core/Meshes/abstractMesh';
+import type { InstancedMesh } from '@babylonjs/core/Meshes/instancedMesh';
+import { VertexBuffer } from '@babylonjs/core/Buffers/buffer';
+import type { Vec3 } from '../../core/math';
 import { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { CreateLineSystem } from '@babylonjs/core/Meshes/Builders/linesBuilder';
 import { LinesMesh } from '@babylonjs/core/Meshes/linesMesh';
@@ -190,6 +193,56 @@ export function babylonVertexData(spec: GeometrySpec): VertexData {
   data.indices = corners;
   geometry.dispose();
   return data;
+}
+
+/** The local box of a mesh with position morph targets, computed once (#216), by the mesh that holds the targets. */
+const morphBoxes = new WeakMap<AbstractMesh, { min: Vec3; max: Vec3 }>();
+
+/**
+ * The local box of a mesh with position morph targets (#216), as Three.js's BufferGeometry.computeBoundingBox gives it
+ * with relative targets: the box of the base positions, then per target, on the box as it stands, widened to take
+ * min + the delta's min and max + the delta's max, every target at full weight whatever its weight. Babylon.js stores a
+ * target's positions absolute: the delta is the target's position minus the base's. Null for a mesh (or an instance's
+ * source) with no targets: getBoundingInfo() stands, and setGeometry is followed.
+ */
+function morphLocalBox(mesh: AbstractMesh): { min: Vec3; max: Vec3 } | null {
+  // glTF never instances a mesh with targets (the Babylon.js loader skips it); another path that does keys on its source.
+  const source = mesh.isAnInstance ? (mesh as InstancedMesh).sourceMesh : mesh;
+  const manager = source.morphTargetManager;
+  if (!manager || manager.numTargets === 0) return null;
+  const cached = morphBoxes.get(source);
+  if (cached) return cached;
+  const base = source.getVerticesData(VertexBuffer.PositionKind);
+  if (!base || base.length < 3) return null;
+  const extent = (read: (i: number) => number): { min: Vec3; max: Vec3 } => {
+    const min: Vec3 = [Infinity, Infinity, Infinity];
+    const max: Vec3 = [-Infinity, -Infinity, -Infinity];
+    for (let i = 0; i + 2 < base.length; i += 3) {
+      for (let a = 0; a < 3; a++) {
+        const v = read(i + a);
+        if (v < min[a]) min[a] = v;
+        if (v > max[a]) max[a] = v;
+      }
+    }
+    return { min, max };
+  };
+  const box = extent((i) => base[i]);
+  for (let t = 0; t < manager.numTargets; t++) {
+    const positions = manager.getTarget(t).getPositions();
+    if (!positions || positions.length !== base.length) continue;
+    const delta = extent((i) => positions[i] - base[i]);
+    // expandByPoint(min + delta.min), then expandByPoint(max + delta.max) on the box as the first left it (three.js).
+    for (const corner of ['min', 'max'] as const) {
+      const p = box[corner].map((v, a) => v + delta[corner][a]);
+      for (let a = 0; a < 3; a++) {
+        box.min[a] = Math.min(box.min[a], p[a]);
+        box.max[a] = Math.max(box.max[a], p[a]);
+      }
+    }
+  }
+  if (![...box.min, ...box.max].every(Number.isFinite)) return null;
+  morphBoxes.set(source, box);
+  return box;
 }
 
 /** A model's clips, by the index of `names`, and the one it holds. */
@@ -812,8 +865,15 @@ function createBabylonScene(adapter: RendererAdapter, engine: Engine, defaultLig
         if (n instanceof LinesMesh || typeof (n as AbstractMesh).getBoundingInfo !== 'function') continue;
         const mesh = n as AbstractMesh;
         if (mesh.getTotalVertices() === 0) continue;
+        // Position morph targets count at full weight, as on Three.js; with none, the mesh's own box.
+        const morphed = morphLocalBox(mesh);
+        const world = Array.from(mesh.getWorldMatrix().m);
+        if (morphed) {
+          meshes.push({ min: [...morphed.min], max: [...morphed.max], world });
+          continue;
+        }
         const { minimum, maximum } = mesh.getBoundingInfo();
-        meshes.push({ min: [minimum.x, minimum.y, minimum.z], max: [maximum.x, maximum.y, maximum.z], world: Array.from(mesh.getWorldMatrix().m) });
+        meshes.push({ min: [minimum.x, minimum.y, minimum.z], max: [maximum.x, maximum.y, maximum.z], world });
       }
       // A root object has no parent: its frame is the world.
       const parent = root.parent instanceof TransformNode ? Array.from(root.parent.getWorldMatrix().m) : null;
