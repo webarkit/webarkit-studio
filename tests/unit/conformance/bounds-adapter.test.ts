@@ -287,14 +287,15 @@ function twoNodeGltf(half: number, offset: Vec3): object {
 /**
  * A glTF 2.0 JSON document (buffer a data: URI) with one mesh node: a square of half side `half` in glTF's XZ plane with
  * a fifth vertex at its centre, fanned into four triangles, and one position morph target per entry of `deltas`, each
- * moving the centre vertex (index 4) by that delta and leaving the corners. The mesh's weights are all 0. Every POSITION
- * accessor has its true min / max, as glTF requires.
+ * moving the centre vertex (index 4) by that delta and leaving the corners. A `null` entry is a target with no POSITION:
+ * it moves only the normals, by zero (a NORMAL accessor of zeros). The mesh's weights are all 0. Every POSITION accessor
+ * has its true min / max, as glTF requires.
  */
-function morphGltf(half: number, deltas: Vec3[]): object {
+function morphGltf(half: number, deltas: (Vec3 | null)[]): object {
   const positions = new Float32Array([-half, 0, half, half, 0, half, half, 0, -half, -half, 0, -half, 0, 0, 0]);
   const normals = new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0]);
   const indices = new Uint16Array([4, 0, 1, 4, 1, 2, 4, 2, 3, 4, 3, 0]);
-  const targets = deltas.map((d) => new Float32Array([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, ...d]));
+  const targets = deltas.map((d) => new Float32Array([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, ...(d ?? [0, 0, 0])]));
   const bytes = Buffer.concat([positions, normals, indices, ...targets].map((a) => Buffer.from(a.buffer)));
   const VEC3_BYTES = 5 * 12;
   return {
@@ -304,7 +305,9 @@ function morphGltf(half: number, deltas: Vec3[]): object {
     nodes: [{ mesh: 0 }],
     meshes: [
       {
-        primitives: [{ attributes: { POSITION: 0, NORMAL: 1 }, indices: 2, material: 0, targets: deltas.map((_, i) => ({ POSITION: 3 + i })) }],
+        primitives: [
+          { attributes: { POSITION: 0, NORMAL: 1 }, indices: 2, material: 0, targets: deltas.map((d, i) => (d ? { POSITION: 3 + i } : { NORMAL: 3 + i })) },
+        ],
         weights: deltas.map(() => 0),
       },
     ],
@@ -320,14 +323,11 @@ function morphGltf(half: number, deltas: Vec3[]): object {
       { bufferView: 0, componentType: 5126, count: 5, type: 'VEC3', min: [-half, 0, -half], max: [half, 0, half] },
       { bufferView: 1, componentType: 5126, count: 5, type: 'VEC3' },
       { bufferView: 2, componentType: 5123, count: 12, type: 'SCALAR' },
-      ...deltas.map((d, i) => ({
-        bufferView: 3 + i,
-        componentType: 5126,
-        count: 5,
-        type: 'VEC3',
-        min: d.map((c) => Math.min(0, c)),
-        max: d.map((c) => Math.max(0, c)),
-      })),
+      ...deltas.map((d, i) =>
+        d
+          ? { bufferView: 3 + i, componentType: 5126, count: 5, type: 'VEC3', min: d.map((c) => Math.min(0, c)), max: d.map((c) => Math.max(0, c)) }
+          : { bufferView: 3 + i, componentType: 5126, count: 5, type: 'VEC3' },
+      ),
     ],
   };
 }
@@ -353,7 +353,7 @@ describe('SceneHandle.bounds (#216): a glTF model with position morph targets co
     if (!hadProgressEvent) delete g.ProgressEvent;
   });
   const HALF = 10;
-  const modelBox = (engine: Engine, deltas: Vec3[]) =>
+  const modelBox = (engine: Engine, deltas: (Vec3 | null)[]) =>
     withSceneAsync(engine, async (scene) => {
       const group = scene.createGroup();
       scene.addRoot(group);
@@ -368,9 +368,12 @@ describe('SceneHandle.bounds (#216): a glTF model with position morph targets co
   // Three.js's computeBoundingBox with relative targets: per target, the box widened by min + delta.min and
   // max + delta.max, on the box as it stands. The centre vertex is not an extreme in X, so a union of the targets'
   // absolute positions gives less (X up to 30 or 60), and the min side never moves (a symmetric widening moves it).
-  const CASES: Array<[string, Vec3[], Bounds]> = [
+  // A target with no POSITION widens nothing. Three.js's GLTFLoader gives it the base position attribute itself, which
+  // computeBoundingBox would read as relative deltas (the box doubled); Babylon.js's loader leaves it no positions.
+  const CASES: Array<[string, (Vec3 | null)[], Bounds]> = [
     ['one target, +30 in X on the centre vertex', [[30, 0, 0]], { min: [-HALF, 0, -HALF], max: [HALF + 30, 0, HALF] }],
     ['two targets, +30 in X each, accumulated', [[30, 0, 0], [30, 0, 0]], { min: [-HALF, 0, -HALF], max: [HALF + 60, 0, HALF] }],
+    ['two targets, +30 in X then one with no POSITION, which widens nothing', [[30, 0, 0], null], { min: [-HALF, 0, -HALF], max: [HALF + 30, 0, HALF] }],
   ];
 
   test.each(ENGINE_NAMES.flatMap((engine) => CASES.map(([name, deltas, local]) => [engine, name, deltas, local] as const)))(
@@ -431,5 +434,90 @@ describe('SceneHandle.bounds (#216): a glTF model through loadModel', () => {
 
   test('Three.js and Babylon.js agree', async () => {
     expectBox(await modelBox('three'), await modelBox('babylon'), 'Three.js / Babylon.js');
+  });
+});
+
+/**
+ * A glTF 2.0 JSON document (buffer a data: URI) with one skinned mesh: a square of half side `half` in glTF's XZ plane,
+ * every vertex bound with weight 1 to one joint. The skin has no inverseBindMatrices (identity): in the bind pose the
+ * joint is at the origin and the square is where its positions put it. The joint node is translated by `pose`, so the
+ * pose at load moves the whole square by `pose` (glTF Y-up).
+ */
+function skinnedGltf(half: number, pose: Vec3): object {
+  const positions = new Float32Array([-half, 0, half, half, 0, half, half, 0, -half, -half, 0, -half]);
+  const normals = new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0]);
+  const weights = new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0]);
+  const joints = new Uint16Array(16); // joint 0 for every vertex
+  const indices = new Uint16Array([0, 1, 2, 0, 2, 3, 0, 0]); // two padding indices: 4-byte aligned, not read
+  const bytes = Buffer.concat([positions, normals, weights, joints, indices].map((a) => Buffer.from(a.buffer)));
+  return {
+    asset: { version: '2.0' },
+    scene: 0,
+    scenes: [{ nodes: [0, 1] }],
+    nodes: [{ mesh: 0, skin: 0 }, { translation: pose }],
+    skins: [{ joints: [1] }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0, NORMAL: 1, WEIGHTS_0: 2, JOINTS_0: 3 }, indices: 4, material: 0 }] }],
+    materials: [{ pbrMetallicRoughness: { baseColorFactor: [1, 1, 1, 1], metallicFactor: 0, roughnessFactor: 1 } }],
+    buffers: [{ byteLength: bytes.length, uri: `data:application/octet-stream;base64,${bytes.toString('base64')}` }],
+    bufferViews: [
+      { buffer: 0, byteOffset: 0, byteLength: 48 },
+      { buffer: 0, byteOffset: 48, byteLength: 48 },
+      { buffer: 0, byteOffset: 96, byteLength: 64 },
+      { buffer: 0, byteOffset: 160, byteLength: 32 },
+      { buffer: 0, byteOffset: 192, byteLength: 12 },
+    ],
+    accessors: [
+      { bufferView: 0, componentType: 5126, count: 4, type: 'VEC3', min: [-half, 0, -half], max: [half, 0, half] },
+      { bufferView: 1, componentType: 5126, count: 4, type: 'VEC3' },
+      { bufferView: 2, componentType: 5126, count: 4, type: 'VEC4' },
+      { bufferView: 3, componentType: 5123, count: 4, type: 'VEC4' },
+      { bufferView: 4, componentType: 5123, count: 6, type: 'SCALAR' },
+    ],
+  };
+}
+
+describe('SceneHandle.bounds (#216): a skinned glTF model gives its bind-pose box', () => {
+  // Three.js's FileLoader reports progress with a ProgressEvent, which Node does not have.
+  const hadProgressEvent = 'ProgressEvent' in globalThis;
+  beforeEach(() => {
+    if (hadProgressEvent) return;
+    g.ProgressEvent = class extends Event {
+      lengthComputable: boolean;
+      loaded: number;
+      total: number;
+      constructor(type: string, init: { lengthComputable?: boolean; loaded?: number; total?: number } = {}) {
+        super(type);
+        this.lengthComputable = init.lengthComputable ?? false;
+        this.loaded = init.loaded ?? 0;
+        this.total = init.total ?? 0;
+      }
+    };
+  });
+  afterEach(() => {
+    if (!hadProgressEvent) delete g.ProgressEvent;
+  });
+  const HALF = 10;
+  // The joint is 50 mm up at load: the posed square is 50 mm above the bind-pose one.
+  const POSE: Vec3 = [0, 50, 0];
+  const modelBox = (engine: Engine) =>
+    withSceneAsync(engine, async (scene) => {
+      const group = scene.createGroup();
+      scene.addRoot(group);
+      scene.setMatrix(group, new Float32Array(PARENT));
+      const data = new TextEncoder().encode(JSON.stringify(skinnedGltf(HALF, POSE))).buffer as ArrayBuffer;
+      const model = await scene.loadModel({ data, url: 'memory://skinned.gltf', binary: false });
+      scene.addChild(group, model);
+      scene.setMatrix(model, new Float32Array(OWN));
+      return toBounds(scene.bounds(model));
+    });
+  const toParent = multiply(OWN, [...Y_UP_TO_Z_UP]);
+  const bindPose: Bounds = { min: [-HALF, 0, -HALF], max: [HALF, 0, HALF] };
+
+  test.each(ENGINE_NAMES)('%s: the bind-pose square, not the pose at load, within 1e-4 mm', async (engine) => {
+    expectBox(await modelBox(engine), through(toParent, bindPose), `${engine} skinned`);
+  });
+
+  test('Three.js and Babylon.js agree', async () => {
+    expectBox(await modelBox('three'), await modelBox('babylon'), 'Three.js / Babylon.js skinned');
   });
 });

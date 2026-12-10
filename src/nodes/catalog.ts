@@ -1742,8 +1742,8 @@ export const CORE_NODES: NodeDefinition[] = [
     provider: 'core',
     description:
       'The box around an object, in its parent\'s frame, redrawn when it changes; hidden while the object has no mesh. A group\'s box is ' +
-      'that of the meshes in it. A model\'s morph targets count at full weight: the box does not follow ' +
-      'a morphed or skinned pose. Wire it into the same parent as the object it measures. ' +
+      'that of the meshes in it. A skinned model gives its bind pose and its morph targets count at full weight: the box ' +
+      'does not follow the skeleton or the morph weights. Wire it into the same parent as the object it measures. ' +
       'Studio only unless Show in exported apps is on. Drawn 1 px wide (no width), opaque, not fogged and not tone-mapped.',
     inputs: { scene: { type: 'scene', label: 'Scene' }, object: { type: 'sceneObject', label: 'Object' } },
     outputs: { object: { type: 'sceneObject', label: 'Box' } },

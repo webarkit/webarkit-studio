@@ -68,31 +68,41 @@ function lineGeometry(spec: LineSpec): THREE.BufferGeometry {
   return geometry;
 }
 
-/** The local box of a geometry with position morph targets, computed once (#216). */
-const morphBoxes = new WeakMap<THREE.BufferGeometry, THREE.Box3>();
+/**
+ * A geometry's local box, computed once (#216). setGeometry gives its meshes a new geometry, so a box never outlives the
+ * vertices it was computed from.
+ */
+const localBoxes = new WeakMap<THREE.BufferGeometry, THREE.Box3>();
 
 /**
- * A geometry's local box for bounds() (#216): its own boundingBox, computed when missing; with position morph targets,
- * BufferGeometry.computeBoundingBox's box (every target at full weight, whatever its weight), which Babylon.js's adapter
- * replicates. GLTFLoader presets a loaded geometry's boundingBox with a different, symmetric widening by the largest
- * delta, so that box is computed on a shell sharing the attributes, and the geometry's own (used for raycasts) is kept.
+ * A geometry's local box for bounds() (#216), from its attributes, never its boundingBox: GLTFLoader presets that with a
+ * symmetric widening by the largest morph delta, and it is left as it is for raycasts. The box of the positions (a
+ * skinned mesh's bind pose: the skeleton is not applied), then widened by each position morph target at full weight,
+ * whatever its weight, by BufferGeometry.computeBoundingBox's rule: a relative target takes the box, as it stands, to
+ * min + the target's min and max + the target's max; an absolute one adds its min and max. A target that is the base
+ * position attribute itself widens nothing: GLTFLoader gives one to a glTF target with no POSITION, which would read the
+ * base positions as deltas, and Babylon.js's loader leaves such a target no positions. Babylon.js's adapter replicates it.
  */
 function localBox(geometry: THREE.BufferGeometry): THREE.Box3 | null {
-  const morphs = geometry.morphAttributes.position;
-  if (!morphs?.length) {
-    if (!geometry.boundingBox) geometry.computeBoundingBox();
-    return geometry.boundingBox;
+  const cached = localBoxes.get(geometry);
+  if (cached) return cached;
+  const position = geometry.getAttribute('position');
+  if (!position) return null;
+  const box = new THREE.Box3().setFromBufferAttribute(position as THREE.BufferAttribute);
+  const target = new THREE.Box3();
+  const point = new THREE.Vector3();
+  for (const morph of geometry.morphAttributes.position ?? []) {
+    if (morph === position) continue;
+    target.setFromBufferAttribute(morph as THREE.BufferAttribute);
+    if (geometry.morphTargetsRelative) {
+      box.expandByPoint(point.addVectors(box.min, target.min));
+      box.expandByPoint(point.addVectors(box.max, target.max));
+    } else {
+      box.expandByPoint(target.min);
+      box.expandByPoint(target.max);
+    }
   }
-  let box = morphBoxes.get(geometry);
-  if (!box) {
-    const shell = new THREE.BufferGeometry();
-    shell.setAttribute('position', geometry.getAttribute('position'));
-    shell.morphAttributes.position = morphs;
-    shell.morphTargetsRelative = geometry.morphTargetsRelative;
-    shell.computeBoundingBox();
-    box = shell.boundingBox!;
-    morphBoxes.set(geometry, box);
-  }
+  localBoxes.set(geometry, box);
   return box;
 }
 

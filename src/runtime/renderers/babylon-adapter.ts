@@ -195,22 +195,25 @@ export function babylonVertexData(spec: GeometrySpec): VertexData {
   return data;
 }
 
-/** The local box of a mesh with position morph targets, computed once (#216), by the mesh that holds the targets. */
-const morphBoxes = new WeakMap<AbstractMesh, { min: Vec3; max: Vec3 }>();
+/** The raw local box of a skinned or morphed mesh, computed once (#216), by the mesh that holds the vertex data. */
+const rawBoxes = new WeakMap<AbstractMesh, { min: Vec3; max: Vec3 }>();
 
 /**
- * The local box of a mesh with position morph targets (#216), as Three.js's BufferGeometry.computeBoundingBox gives it
- * with relative targets: the box of the base positions, then per target, on the box as it stands, widened to take
- * min + the delta's min and max + the delta's max, every target at full weight whatever its weight. Babylon.js stores a
- * target's positions absolute: the delta is the target's position minus the base's. Null for a mesh (or an instance's
- * source) with no targets: getBoundingInfo() stands, and setGeometry is followed.
+ * The local box of a skinned mesh or a mesh with position morph targets (#216), as Three.js gives it from the geometry.
+ * The box of the raw positions, the bind pose: the glTF loader's own box applies the skeleton (refreshBoundingInfo with
+ * applySkeleton), the pose at load. Then, with targets, as BufferGeometry.computeBoundingBox with relative targets: per
+ * target, on the box as it stands, widened to take min + the delta's min and max + the delta's max, every target at full
+ * weight whatever its weight. Babylon.js stores a target's positions absolute: the delta is the target's position minus
+ * the base's; a target with no positions widens nothing. Null for a mesh (or an instance's source) with neither a
+ * skeleton nor targets: getBoundingInfo() stands, and setGeometry is followed.
  */
-function morphLocalBox(mesh: AbstractMesh): { min: Vec3; max: Vec3 } | null {
+function rawLocalBox(mesh: AbstractMesh): { min: Vec3; max: Vec3 } | null {
   // glTF never instances a mesh with targets (the Babylon.js loader skips it); another path that does keys on its source.
   const source = mesh.isAnInstance ? (mesh as InstancedMesh).sourceMesh : mesh;
   const manager = source.morphTargetManager;
-  if (!manager || manager.numTargets === 0) return null;
-  const cached = morphBoxes.get(source);
+  const targets = manager ? manager.numTargets : 0;
+  if (!source.skeleton && targets === 0) return null;
+  const cached = rawBoxes.get(source);
   if (cached) return cached;
   const base = source.getVerticesData(VertexBuffer.PositionKind);
   if (!base || base.length < 3) return null;
@@ -227,8 +230,8 @@ function morphLocalBox(mesh: AbstractMesh): { min: Vec3; max: Vec3 } | null {
     return { min, max };
   };
   const box = extent((i) => base[i]);
-  for (let t = 0; t < manager.numTargets; t++) {
-    const positions = manager.getTarget(t).getPositions();
+  for (let t = 0; t < targets; t++) {
+    const positions = manager!.getTarget(t).getPositions();
     if (!positions || positions.length !== base.length) continue;
     const delta = extent((i) => positions[i] - base[i]);
     // expandByPoint(min + delta.min), then expandByPoint(max + delta.max) on the box as the first left it (three.js).
@@ -241,7 +244,7 @@ function morphLocalBox(mesh: AbstractMesh): { min: Vec3; max: Vec3 } | null {
     }
   }
   if (![...box.min, ...box.max].every(Number.isFinite)) return null;
-  morphBoxes.set(source, box);
+  rawBoxes.set(source, box);
   return box;
 }
 
@@ -865,11 +868,11 @@ function createBabylonScene(adapter: RendererAdapter, engine: Engine, defaultLig
         if (n instanceof LinesMesh || typeof (n as AbstractMesh).getBoundingInfo !== 'function') continue;
         const mesh = n as AbstractMesh;
         if (mesh.getTotalVertices() === 0) continue;
-        // Position morph targets count at full weight, as on Three.js; with none, the mesh's own box.
-        const morphed = morphLocalBox(mesh);
+        // A skinned mesh in its bind pose, position morph targets at full weight, as on Three.js; else the mesh's own box.
+        const raw = rawLocalBox(mesh);
         const world = Array.from(mesh.getWorldMatrix().m);
-        if (morphed) {
-          meshes.push({ min: [...morphed.min], max: [...morphed.max], world });
+        if (raw) {
+          meshes.push({ min: [...raw.min], max: [...raw.max], world });
           continue;
         }
         const { minimum, maximum } = mesh.getBoundingInfo();
