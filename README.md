@@ -827,7 +827,7 @@ Planned split once the format stabilises (npm workspaces):
 | `debug.stats` | ✅ ⚡ | stats? → (fps, process ms, latency; optional overlay on the AR view) |
 | `debug.trace` | ✅ ⚡ | trace → (records while *Recording* is on, downloads a JSONL trace) |
 | `helper.axes` | ✅ ⚡ | scene → sceneObject (the marker axes, X red, Y green, Z blue; *length*; studio only unless *Show in exported apps*) |
-| `helper.grid` | ✅ ⚡ | scene → sceneObject (a grid on the marker plane; *size*, *step*, *color*; at most 401 lines a direction; studio only unless *Show in exported apps*) |
+| `helper.grid` | ✅ ⚡ | scene → sceneObject (a grid on the marker plane, a line every *step* through the origin, out to the largest multiple of it within half the *size*; *color*; at most 401 lines a direction; studio only unless *Show in exported apps*) |
 | `helper.markerOutline` | ✅ ⚡ | scene, markerInfo → sceneObject (the marker's rectangle; its own *center* must match the anchor's; *color*; studio only unless *Show in exported apps*) |
 | `helper.bounds` | ✅ ⚡ | scene, object → sceneObject (the box of an object in its parent's frame; wire it into the same parent; *color*; studio only unless *Show in exported apps*) |
 | `jsartoolkitNFT.datasetZft` | planned | → NFT dataset (`.zft`) |

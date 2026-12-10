@@ -73,31 +73,38 @@ export function axesSegments(length: number): { x: Segment; y: Segment; z: Segme
 }
 
 /**
- * A grid on the marker plane (z = 0), centred on the origin, `size` mm across with a line
- * every `step` mm, from -size/2. The lines in X come first, then those in Y. A size that
- * is not a multiple of the step ends at the last multiple at or before +size/2, on both
- * axes. At most `HELPER_DEFAULTS.gridMaxLines` lines a direction: a smaller step is
- * replaced by `size / (gridMaxLines - 1)`. Returns the step used. Not finite or not above
- * 0: the default size and step.
+ * A grid on the marker plane (z = 0), centred on the origin, a line every `step` mm through
+ * the origin, out to the largest multiple of the step within half the `size` (`n` lines on
+ * each side of the origin, each line spanning [-n·step, n·step]). The lines in X come first,
+ * then those in Y. A step above half the size is lowered to half the size (lines at -size/2,
+ * 0 and +size/2). At most `HELPER_DEFAULTS.gridMaxLines` lines a direction: past it, the
+ * step becomes `(size / 2) / ((gridMaxLines - 1) / 2)`. Returns the step used. Not finite
+ * or not above 0: the default size and step.
  */
 export function gridSegments(size: number, step: number): { segments: Segment[]; step: number } {
   const s = positive(size, HELPER_DEFAULTS.gridSize);
   let st = positive(step, HELPER_DEFAULTS.gridStep);
-  let lines = Math.floor(s / st + 1e-9) + 1;
-  if (lines > HELPER_DEFAULTS.gridMaxLines) {
-    lines = HELPER_DEFAULTS.gridMaxLines;
-    st = s / (lines - 1);
-  }
   const half = s / 2;
-  const last = -half + (lines - 1) * st;
-  const segments: Segment[] = [];
-  for (let i = 0; i < lines; i++) {
-    const y = -half + i * st;
-    segments.push([[-half, y, 0], [last, y, 0]]);
+  let n = Math.floor(half / st + 1e-9);
+  if (n === 0) {
+    st = half;
+    n = 1;
   }
-  for (let i = 0; i < lines; i++) {
-    const x = -half + i * st;
-    segments.push([[x, -half, 0], [x, last, 0]]);
+  const maxN = (HELPER_DEFAULTS.gridMaxLines - 1) / 2;
+  if (2 * n + 1 > HELPER_DEFAULTS.gridMaxLines) {
+    n = maxN;
+    st = half / maxN;
+  }
+  const last = n * st;
+  const segments: Segment[] = [];
+  // k · st with an integer k: the middle line is exactly 0.
+  for (let k = -n; k <= n; k++) {
+    const y = k * st + 0;
+    segments.push([[-last, y, 0], [last, y, 0]]);
+  }
+  for (let k = -n; k <= n; k++) {
+    const x = k * st + 0;
+    segments.push([[x, -last, 0], [x, last, 0]]);
   }
   return { segments, step: st };
 }

@@ -1705,8 +1705,9 @@ export const CORE_NODES: NodeDefinition[] = [
     category: 'debug',
     provider: 'core',
     description:
-      'A grid on the marker plane, centred on the anchor\'s origin (the marker\'s centre when the anchor\'s Center is on), Size mm across with a line every Step mm. At most 401 lines a ' +
-      'direction: a smaller step is raised, and the node says which step it drew at. Wire it into a Marker Anchor\'s children. ' +
+      'A grid on the marker plane, centred on the anchor\'s origin (the marker\'s centre when the anchor\'s Center is on), a line every Step mm through the origin, out to the largest ' +
+      'multiple of the step within half the Size. A step above half the size is lowered to half the size; at most 401 lines a direction, a smaller step is raised. ' +
+      'Either way the node says which step it drew at. Wire it into a Marker Anchor\'s children. ' +
       'Studio only unless Show in exported apps is on. Drawn 1 px wide (no width), opaque, not fogged and not tone-mapped.',
     inputs: { scene: { type: 'scene', label: 'Scene' } },
     outputs: { object: { type: 'sceneObject', label: 'Helper' } },
@@ -1741,7 +1742,8 @@ export const CORE_NODES: NodeDefinition[] = [
     provider: 'core',
     description:
       'The box around an object, in its parent\'s frame, redrawn when it changes; hidden while the object has no mesh. A group\'s box is ' +
-      'that of the meshes in it. Wire it into the same parent as the object it measures. ' +
+      'that of the meshes in it. A model\'s morph targets count at full weight: the box does not follow ' +
+      'a morphed or skinned pose. Wire it into the same parent as the object it measures. ' +
       'Studio only unless Show in exported apps is on. Drawn 1 px wide (no width), opaque, not fogged and not tone-mapped.',
     inputs: { scene: { type: 'scene', label: 'Scene' }, object: { type: 'sceneObject', label: 'Object' } },
     outputs: { object: { type: 'sceneObject', label: 'Box' } },

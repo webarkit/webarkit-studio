@@ -66,8 +66,9 @@ export const helperAxes: NodeFactory = (params, ctx) => {
 };
 
 /**
- * helper.grid — a grid on the marker plane, `size` mm across, a line every `step` mm. At most 401 lines a direction: a
- * smaller step is raised, and the node says so, with the step it drew at.
+ * helper.grid — a grid on the marker plane, a line every `step` mm through the origin, out to the largest multiple of the
+ * step within half of `size`. A step above half the size is lowered to half the size; at most 401 lines a direction, a
+ * smaller step is raised. Either way the node says so, with the step it drew at.
  */
 export const helperGrid: NodeFactory = (params, ctx) => {
   if (!drawn(params, ctx)) return {};
@@ -80,11 +81,14 @@ export const helperGrid: NodeFactory = (params, ctx) => {
     const { segments, step } = gridSegments(size, requested);
     const wanted = Number.isFinite(requested) && requested > 0 ? requested : HELPER_DEFAULTS.gridStep;
     const across = Number.isFinite(size) && size > 0 ? size : HELPER_DEFAULTS.gridSize;
-    // Reported once per change, and cleared when the grid is back within the limit.
+    // Reported once per change, and cleared when the grid is back within the limits: a step raised to stay under the
+    // line cap, or lowered to half the size.
     const text =
       step > wanted * (1 + 1e-9)
         ? `Grid: ${shown(across)} mm at step ${shown(wanted)} mm needs more than ${HELPER_DEFAULTS.gridMaxLines} lines a direction; drawing at step ${shown(step)} mm`
-        : '';
+        : step < wanted * (1 - 1e-9)
+          ? `Grid: step ${shown(wanted)} mm is above half the ${shown(across)} mm size; drawing at step ${shown(step)} mm`
+          : '';
     if (text !== reported) {
       reported = text;
       ctx.report(text);

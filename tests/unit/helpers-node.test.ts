@@ -181,8 +181,8 @@ describe('helper.grid', () => {
     node.onParamChange!('step', 100);
     expect(reports.at(-1)).toBe('');
   });
-  it('the cap boundary: 401 lines at size 400 step 1 report nothing, size 401 step 1 is capped and reported', () => {
-    for (const [size, capped] of [[400, false], [401, true]] as const) {
+  it('the cap boundary: 401 lines at size 400 and 401 step 1 report nothing, size 402 step 1 is capped and reported', () => {
+    for (const [size, capped] of [[400, false], [401, false], [402, true]] as const) {
       const { scene, of } = fakeScene();
       const { ctx, reports } = fakeCtx();
       helperGrid(params('helper.grid', { size, step: 1 }), ctx).init!({ scene });
@@ -190,12 +190,32 @@ describe('helper.grid', () => {
       expect(reports.length).toBe(capped ? 1 : 0);
     }
   });
-  it('a size that is not a multiple of the step ends at the last multiple (100 / 30: lines at -50, -20, 10, 40)', () => {
+  it('a size that is not twice a multiple of the step ends at the last multiple within half the size (100 / 30: lines at -30, 0, 30)', () => {
     const { scene, of } = fakeScene();
-    helperGrid(params('helper.grid', { size: 100, step: 30 }), fakeCtx().ctx).init!({ scene });
+    const { ctx, reports } = fakeCtx();
+    helperGrid(params('helper.grid', { size: 100, step: 30 }), ctx).init!({ scene });
     const segments = (of('createLines')[0][1] as LineSpec).segments;
-    expect(segments.slice(0, 4).map((s) => s[0][1])).toEqual([-50, -20, 10, 40]);
-    expect(segments).toHaveLength(8);
+    expect(segments.slice(0, 3).map((s) => s[0][1])).toEqual([-30, 0, 30]);
+    expect(segments[0]).toEqual([[-30, -30, 0], [30, -30, 0]]);
+    expect(segments).toHaveLength(6);
+    expect(reports).toEqual([]);
+  });
+  it('a step above half the size (10 / 20) draws at step 5, three lines a direction, and says so once', () => {
+    const { scene, of } = fakeScene();
+    const { ctx, reports } = fakeCtx();
+    const p = params('helper.grid', { size: 10, step: 20 });
+    const node = helperGrid(p, ctx);
+    node.init!({ scene });
+    const segments = (of('createLines')[0][1] as LineSpec).segments;
+    expect(segments.slice(0, 3).map((s) => s[0][1])).toEqual([-5, 0, 5]);
+    expect(segments).toHaveLength(6);
+    expect(reports).toHaveLength(1);
+    expect(reports[0]).toMatch(/drawing at step 5 mm/);
+    expect(reports[0]).not.toMatch(/more than/);
+    // Back to a step within half the size: the report is cleared.
+    p.step = 5;
+    node.onParamChange!('step', 5);
+    expect(reports.at(-1)).toBe('');
   });
 });
 

@@ -49,6 +49,47 @@ describe('gridSegments', () => {
     expect(step).toBe(25);
     expect(segments).toHaveLength(802);
   });
+  // The lines run through the origin, every step, out to the largest multiple of the step within half the size.
+  const xLineYs = (segments: ReturnType<typeof gridSegments>['segments']) => segments.filter(([a, b]) => a[1] === b[1]).map(([a]) => a[1]);
+  const extent = (segments: ReturnType<typeof gridSegments>['segments']) => {
+    const cs = segments.flatMap(([a, b]) => [a[0], a[1], b[0], b[1]]);
+    return [Math.min(...cs), Math.max(...cs)];
+  };
+  test('100 / 20: a line at 0, the extent ±40', () => {
+    const { segments, step } = gridSegments(100, 20);
+    expect(step).toBe(20);
+    expect(xLineYs(segments)).toEqual([-40, -20, 0, 20, 40]);
+    expect(extent(segments)).toEqual([-40, 40]);
+    expect(segments).toHaveLength(10);
+  });
+  test('100 / 10: the extent ±50, 11 lines a direction', () => {
+    const { segments, step } = gridSegments(100, 10);
+    expect(step).toBe(10);
+    expect(xLineYs(segments)).toHaveLength(11);
+    expect(xLineYs(segments)).toContain(0);
+    expect(extent(segments)).toEqual([-50, 50]);
+  });
+  test('100 / 30: lines at -30, 0, 30, the extent ±30', () => {
+    const { segments, step } = gridSegments(100, 30);
+    expect(step).toBe(30);
+    expect(xLineYs(segments)).toEqual([-30, 0, 30]);
+    expect(extent(segments)).toEqual([-30, 30]);
+    expect(segments).toHaveLength(6);
+  });
+  test('10 / 20: a step above half the size is lowered to half the size: lines at -5, 0, 5', () => {
+    const { segments, step } = gridSegments(10, 20);
+    expect(step).toBe(5);
+    expect(xLineYs(segments)).toEqual([-5, 0, 5]);
+    expect(segments).toHaveLength(6);
+    for (const [a, b] of segments) expect(Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2])).toBeGreaterThan(0);
+  });
+  test('10000 / 1 is capped: 401 lines a direction at step 25, through the origin', () => {
+    const { segments, step } = gridSegments(10000, 1);
+    expect(step).toBe(25);
+    expect(xLineYs(segments)).toHaveLength(401);
+    expect(xLineYs(segments)).toContain(0);
+    expect(extent(segments)).toEqual([-5000, 5000]);
+  });
   test.each([0, -1, NaN])('a step of %s gives the default step', (s) => {
     expect(gridSegments(400, s).step).toBe(HELPER_DEFAULTS.gridStep);
   });
