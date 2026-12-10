@@ -47,6 +47,7 @@ import { threeRenderScript } from './nodes/three-render-script';
 import { nodeMaterialNode } from './nodes/babylon-node-material';
 import { button, colorPicker, select, slider, toggle as uiToggle } from './nodes/ui';
 import { inspector, statsNode, traceNode } from './nodes/debug';
+import { helperAxes, helperBounds, helperGrid, helperMarkerOutline } from './nodes/helpers';
 import { selectMarkerNode } from './nodes/tracking';
 
 export const NODE_REGISTRY: Record<string, NodeFactory> = {
@@ -130,4 +131,8 @@ export const NODE_REGISTRY: Record<string, NodeFactory> = {
   'debug.inspector': inspector,
   'debug.stats': statsNode,
   'debug.trace': traceNode,
+  'helper.axes': helperAxes,
+  'helper.grid': helperGrid,
+  'helper.markerOutline': helperMarkerOutline,
+  'helper.bounds': helperBounds,
 };

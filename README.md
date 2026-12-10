@@ -501,7 +501,8 @@ uses), and on nothing of the studio:
 
 The first version writes the nodes of "Pinball · Three.js" (camera, the jsartoolkitNFT camera
 parameters, dataset, settings and controller, the One Euro filter, Select Marker, Three.js renderer,
-scene, AR camera, light, mesh and geometry, anchor, AR view, Inspector and Tracking stats) and glTF models. A
+scene, AR camera, light, mesh and geometry, anchor, AR view, Inspector and Tracking stats, and the
+`helper.*` nodes as a comment only, refused with Show in exported apps on) and glTF models. A
 graph with any other node (math, logic, actions, scripts, `page.*`, `ui.*`, Babylon.js…) is refused,
 with the list of those nodes: export a Standalone app for it. The controller's Threaded and Auto
 builds are refused too, as they need a cross-origin isolated page. Plugins write their own nodes'
@@ -649,7 +650,7 @@ Key decisions:
 
 Node types are `<namespace>.<name>`, with the wrapped library as namespace:
 `jsartoolkitNFT.controller`, `three.renderer`, `babylon.renderer`. Built-ins
-use functional namespaces (`scene.*`, `geometry.*`, `filter.*`, `tracking.*`, `debug.*`,
+use functional namespaces (`scene.*`, `geometry.*`, `filter.*`, `tracking.*`, `debug.*`, `helper.*`,
 `output.*`, `source.*`, `math.*`, `color.*`, `logic.*`, `action.*`, `page.*`, `ui.*`).
 `macro` is reserved for the macro node, whose ports come from its definition in the
 graph (#140). **`webarkit.*` is reserved** for the webarkit/webarkit packages, so a future
@@ -825,6 +826,10 @@ Planned split once the format stabilises (npm workspaces):
 | `debug.inspector` | ✅ | any → (value shown in the node) |
 | `debug.stats` | ✅ ⚡ | stats? → (fps, process ms, latency; optional overlay on the AR view) |
 | `debug.trace` | ✅ ⚡ | trace → (records while *Recording* is on, downloads a JSONL trace) |
+| `helper.axes` | ✅ ⚡ | scene → sceneObject (the marker axes, X red, Y green, Z blue; *length*; studio only unless *Show in exported apps*) |
+| `helper.grid` | ✅ ⚡ | scene → sceneObject (a grid on the marker plane, a line every *step* through the origin, out to the largest multiple of it within half the *size*; *color*; at most 401 lines a direction; studio only unless *Show in exported apps*) |
+| `helper.markerOutline` | ✅ ⚡ | scene, markerInfo → sceneObject (the marker's rectangle; its own *center* must match the anchor's; *color*; studio only unless *Show in exported apps*) |
+| `helper.bounds` | ✅ ⚡ | scene, object → sceneObject (the box of an object in its parent's frame; wire it into the same parent; *color*; studio only unless *Show in exported apps*) |
 | `jsartoolkitNFT.datasetZft` | planned | → NFT dataset (`.zft`) |
 | `webarkit.cvBackend` | planned | → cvBackend (jsfeatNext / PureCV, @webarkit/cv-backend-spec) |
 | `webarkit.target` | planned | → wnftTarget (`.wnft`) |

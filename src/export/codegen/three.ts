@@ -637,6 +637,20 @@ if (time - ${start} >= 500) {
   };
 };
 
+/**
+ * The scene helpers (#216): lines for the author, which the studio draws and a built app draws only when the node's
+ * "Show in exported apps" (`inExport`) is on. The source export writes none of their lines: with it off, a comment and
+ * no object (no `object` output: a parent's children list leaves it out, as the runtime drops an undefined one); with
+ * it on, the node is refused by name, as the standalone player is what runs them.
+ */
+const helper = (label: string): CodeEmitter => ({ params }) => {
+  if (params.inExport === true)
+    throw new Error(
+      `it cannot be written as source code with "Show in exported apps" on. Turn "Show in exported apps" (inExport) off, or export a Standalone app (.zip), whose player runs the helpers`,
+    );
+  return { setup: `// ${commentText(label)} helper: shown in the studio only.` };
+};
+
 /** The core nodes the first version writes: those of the "Pinball · Three.js" demo (`SOURCE_EXPORT_DEMO`), and glTF models. */
 export const THREE_EMITTERS: Record<string, CodeEmitter> = {
   'source.camera': cameraSource,
@@ -659,4 +673,8 @@ export const THREE_EMITTERS: Record<string, CodeEmitter> = {
   'filter.oneEuro': oneEuro,
   'debug.inspector': inspector,
   'debug.stats': stats,
+  'helper.axes': helper('Axes'),
+  'helper.grid': helper('Grid'),
+  'helper.markerOutline': helper('Marker Outline'),
+  'helper.bounds': helper('Bounds'),
 };

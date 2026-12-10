@@ -52,6 +52,7 @@ import { ShadowOnlyMaterial } from '@babylonjs/materials/shadowOnly/shadowOnlyMa
 import { createBabylonAdapter } from '../../../src/runtime/renderers/babylon-adapter';
 import { createThreeAdapter } from '../../../src/runtime/renderers/three-adapter';
 import type { GeometryObject, LightSpec, MaterialObject, RendererAdapter, SceneHandle, SceneObject, TextureObject } from '../../../src/runtime/renderers/adapter';
+import { boxSegments, HELPER_DEFAULTS, type LineSpec } from '../../../src/core/helpers';
 import type { MaterialSpec, TextureSpec } from '../../../src/core/material';
 import type { ShadowCatcherSpec } from '../../../src/core/light';
 import type { EnvironmentSpec } from '../../../src/core/environment';
@@ -253,7 +254,15 @@ export type AdapterOp =
    * #137: live options of the renderer (RendererAdapter.setOption), each engine with its own names, so a case states
    * both: the renderer nodes have no common option layer. The engine's own map is applied, in order.
    */
-  | { op: 'setRendererOption'; three?: Record<string, unknown>; babylon?: Record<string, unknown> };
+  | { op: 'setRendererOption'; three?: Record<string, unknown>; babylon?: Record<string, unknown> }
+  /**
+   * #216: line segments (SceneHandle.createLines) and a live change of them (setLines). `bounds` makes the box of the
+   * object `id` (SceneHandle.bounds, in its parent's frame) and draws it as lines (boxSegments, the helpers' bounds
+   * colour) under the object `into`, which must be the parent of `id`; they are named `<id>.bounds`.
+   */
+  | { op: 'createLines'; id: string; spec: LineSpec }
+  | { op: 'setLines'; id: string; spec: LineSpec }
+  | { op: 'bounds'; id: string; into: string };
 
 const DEG = Math.PI / 180;
 
@@ -1187,6 +1196,20 @@ async function open(engine: Engine, size: number, options: OpenOptions = {}): Pr
               onCapture?.(step.capture);
             }
             break;
+          case 'createLines':
+            create(step.id, handle.createLines(step.spec));
+            break;
+          case 'setLines':
+            handle.setLines(get(step.id), step.spec);
+            break;
+          case 'bounds': {
+            const box = handle.bounds(get(step.id));
+            if (!box) throw new Error(`bounds of "${step.id}": no mesh`);
+            const lines = handle.createLines({ segments: boxSegments(box), color: HELPER_DEFAULTS.bounds });
+            create(`${step.id}.bounds`, lines);
+            handle.addChild(get(step.into), lines);
+            break;
+          }
           default:
             throw new Error(`unknown operation ${JSON.stringify(step)}`);
         }

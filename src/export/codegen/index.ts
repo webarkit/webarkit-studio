@@ -120,9 +120,15 @@ export function generateSource(
   for (const node of order) {
     const def = effectiveDefinition(node)!;
     const linked = (port: string) => doc.edges.filter((e) => e.to.node === node.id && e.to.port === port);
+    // An emitter may give no value for an output (a studio-only helper, #216), as a runtime node may output undefined.
+    const valueOf = (e: GraphDocument['edges'][number]) => emitted.get(e.from.node)?.outputs?.[e.from.port];
     const value = (e: GraphDocument['edges'][number]) => {
-      const out = emitted.get(e.from.node)?.outputs?.[e.from.port];
-      if (out === undefined) throw new Error(`no value for ${e.from.node}.${e.from.port}`);
+      const out = valueOf(e);
+      if (out === undefined) {
+        if (emitted.has(e.from.node))
+          throw new Error(`it takes ${e.from.node}'s ${e.from.port}, which that node does not export as source code (as a studio-only helper does not): unwire it, or export a Standalone app (.zip)`);
+        throw new Error(`no value for ${e.from.node}.${e.from.port}`);
+      }
       return out;
     };
     try {
@@ -132,7 +138,7 @@ export function generateSource(
       for (const [port, spec] of Object.entries(def.inputs)) {
         const edges = linked(port);
         if (edges.length)
-          Object.defineProperty(inputs, port, { enumerable: true, get: () => (spec.multiple ? edges.map(value) : value(edges[0])) });
+          Object.defineProperty(inputs, port, { enumerable: true, get: () => (spec.multiple ? edges.filter((e) => valueOf(e) !== undefined).map(value) : value(edges[0])) });
       }
       emitted.set(
         node.id,

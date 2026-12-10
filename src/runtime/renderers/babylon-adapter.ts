@@ -32,7 +32,14 @@ import '@babylonjs/core/Materials/standardMaterial';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
 import type { Node as BabylonNode } from '@babylonjs/core/node';
 import type { AbstractMesh } from '@babylonjs/core/Meshes/abstractMesh';
+import type { InstancedMesh } from '@babylonjs/core/Meshes/instancedMesh';
+import { VertexBuffer } from '@babylonjs/core/Buffers/buffer';
+import type { Vec3 } from '../../core/math';
 import { Mesh } from '@babylonjs/core/Meshes/mesh';
+import { CreateLineSystem } from '@babylonjs/core/Meshes/Builders/linesBuilder';
+import { LinesMesh } from '@babylonjs/core/Meshes/linesMesh';
+import type { LineSpec } from '../../core/helpers';
+import { boxInFrame, type MeshBox } from '../../core/bounds';
 import { Geometry } from '@babylonjs/core/Meshes/geometry';
 import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
 // Three.js's own geometry generators, imported from their files so this chunk carries them and not the rest of three
@@ -186,6 +193,59 @@ export function babylonVertexData(spec: GeometrySpec): VertexData {
   data.indices = corners;
   geometry.dispose();
   return data;
+}
+
+/** The raw local box of a skinned or morphed mesh, computed once (#216), by the mesh that holds the vertex data. */
+const rawBoxes = new WeakMap<AbstractMesh, { min: Vec3; max: Vec3 }>();
+
+/**
+ * The local box of a skinned mesh or a mesh with position morph targets (#216), as Three.js gives it from the geometry.
+ * The box of the raw positions, the bind pose: the glTF loader's own box applies the skeleton (refreshBoundingInfo with
+ * applySkeleton), the pose at load. Then, with targets, as BufferGeometry.computeBoundingBox with relative targets: per
+ * target, on the box as it stands, widened to take min + the delta's min and max + the delta's max, every target at full
+ * weight whatever its weight. Babylon.js stores a target's positions absolute: the delta is the target's position minus
+ * the base's; a target with no positions widens nothing. Null for a mesh (or an instance's source) with neither a
+ * skeleton nor targets: getBoundingInfo() stands, and setGeometry is followed.
+ */
+function rawLocalBox(mesh: AbstractMesh): { min: Vec3; max: Vec3 } | null {
+  // glTF never instances a mesh with targets (the Babylon.js loader skips it); another path that does keys on its source.
+  const source = mesh.isAnInstance ? (mesh as InstancedMesh).sourceMesh : mesh;
+  const manager = source.morphTargetManager;
+  const targets = manager ? manager.numTargets : 0;
+  if (!source.skeleton && targets === 0) return null;
+  const cached = rawBoxes.get(source);
+  if (cached) return cached;
+  const base = source.getVerticesData(VertexBuffer.PositionKind);
+  if (!base || base.length < 3) return null;
+  const extent = (read: (i: number) => number): { min: Vec3; max: Vec3 } => {
+    const min: Vec3 = [Infinity, Infinity, Infinity];
+    const max: Vec3 = [-Infinity, -Infinity, -Infinity];
+    for (let i = 0; i + 2 < base.length; i += 3) {
+      for (let a = 0; a < 3; a++) {
+        const v = read(i + a);
+        if (v < min[a]) min[a] = v;
+        if (v > max[a]) max[a] = v;
+      }
+    }
+    return { min, max };
+  };
+  const box = extent((i) => base[i]);
+  for (let t = 0; t < targets; t++) {
+    const positions = manager!.getTarget(t).getPositions();
+    if (!positions || positions.length !== base.length) continue;
+    const delta = extent((i) => positions[i] - base[i]);
+    // expandByPoint(min + delta.min), then expandByPoint(max + delta.max) on the box as the first left it (three.js).
+    for (const corner of ['min', 'max'] as const) {
+      const p = box[corner].map((v, a) => v + delta[corner][a]);
+      for (let a = 0; a < 3; a++) {
+        box.min[a] = Math.min(box.min[a], p[a]);
+        box.max[a] = Math.max(box.max[a], p[a]);
+      }
+    }
+  }
+  if (![...box.min, ...box.max].every(Number.isFinite)) return null;
+  rawBoxes.set(source, box);
+  return box;
 }
 
 /** A model's clips, by the index of `names`, and the one it holds. */
@@ -345,6 +405,25 @@ function createBabylonScene(adapter: RendererAdapter, engine: Engine, defaultLig
   };
   const node = (o: SceneObject) => (assertOwned(handle, o), o.native as BabylonNode);
   const geometryOf = (g: GeometryObject) => (assertOwned(handle, g), g.native as Geometry);
+  /**
+   * The objects createLines made (#216): each TransformNode and the LinesMesh it holds now. A bounds query leaves them
+   * out, setLines acts on these only. The mesh is replaced when the segment count changes: the node stays.
+   */
+  const linesObjects = new WeakMap<BabylonNode, LinesMesh>();
+  const buildLines = (parent: TransformNode, spec: LineSpec, instance?: LinesMesh): LinesMesh => {
+    // CreateLineSystem, never CreateLines (which strings the points into one polyline). Raw sRGB, never fogged, and no
+    // vertex alpha, so the line is opaque. `instance` keeps only the original count of segments (setLines checks it).
+    const lines = CreateLineSystem(
+      'lines',
+      { lines: spec.segments.map(([a, b]) => [new Vector3(a[0], a[1], a[2]), new Vector3(b[0], b[1], b[2])]), useVertexAlpha: false, updatable: true, instance },
+      scene,
+    );
+    lines.color = Color3.FromHexString(spec.color);
+    lines.applyFog = false;
+    lines.isPickable = false;
+    lines.parent = parent;
+    return lines;
+  };
   /** The geometries createGeometry made: a release never disposes one, the scene's teardown does (#132). */
   const sharedGeometries = new WeakSet<Geometry>();
   /** Each light's kind (setLight keeps it), its shadow generator if it casts, and the meshes that cast (#134). */
@@ -755,6 +834,54 @@ function createBabylonScene(adapter: RendererAdapter, engine: Engine, defaultLig
       return wrap(model);
     },
     createGroup: () => wrap(new TransformNode('group', scene)),
+    createLines(spec) {
+      const root = new TransformNode('lines', scene);
+      linesObjects.set(root, buildLines(root, spec));
+      return wrap(root);
+    },
+    setLines(o, spec) {
+      const root = node(o);
+      const current = linesObjects.get(root);
+      // Not a lines object: left as it is (a no-op, never a throw).
+      if (!current || !(root instanceof TransformNode)) return;
+      if (current.getTotalVertices() === spec.segments.length * 2) {
+        // Same count: updated in place through instance.
+        buildLines(root, spec, current);
+      } else {
+        // instance drops the segments beyond the original count: a new mesh draws a different count, the node stays.
+        linesObjects.set(root, buildLines(root, spec));
+        current.dispose(false, true);
+      }
+    },
+    bounds(o) {
+      const root = node(o);
+      // World matrices from the top down, forced: a setMatrix since the last render is seen (a child reads its parent's
+      // matrix without forcing it).
+      const ancestors: TransformNode[] = [];
+      for (let p = root.parent; p; p = p.parent) if (p instanceof TransformNode) ancestors.unshift(p);
+      for (const a of ancestors) a.computeWorldMatrix(true);
+      const nodes = [root, ...root.getDescendants(false)];
+      const meshes: MeshBox[] = [];
+      for (const n of nodes) {
+        if (n instanceof TransformNode) n.computeWorldMatrix(true);
+        // Lines (a LinesMesh under a lines node) are left out; so is anything that is not a mesh or has no vertices.
+        if (n instanceof LinesMesh || typeof (n as AbstractMesh).getBoundingInfo !== 'function') continue;
+        const mesh = n as AbstractMesh;
+        if (mesh.getTotalVertices() === 0) continue;
+        // A skinned mesh in its bind pose, position morph targets at full weight, as on Three.js; else the mesh's own box.
+        const raw = rawLocalBox(mesh);
+        const world = Array.from(mesh.getWorldMatrix().m);
+        if (raw) {
+          meshes.push({ min: [...raw.min], max: [...raw.max], world });
+          continue;
+        }
+        const { minimum, maximum } = mesh.getBoundingInfo();
+        meshes.push({ min: [minimum.x, minimum.y, minimum.z], max: [maximum.x, maximum.y, maximum.z], world });
+      }
+      // A root object has no parent: its frame is the world.
+      const parent = root.parent instanceof TransformNode ? Array.from(root.parent.getWorldMatrix().m) : null;
+      return boxInFrame(parent, meshes);
+    },
     // Detached and disposed with its descendants, their materials and textures: the same as Three.js's release.
     release: (o) => {
       const n = node(o);

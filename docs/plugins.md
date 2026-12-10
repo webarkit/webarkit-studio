@@ -33,8 +33,8 @@ When the plugin is installed, the studio checks it (`validatePlugin`, `src/core/
 and refuses it with the list of problems if:
 
 - `id` is not a plain identifier (letters and digits), is one of the built-in namespaces
-  (`source`, `tracking`, `filter`, `three`, `babylon`, `scene`, `output`, `math`, `color`, `logic`,
-  `action`, `page`, `ui`, `debug`, `script`), is `webarkit` (reserved for webarkit/webarkit), or is already loaded (jsartoolkitNFT
+  (`source`, `tracking`, `filter`, `three`, `babylon`, `scene`, `geometry`, `output`, `math`, `color`, `logic`,
+  `action`, `page`, `ui`, `debug`, `helper`, `script`, `macro`), is `webarkit` (reserved for webarkit/webarkit), or is already loaded (jsartoolkitNFT
   is taken by the bundled plugin);
 - `version` is not `x.y.z`, or `apiVersion` is not the studio's `PLUGIN_API_VERSION`;
 - a node type or socket id does not start with `<id>.`, or is defined twice;
@@ -271,10 +271,10 @@ It is **not published yet**, because the API is still gaining optional fields. A
 repository installs a tarball:
 
 ```bash
-# In this repository, after npm install: writes webarkit-studio-plugin-api-1.10.0.tgz into the plugin's folder.
+# In this repository, after npm install: writes webarkit-studio-plugin-api-1.11.0.tgz into the plugin's folder.
 npm pack -w @webarkit/studio-plugin-api --pack-destination ../my-plugin
 # In the plugin:
-npm install -D ./webarkit-studio-plugin-api-1.10.0.tgz
+npm install -D ./webarkit-studio-plugin-api-1.11.0.tgz
 ```
 
 `npm pack` generates the types first, so it needs scripts enabled: with `--ignore-scripts` it packs
@@ -422,7 +422,10 @@ codeEmitters: { three: { 'acme.tracker': tracker } },
 - An emitter gets its node, the params with their defaults, and for each wired input the expression
   the upstream emitter gave for that output (an array for a port with several links). `from(port)`
   gives everything that node exposed, extra keys included. Values are the studio's port values: a
-  `video` is a playing `HTMLVideoElement`, a `trackingResult` the array of markers.
+  `video` is a playing `HTMLVideoElement`, a `trackingResult` the array of markers. An output an emitter
+  leaves out has no value: a port that takes several skips it (so `inputs[port]` can be shorter than
+  `fromEach(port)`, which keeps every link), and any other input wired to it refuses the node when the
+  emitter reads it.
 - An input's value is resolved when the emitter reads it, so an input it never reads (an Inspector's)
   needs no value upstream. `port in inputs` tells whether a port is wired without reading it.
   `fromEach(port)` gives, for each link of a port that takes several, the upstream node's id and
