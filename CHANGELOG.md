@@ -11,7 +11,7 @@ The project is in its prototype stage: versions follow SemVer, and 0.x releases 
 - Scene helpers (#216): `helper.axes`, `helper.grid`, `helper.markerOutline` and `helper.bounds` draw the marker axes, a grid, the
   marker's rectangle and the box of an object as 1 px lines, the same on Three.js and Babylon.js. They show in the studio only,
   unless "Show in exported apps" is on. `helper` is a reserved namespace. The source code export writes them as a comment, and
-  refuses one with that on: export a Standalone app for it. For plugin authors, a code emitter may now leave an output out: a port that takes several skips it. A new demo, "Helpers", shows the marker outline, its axes and the bounds of a box.
+  refuses one with that on: export a Standalone app for it. For plugin authors, a code emitter may now leave an output out: a port that takes several skips it (`@webarkit/studio-plugin-api` 1.11.0). A new demo, "Helpers", shows the marker outline, its axes and the bounds of a box.
 
 ## [0.4.2] - 2026-12-03
 
