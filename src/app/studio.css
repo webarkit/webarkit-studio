@@ -88,6 +88,19 @@ button:disabled { opacity: 0.4; cursor: default; }
 .preview { border-left: 1px solid var(--border); display: flex; flex-direction: column; background: var(--panel); }
 .stage { background: #000; min-height: 200px; display: flex; align-items: center; justify-content: center; }
 .stage .hint { color: var(--muted); }
+/* The Scene view (#217): its bar is one row above the stage; gestures on the stage orbit, so touch does not scroll it. */
+.scene-bar { flex: none; display: flex; align-items: center; gap: 6px; height: 36px; padding: 0 8px; border-bottom: 1px solid var(--border); overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }
+.scene-bar > *, .scene-bar .menu > summary { flex-shrink: 0; white-space: nowrap; }
+.scene-bar [hidden] { display: none; }
+.scene-bar button, .scene-bar .menu > summary { padding: 3px 8px; }
+.view-switch { display: flex; }
+.view-switch > button { border-radius: 0; }
+.view-switch > button:first-child { border-radius: 6px 0 0 6px; }
+.view-switch > button:last-child { border-radius: 0 6px 6px 0; margin-left: -1px; }
+.view-switch > button[aria-checked='true'], #scene-found[aria-checked='true'] { border-color: var(--accent); color: #fff; }
+#scene-found[aria-checked='false'] { color: var(--muted); text-decoration: line-through; }
+.scene-bar .menu-items button[aria-current='true'] { font-weight: 600; }
+#stage.scene-mode { touch-action: none; }
 .log { flex: 1; margin: 0; padding: 10px; overflow: auto; font: 11px/1.5 ui-monospace, monospace; color: var(--muted); white-space: pre-wrap; }
 
 .cat-source { --c: var(--cat-source); }
@@ -259,24 +272,27 @@ svg.connection path.pseudo { stroke-dasharray: 6 4; }
   .tabs > button { flex: 1 1 0; min-width: 0; border: none; border-radius: 0; background: transparent; color: var(--muted); border-bottom: 2px solid transparent; }
   .tabs > button[aria-selected='true'] { color: var(--text); border-bottom-color: var(--accent); }
 
-  .layout { grid-template-columns: 100%; grid-template-rows: auto 1fr; height: calc(100% - 44px - 36px); }
+  /* The Preview tab's rows: the Scene view's bar (#217), the stage, the log. The other panels span all three. */
+  .layout { grid-template-columns: 100%; grid-template-rows: auto auto 1fr; height: calc(100% - 44px - 36px); }
   .preview { display: contents; }
-  .palette, .editor-pane, #inspector { grid-column: 1; grid-row: 1 / span 2; min-height: 0; }
-  #stage { grid-column: 1; grid-row: 1; }
+  .palette, .editor-pane, #inspector { grid-column: 1; grid-row: 1 / span 3; min-height: 0; }
+  .scene-bar { grid-column: 1; grid-row: 1; background: var(--panel); }
+  #stage { grid-column: 1; grid-row: 2; }
   /*
    * The AR frame is as wide as the stage, at the video's aspect: in landscape that is taller than the layout, which
    * the page would scroll and the frame cover the tab bar. It keeps a few lines of the log below it and narrows,
    * centred, to fit (ar-frame.ts gives its aspect as --ar-frame-aspect). In portrait the bound is wider than the
    * window and changes nothing. svh: the window with the browser's bars shown, so a phone never scrolls.
    */
-  #stage .ar-view { max-width: calc((100svh - 44px - 36px - 4.5em) * var(--ar-frame-aspect, 1000)); }
-  #log { grid-column: 1; grid-row: 2; min-height: 0; background: var(--panel); }
+  #stage .ar-view { max-width: calc((100svh - 44px - 36px - 36px - 4.5em) * var(--ar-frame-aspect, 1000)); }
+  #log { grid-column: 1; grid-row: 3; min-height: 0; background: var(--panel); }
   .palette { border-right: none; }
   #inspector { max-height: none; border-bottom: none; background: var(--panel); }
 
   .layout:not([data-tab='nodes']) .palette,
   .layout:not([data-tab='graph']) .editor-pane,
   .layout:not([data-tab='properties']) #inspector,
+  .layout:not([data-tab='preview']) .scene-bar,
   .layout:not([data-tab='preview']) #stage,
   .layout:not([data-tab='preview']) #log { visibility: hidden; }
 

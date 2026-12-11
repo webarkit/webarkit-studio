@@ -24,7 +24,7 @@ Refines the root [`AGENTS.md`](../../AGENTS.md) for this folder and never contra
 - To check that an element is in view, compare its box with the viewport's or its container's; never click it, because Playwright scrolls an element into view before it clicks it, so the check always passes (#191, #192).
 - A failing test proves something only if it failed for the right reason: a build error stops the server, so every test fails (#85, #87); a retrying assertion can pass on stale content (#81); keep a control that fails without the fix (#80).
 - To read what a Three.js frame drew, hook `Scene.onBeforeRender` (or wrap the renderer instance's `render`): `WebGLRenderer.render` is assigned per instance, so patching `WebGLRenderer.prototype.render` does nothing.
-- **Touch and pen** (#193; the helpers `touchDrag`, `touchTap` and `penDrag` are in `tests/e2e/narrow.spec.ts`):
+- **Touch and pen** (#193; the touch helpers `touchDrag`, `touchTap` and `touchPinch`, two fingers, are in `tests/e2e/touch.ts`; `penDrag` is in `tests/e2e/narrow.spec.ts`):
   - **The context:** a touch test runs in one with `hasTouch: true` and `isMobile: true`, and first asserts that `matchMedia('(pointer: coarse)')` matches, so a pass cannot come from a mouse layout.
   - **No mouse:** it never falls back to mouse events.
   - **Why CDP:** Playwright's `Touchscreen` has only `tap(x, y)`, and its own documentation says it "is limited to emulating tap gestures". A drag is driven with `Input.dispatchTouchEvent` (`touchStart`, `touchMove`, `touchEnd`) through `page.context().newCDPSession(page)`.

@@ -56,6 +56,19 @@
         <section id="editor" class="editor"></section>
       </section>
       <aside class="preview">
+        <!-- Outside #stage, which Run and Reload empty (#217). -->
+        <div id="scene-bar" class="scene-bar" role="toolbar" aria-label="Preview view">
+          <div class="view-switch" role="radiogroup" aria-label="View">
+            <button type="button" role="radio" id="view-ar" data-mode="ar" aria-checked="true" tabindex="0" title="The camera and the tracker">AR</button>
+            <button type="button" role="radio" id="view-scene" data-mode="scene" aria-checked="false" tabindex="-1" title="No camera: orbit around a marker">Scene</button>
+          </div>
+          <details id="scene-marker" class="menu" hidden>
+            <summary title="The marker the scene shows"></summary>
+            <div class="menu-items"></div>
+          </details>
+          <button type="button" id="scene-found" role="switch" aria-checked="true" title="Whether the marker is found" hidden>Found</button>
+          <button type="button" id="scene-reset" title="Back to the view the marker opens with" hidden disabled>Reset view</button>
+        </div>
         <div id="stage" class="stage"><p class="hint">Press ▶ Run to preview the graph.</p></div>
         <section id="inspector" class="inspector" aria-label="Properties"></section>
         <pre id="log" class="log"></pre>

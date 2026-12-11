@@ -380,6 +380,20 @@ describe('the scene view', () => {
     expect(view.read(Number.NaN, Number.NaN).projection).toBe(a.projection);
   });
 
+  it('limits() are those of the last read(), as a copy, and null before any', () => {
+    const view = createSceneView();
+    expect(view.limits()).toBeNull();
+    view.setMarkers([pinball]);
+    expect(view.limits()).toBeNull();
+    view.read(near, far);
+    expect(view.limits()).toEqual(orbitLimits(near, far));
+    view.read(1, 2000);
+    const limits = view.limits()!;
+    expect(limits).toEqual(orbitLimits(1, 2000));
+    limits.minDistance = 999;
+    expect(view.limits()).toEqual(orbitLimits(1, 2000));
+  });
+
   it('orbit() returns a copy: editing it changes nothing until setOrbit', () => {
     const changes = vi.fn();
     const view = createSceneView({ onChange: changes });

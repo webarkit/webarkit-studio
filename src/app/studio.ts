@@ -17,7 +17,10 @@ import { isProjectFile, unpackProject } from '../export/project';
 import { openAssetStore } from '../assets/asset-store';
 import { mountAssetsPanel } from './assets-panel';
 import { createLoadQueue } from './load-queue';
-import { loadPlugins } from '../plugins/host';
+import { INSTALLED_PLUGINS, loadPlugins } from '../plugins/host';
+import { NODE_REGISTRY } from '../runtime/registry';
+import { sceneModeProblems, sceneModeRegistry } from '../runtime/scene-mode';
+import { mountSceneView, sceneState } from './scene-view';
 import studioConfig from '../../webarkit-studio.config';
 import { isScriptType, nodeScriptText, scriptNodesIn } from '../core/script';
 import { ALL_SCRIPT_EXAMPLES } from '../editor/script-examples';
@@ -140,6 +143,8 @@ async function loadIntoEditor(doc: GraphDocument): Promise<void> {
   } finally {
     loadingGraph = false;
   }
+  // Another document: the Scene view starts from its default view, first marker, Found on (#217).
+  sceneState.newDocument();
   autosave();
 }
 
@@ -590,6 +595,7 @@ const reloadBtn = $<HTMLButtonElement>('btn-reload');
 function stop(keepStatuses = false) {
   runtime?.stop();
   runtime = null;
+  sceneState.runStopped();
   if (!keepStatuses) studio.clearStatuses();
   stage.innerHTML = '<p class="hint">Press ▶ Run to preview the graph.</p>';
   runBtn.disabled = false;
@@ -623,7 +629,20 @@ async function run(reason = 'run') {
     (macro, inner, status) => studio.setInnerStatus(macro, inner, status),
   );
   try {
+    // Scene view (#217): no camera, the plugins' simulated trackers, the orbit of the document's view.
+    const view = sceneState.runStarted();
+    let registry: ReturnType<typeof sceneModeRegistry> | undefined;
+    if (view) {
+      const problems = sceneModeProblems(doc, INSTALLED_PLUGINS.values(), NODE_CATALOG);
+      if (problems.length) {
+        for (const problem of problems) log(`✗ ${problem}`);
+        stop(true);
+        return;
+      }
+      registry = sceneModeRegistry(NODE_REGISTRY, INSTALLED_PLUGINS.values(), view);
+    }
     runtime = new GraphRuntime(doc, {
+      registry,
       stage,
       log,
       onReport: (nodeId, text) => {
@@ -658,6 +677,24 @@ stopBtn.onclick = () => {
   runId++;
   stop();
 };
+
+// ------------------------------------------------------------- scene view (#217)
+// The AR / Scene switch: while a run is going (or starting), switching restarts it as a plain Run in the new mode;
+// while stopped, it only sets the mode for the next Run.
+mountSceneView(
+  {
+    bar: $('scene-bar'),
+    stage,
+    ar: $<HTMLButtonElement>('view-ar'),
+    scene: $<HTMLButtonElement>('view-scene'),
+    marker: $<HTMLDetailsElement>('scene-marker'),
+    found: $<HTMLButtonElement>('scene-found'),
+    reset: $<HTMLButtonElement>('scene-reset'),
+  },
+  () => {
+    if (runBtn.disabled) void run();
+  },
+);
 
 // ------------------------------------------------------------- startup
 // One ticket for the autosave and the demo it may fall back on: anything the user opens meanwhile wins over both.

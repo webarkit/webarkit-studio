@@ -39,6 +39,8 @@ export interface SceneView extends SceneViewSource {
   /** Out of range: ignored. Recentres on the new marker (the default orbit). */
   chooseMarker(index: number): void;
   setFound(found: boolean): void;
+  /** The distance limits of the last `read()` (a copy), null before any: the studio's gestures clamp with them. */
+  limits(): OrbitLimits | null;
 }
 
 const sameOrbit = (a: OrbitState, b: OrbitState) =>
@@ -121,6 +123,8 @@ export function createSceneView(options: { onChange?: () => void } = {}): SceneV
       orbit = defaultFor(markers[chosen]);
       changed();
     },
+
+    limits: () => (limits ? { ...limits } : null),
 
     setFound(value) {
       if (found === value) return;
