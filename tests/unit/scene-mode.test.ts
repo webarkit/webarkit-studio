@@ -148,6 +148,15 @@ describe('sceneModeProblems', () => {
     expect(sceneModeProblems(doc([node('t1', 'acme.other')]), [], CATALOG)).toEqual([]);
   });
 
+  it('refuses a graph with two nodes that have a simulated tracker, naming both, and accepts one', () => {
+    expect(sceneModeProblems(doc([node('a', 'acme.tracker'), node('b', 'acme.tracker')]), [acme], CATALOG)).toEqual(['Scene view: one tracker at a time (a, b)']);
+    expect(sceneModeProblems(doc([node('a', 'acme.tracker'), node('b', 'acme.helper')]), [acme], CATALOG)).toEqual([]);
+    const d = doc([node('a', 'acme.tracker'), { id: 'm', type: 'macro', params: { definition: 'wrap' } }], {
+      wrap: { name: 'Wrap', nodes: [node('inner', 'acme.tracker')], edges: [] },
+    });
+    expect(sceneModeProblems(d, [acme], CATALOG)).toEqual(['Scene view: one tracker at a time (a, m/inner)']);
+  });
+
   it('names a node inside a macro by its flat id', () => {
     const d = doc([{ id: 'm', type: 'macro', params: { definition: 'wrap' } }], {
       wrap: { name: 'Wrap', nodes: [node('inner', 'acme.other')], edges: [] },
@@ -207,7 +216,7 @@ describe('mountPanelFrame', () => {
     expect(stage.children).toEqual([wrapper]);
     expect(wrapper.className).toBe('ar-view scene');
     expect(wrapper.style.cssText).toBe(
-      `position:relative;width:100%;aspect-ratio:4/3;--ar-frame-aspect:${SCENE_PANEL_ASPECT};overflow:hidden;background:#3a3d42`,
+      `position:relative;width:100%;aspect-ratio:${SCENE_PANEL_ASPECT};--ar-frame-aspect:${SCENE_PANEL_ASPECT};overflow:hidden;background:#3a3d42`,
     );
     expect(canvas.style.cssText).toBe('position:absolute;inset:0;width:100%;height:100%');
     expect(wrapper.children).toEqual([canvas]);
@@ -301,7 +310,7 @@ describe('the scene view', () => {
     expect(frame.found).toBe(true);
     expect(frame.marker).toBe(0);
     closeTo(frame.pose, defaultPose(pinball));
-    closeTo(frame.projection, perspective({ fovY: 45, aspect: 4 / 3, near, far }));
+    closeTo(frame.projection, perspective({ fovY: 45, aspect: SCENE_PANEL_ASPECT, near, far }));
     expect(view.isDefaultOrbit()).toBe(true);
   });
 
@@ -319,13 +328,22 @@ describe('the scene view', () => {
     expect(view.isDefaultOrbit()).toBe(false);
     const d = view.read(1, 2000);
     expect(d.projection).not.toBe(c.projection);
-    closeTo(d.projection, perspective({ fovY: 45, aspect: 4 / 3, near: 1, far: 2000 }));
-    view.setAspect(2);
-    expect(view.read(1, 2000).projection).not.toBe(d.projection);
-    const e = view.read(1, 2000);
-    view.setAspect(Number.NaN);
-    view.setAspect(-1);
-    expect(view.read(1, 2000).projection).toBe(e.projection);
+    closeTo(d.projection, perspective({ fovY: 45, aspect: SCENE_PANEL_ASPECT, near: 1, far: 2000 }));
+    expect(view.read(1, 2000).projection).toBe(d.projection);
+  });
+
+  it('has one aspect, the panel frame\'s: no setter, no option', () => {
+    expect('setAspect' in createSceneView()).toBe(false);
+    const view = createSceneView({ aspect: 2 } as never);
+    view.setMarkers([pinball]);
+    closeTo(view.read(near, far).projection, perspective({ fovY: 45, aspect: SCENE_PANEL_ASPECT, near, far }));
+  });
+
+  it('keeps the same projection for NaN planes', () => {
+    const view = createSceneView();
+    view.setMarkers([pinball]);
+    const a = view.read(Number.NaN, Number.NaN);
+    expect(view.read(Number.NaN, Number.NaN).projection).toBe(a.projection);
   });
 
   it('chooses another marker and recentres on it, and the Found switch drives found', () => {
@@ -383,12 +401,11 @@ describe('the scene view', () => {
     view.setOrbit({ ...view.orbit()!, yaw: 10 });
     view.chooseMarker(1);
     view.setFound(false);
-    view.setAspect(2);
-    expect(onChange).toHaveBeenCalledTimes(5);
+    expect(onChange).toHaveBeenCalledTimes(4);
     view.resetOrbit(); // already the default after chooseMarker: nothing changed
-    expect(onChange).toHaveBeenCalledTimes(5);
+    expect(onChange).toHaveBeenCalledTimes(4);
     view.setOrbit({ ...view.orbit()!, yaw: 20 });
     view.resetOrbit();
-    expect(onChange).toHaveBeenCalledTimes(7);
+    expect(onChange).toHaveBeenCalledTimes(6);
   });
 });

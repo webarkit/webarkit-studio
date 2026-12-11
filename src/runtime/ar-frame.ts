@@ -64,7 +64,7 @@ export function mountArFrame(
   };
 }
 
-/** The scene view's frame aspect: the AR frame's usual 640 x 480. */
+/** The scene view's frame aspect: the AR frame's usual 640 x 480. The scene view's projection uses it too, so the frame and the projection cannot differ. */
 export const SCENE_PANEL_ASPECT = 4 / 3;
 
 /** How a node mounts its frame: the video's (AR) or the scene view's panel. */
@@ -103,7 +103,7 @@ export function mountPanelFrame(
   else {
     wrapper = document.createElement('div');
     wrapper.className = 'ar-view scene';
-    wrapper.style.cssText = `position:relative;width:100%;aspect-ratio:4/3;--ar-frame-aspect:${SCENE_PANEL_ASPECT};overflow:hidden;background:#3a3d42`;
+    wrapper.style.cssText = `position:relative;width:100%;aspect-ratio:${SCENE_PANEL_ASPECT};--ar-frame-aspect:${SCENE_PANEL_ASPECT};overflow:hidden;background:#3a3d42`;
     stage.appendChild(wrapper);
   }
   wrapper.appendChild(canvas);

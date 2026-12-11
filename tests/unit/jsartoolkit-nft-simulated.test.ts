@@ -224,6 +224,60 @@ describe('simulatedController', () => {
     expect(log.mock.calls.some((c) => String(c[0]).startsWith('✗ c1: '))).toBe(true);
   });
 
+  it('refuses an empty dataset list with the real controller\'s words, and logs it', async () => {
+    const { ctx, log } = fakeCtx();
+    const node = simulatedController({}, ctx, fakeView().view);
+    await expect(node.init!({ dataset: [] } as never)).rejects.toThrow('at least one NFT dataset is required');
+    expect(log).toHaveBeenCalledWith('✗ c1: at least one NFT dataset is required');
+  });
+
+  it('names the dataset when its feature file cannot be read, logs a line and rejects', async () => {
+    fetchMock.mockImplementation(async (u: unknown) => {
+      const bytes = String(u).endsWith('.fset3') ? fset3Bytes(1, 1, 1).slice(0, 10) : FSET_BYTES;
+      return { ok: true, status: 200, arrayBuffer: async () => bytes.slice().buffer };
+    });
+    const { view, setMarkers } = fakeView();
+    const { ctx, log } = fakeCtx();
+    const node = simulatedController({}, ctx, view);
+    await expect(node.init!({ dataset: datasets('cut') } as never)).rejects.toThrow(/^http:\/\/localhost\/data\/cut: .+/);
+    expect(log.mock.calls.some((c) => String(c[0]).startsWith('✗ c1: http://localhost/data/cut: '))).toBe(true);
+    expect(setMarkers).not.toHaveBeenCalled();
+  });
+
+  it('says a .zft dataset is not supported, for an uploaded one', async () => {
+    const url = `${VIRTUAL_ASSET_ORIGIN}/abc/zipped`;
+    const virtualFiles = { [`${url}.zft`]: 'blob:zft' };
+    const { ctx, log } = fakeCtx({ virtualFiles });
+    const node = simulatedController({}, ctx, fakeView().view);
+    const message = `${url}: a .zft dataset is not supported in the scene view: use its .iset, .fset and .fset3`;
+    await expect(node.init!({ dataset: [{ url, name: 'z' }] } as never)).rejects.toThrow(message);
+    expect(log).toHaveBeenCalledWith(`✗ c1: ${message}`);
+  });
+
+  it('says a .zft dataset is not supported, for a plain one', async () => {
+    fetchMock.mockImplementation(async (u: unknown) => (String(u).endsWith('.zft') ? ok(String(u)) : { ok: false, status: 404 }));
+    const { ctx, log } = fakeCtx();
+    const node = simulatedController({}, ctx, fakeView().view);
+    const message = 'http://localhost/data/zipped: a .zft dataset is not supported in the scene view: use its .iset, .fset and .fset3';
+    await expect(node.init!({ dataset: datasets('zipped') } as never)).rejects.toThrow(message);
+    expect(log).toHaveBeenCalledWith(`✗ c1: ${message}`);
+  });
+
+  it('keeps the plain error when there is no .zft either', async () => {
+    fetchMock.mockImplementation(async () => ({ ok: false, status: 404 }));
+    const node = simulatedController({}, fakeCtx().ctx, fakeView().view);
+    await expect(node.init!({ dataset: datasets('gone') } as never)).rejects.toThrow(/gone.*\.fset3 \(HTTP 404\)/);
+  });
+
+  it('looks virtual files up as own keys', async () => {
+    const url = `${VIRTUAL_ASSET_ORIGIN}/constructor`;
+    const node = simulatedController({}, fakeCtx({ virtualFiles: {} }).ctx, fakeView().view);
+    await expect(node.init!({ dataset: [{ url: `${VIRTUAL_ASSET_ORIGIN}/x`, name: 'x' }] } as never)).rejects.toThrow('no fset3 file');
+    const files = Object.create({ [`${url}.fset3`]: 'blob:inherited' });
+    const inherited = simulatedController({}, fakeCtx({ virtualFiles: files }).ctx, fakeView().view);
+    await expect(inherited.init!({ dataset: [{ url, name: 'x' }] } as never)).rejects.toThrow('no fset3 file');
+  });
+
   it('mounts and reports nothing when disposed during the fetch', async () => {
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));

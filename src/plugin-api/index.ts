@@ -121,7 +121,7 @@ export interface StudioPlugin {
  */
 export type SimulatedTrackerFactory = (params: Record<string, ParamValue>, ctx: RuntimeContext, view: SceneViewSource) => RuntimeNode;
 
-/** What the studio's scene view gives a simulated tracker (#217). */
+/** What the studio's scene view gives a simulated tracker (#217). The scene view runs one simulated tracker at a time (a graph with two is refused). */
 export interface SceneViewSource {
   /** The tracker's markers, in its own order, once it knows their sizes: the studio lists them in its marker menu and frames the chosen one. */
   setMarkers(markers: readonly SceneViewMarker[]): void;

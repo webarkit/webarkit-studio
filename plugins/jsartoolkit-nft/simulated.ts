@@ -4,6 +4,10 @@
  * them as the controller's outputs, with the found / lost events the real tracker would fire, and the markers' sizes
  * it reads from the datasets' feature files the way the facade does. The view does the maths: nothing here imports
  * the studio.
+ *
+ * It fires lost on the frame the Found switch or the chosen marker changes. It applies no `lostTimeout`, no filter (the
+ * `filter` input is ignored) and no AR2 settings: only the real tracker uses them, and a lost timer here would
+ * reimplement the facade. Only the settings' near and far planes apply.
  */
 import type {
   EventValue,
@@ -32,10 +36,27 @@ const MM_PER_INCH = 25.4;
  */
 const NO_CAMERA_MATRIX: number[] = [];
 
+/** The virtual file at `key`, as an own key only (`constructor` and the like are not files). */
+const virtualFile = (ctx: RuntimeContext, key: string): string | undefined => {
+  const files = ctx.virtualFiles;
+  return files && Object.hasOwn(files, key) ? files[key] : undefined;
+};
+
+/** Whether the dataset is a compressed .zft (the asset kind's alternative to its three files), which the scene view cannot read. */
+async function hasZft(ctx: RuntimeContext, url: string): Promise<boolean> {
+  const file = `${url}.zft`;
+  if (url.startsWith(`${VIRTUAL_ASSET_ORIGIN}/`)) return !!virtualFile(ctx, file);
+  try {
+    return (await fetch(new URL(file, ctx.baseUrl).href)).ok;
+  } catch {
+    return false;
+  }
+}
+
 /** A dataset file's bytes: an uploaded dataset's from its blob: URL, any other beside its prefix. */
 async function fetchBytes(ctx: RuntimeContext, url: string, extension: 'fset3' | 'fset'): Promise<Uint8Array> {
   const file = `${url}.${extension}`;
-  const source = url.startsWith(`${VIRTUAL_ASSET_ORIGIN}/`) ? ctx.virtualFiles?.[file] : new URL(file, ctx.baseUrl).href;
+  const source = url.startsWith(`${VIRTUAL_ASSET_ORIGIN}/`) ? virtualFile(ctx, file) : new URL(file, ctx.baseUrl).href;
   if (!source) throw new Error(`${url}: no ${extension} file`);
   let response: Response;
   try {
@@ -95,12 +116,28 @@ export const simulatedController: SimulatedTrackerFactory = (_params, ctx, view:
       const datasets = inputs.dataset as ArtkNftDatasetValue[];
       planes(inputs.settings as ArtkSettingsValue | undefined);
 
+      if (!datasets.length) {
+        const err = new Error('at least one NFT dataset is required');
+        logError(err);
+        throw err;
+      }
+
       let files: { fset3: Uint8Array; fset: Uint8Array }[];
       try {
         files = await Promise.all(
           datasets.map(async (d) => {
-            const [fset3, fset] = await Promise.all([fetchBytes(ctx, d.url, 'fset3'), fetchBytes(ctx, d.url, 'fset')]);
-            return { fset3, fset };
+            const fset3 = fetchBytes(ctx, d.url, 'fset3');
+            const fset = fetchBytes(ctx, d.url, 'fset');
+            fset.catch(() => {}); // reported by the await below, not as an unhandled rejection
+            try {
+              return { fset3: await fset3, fset: await fset };
+            } catch (err) {
+              // No .fset3 where there is a .zft: say so, rather than that a file is missing.
+              if (await fset3.then(() => false, () => hasZft(ctx, d.url))) {
+                throw new Error(`${d.url}: a .zft dataset is not supported in the scene view: use its .iset, .fset and .fset3`);
+              }
+              throw err;
+            }
           }),
         );
       } catch (err) {
@@ -109,8 +146,18 @@ export const simulatedController: SimulatedTrackerFactory = (_params, ctx, view:
       }
       if (disposed) return {};
 
-      const infos: MarkerInfoValue[] = files.map((dataset, id) => {
-        const { widthPx, heightPx, dpi } = checkTrackability(dataset).marker;
+      const infos: MarkerInfoValue[] = files.map((dataset, index) => {
+        let marker;
+        try {
+          marker = checkTrackability(dataset).marker;
+        } catch (err) {
+          const failure = new Error(`${datasets[index].url}: ${(err as Error)?.message ?? err}`);
+          logError(failure);
+          throw failure;
+        }
+        const { widthPx, heightPx, dpi } = marker;
+        // The real controller's id is the core's target id, which is the dataset index for a fresh tracker.
+        const id = index;
         const name = datasets[id].name;
         if (dpi === null) {
           const message = `${name}: size unknown (no feature point with a position): ${FALLBACK_DPI} dpi assumed, AR may differ`;

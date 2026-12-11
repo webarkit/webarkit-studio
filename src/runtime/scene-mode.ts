@@ -39,8 +39,6 @@ export interface SceneView extends SceneViewSource {
   /** Out of range: ignored. Recentres on the new marker (the default orbit). */
   chooseMarker(index: number): void;
   setFound(found: boolean): void;
-  /** Not finite or <= 0: ignored. */
-  setAspect(aspect: number): void;
 }
 
 const sameOrbit = (a: OrbitState, b: OrbitState) =>
@@ -56,18 +54,16 @@ const copyOrbit = (s: OrbitState): OrbitState => ({
   target: [s.target[0], s.target[1], s.target[2]],
 });
 
-/** The scene view's state: the markers, the orbit around the chosen one, the Found switch and the panel's aspect. `onChange` is called when a setter changed something. */
-export function createSceneView(options: { aspect?: number; onChange?: () => void } = {}): SceneView {
+/** The scene view's state: the markers, the orbit around the chosen one and the Found switch; its projection has the panel frame's aspect. `onChange` is called when a setter changed something. */
+export function createSceneView(options: { onChange?: () => void } = {}): SceneView {
   let markers: SceneViewMarker[] = [];
   let chosen = 0;
   let found = true;
-  let aspect = Number.isFinite(options.aspect) && options.aspect! > 0 ? options.aspect! : SCENE_PANEL_ASPECT;
   let orbit: OrbitState | null = null;
   /** The limits of the last read(): the default is clamped with them. */
   let limits: OrbitLimits | null = null;
   let poseCache: { state: OrbitState; pose: number[] } | null = null;
   let projectionCache: {
-    aspect: number;
     near: number;
     far: number;
     projection: number[];
@@ -132,12 +128,6 @@ export function createSceneView(options: { aspect?: number; onChange?: () => voi
       changed();
     },
 
-    setAspect(value) {
-      if (!Number.isFinite(value) || value <= 0 || value === aspect) return;
-      aspect = value;
-      changed();
-    },
-
     read(near, far): SceneViewFrame {
       limits = orbitLimits(near, far);
       const known = markers.length > 0;
@@ -145,14 +135,13 @@ export function createSceneView(options: { aspect?: number; onChange?: () => voi
       if (known) orbit = state;
       // The same arrays while nothing changed: a tracker passes them on and gives a new output only when they change.
       if (!poseCache || !sameOrbit(poseCache.state, state)) poseCache = { state, pose: orbitView(state) };
-      if (!projectionCache || projectionCache.aspect !== aspect || projectionCache.near !== near || projectionCache.far !== far) {
+      if (!projectionCache || !Object.is(projectionCache.near, near) || !Object.is(projectionCache.far, far)) {
         projectionCache = {
-          aspect,
           near,
           far,
           projection: perspective({
             fovY: SCENE_VIEW_FOV_Y,
-            aspect,
+            aspect: SCENE_PANEL_ASPECT,
             near,
             far,
           }),
@@ -171,6 +160,7 @@ export function createSceneView(options: { aspect?: number; onChange?: () => voi
 /** The refusal of a node that needs a tracker the plugin has no simulated one for. */
 export const sceneModeRefusal = (id: string, type: string, pluginId: string) => `Scene view: ${id} (${type}, plugin ${pluginId}) has no simulated tracker`;
 
+// A plugin's definition has no script header, so the raw one is its effective one.
 const takesVideo = (def: NodeDefinition | undefined) => !!def && Object.values(def.inputs ?? {}).some((p) => p.type === 'video');
 
 /**
@@ -217,10 +207,14 @@ export function sceneModeProblems(doc: GraphDocument, plugins: Iterable<StudioPl
   const owners = new Map<string, StudioPlugin>();
   for (const plugin of plugins) for (const def of plugin.nodes) if (!owners.has(def.type)) owners.set(def.type, plugin);
   const problems: string[] = [];
+  const trackers: string[] = [];
   for (const node of flattenGraph(doc).doc.nodes) {
     const plugin = owners.get(node.type);
-    if (!plugin || !takesVideo(effectiveDefinition(node, catalog))) continue;
-    if (!Object.hasOwn(plugin.simulatedTrackers ?? {}, node.type)) problems.push(sceneModeRefusal(node.id, node.type, plugin.id));
+    if (!plugin) continue;
+    if (Object.hasOwn(plugin.simulatedTrackers ?? {}, node.type)) trackers.push(node.id);
+    else if (takesVideo(effectiveDefinition(node, catalog))) problems.push(sceneModeRefusal(node.id, node.type, plugin.id));
   }
+  // Every simulated tracker shares the scene view's one source: two would overwrite each other's markers.
+  if (trackers.length > 1) problems.push(`Scene view: one tracker at a time (${trackers.join(', ')})`);
   return problems;
 }

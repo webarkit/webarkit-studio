@@ -10,6 +10,7 @@ export const makeArView = (mount: FrameMount): NodeFactory => (params, ctx) => {
   let scene: SceneValue | null = null;
   let arFrame: ArFrame | null = null;
   let wrapper: HTMLDivElement | null = null;
+  let badge: HTMLDivElement | null = null;
   let fpsLabel: HTMLDivElement | null = null;
   let fpsFrames = 0;
   let fpsTime = 0;
@@ -27,7 +28,7 @@ export const makeArView = (mount: FrameMount): NodeFactory => (params, ctx) => {
       arFrame = mount(ctx.stage, video, renderer.canvas, (w, h) => renderer.setSize(w, h), () => cappedPixelRatio(window.devicePixelRatio, sizedCap));
       wrapper = arFrame.wrapper;
 
-      const badge = document.createElement('div');
+      badge = document.createElement('div');
       badge.className = 'ar-view-badge'; // kept clear of by ui.* panels
       badge.style.cssText = 'position:absolute;top:6px;right:8px;font:11px monospace;color:#fff;opacity:.7;text-shadow:0 0 2px #000';
       badge.textContent = renderer.kind;
@@ -66,6 +67,9 @@ export const makeArView = (mount: FrameMount): NodeFactory => (params, ctx) => {
     },
 
     dispose() {
+      // A box shared with three.renderScript outlives this node: leave it clean.
+      badge?.remove();
+      fpsLabel?.remove();
       arFrame?.remove();
     },
   };

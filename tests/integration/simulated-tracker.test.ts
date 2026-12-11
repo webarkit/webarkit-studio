@@ -60,7 +60,7 @@ describe.skipIf(!haveAssets)('the simulated jsartoolkitNFT controller', () => {
     session.markers.forEach((real, i) => {
       const info = out.markers[i].info;
       expect(info.name).toBe(datasets[i].name);
-      for (const key of ['width', 'height', 'dpi', 'widthMM', 'heightMM'] as const) expect(info[key]).toBe(real[key]);
+      for (const key of ['id', 'width', 'height', 'dpi', 'widthMM', 'heightMM'] as const) expect(info[key]).toBe(real[key]);
     });
   });
 
@@ -73,11 +73,11 @@ describe.skipIf(!haveAssets)('the simulated jsartoolkitNFT controller', () => {
     const node = simulatedController({}, ctx, createSceneView());
     const inputs = { dataset: datasets, ...(planes ? { settings: settingsOf(planes) } : {}) };
     const init = (await node.init!(inputs as never)) as { projection: number[] };
-    expect(init.projection[10]).toBeCloseTo(session.projection[10], 9);
-    expect(init.projection[14]).toBeCloseTo(session.projection[14], 9);
+    for (const i of [10, 11, 14, 15]) expect(init.projection[i]).toBeCloseTo(session.projection[i], 9);
     const out = node.update!(inputs as never, { time: 0, delta: 0 } as never) as unknown as { projection: number[] };
-    expect(out.projection[10]).toBeCloseTo(session.projection[10], 9);
-    expect(out.projection[14]).toBeCloseTo(session.projection[14], 9);
+    for (const i of [10, 11, 14, 15]) expect(out.projection[i]).toBeCloseTo(session.projection[i], 9);
+    expect(out.projection[11]).toBe(session.projection[11]);
+    expect(out.projection[15]).toBe(session.projection[15]);
   });
 
   it('is what the scene-mode registry gives for the controller', async () => {

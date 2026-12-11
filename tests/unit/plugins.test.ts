@@ -156,6 +156,11 @@ describe('simulatedTrackers (#217)', () => {
     expect(problemsOf(p)).toContainEqual('simulated tracker for "acme.tracker" is not a function');
   });
 
+  it.each([['a string', 'x'], ['an array', []], ['a number', 3], ['null', null]])('refuses %s with one problem and no per-key ones', (_label, value) => {
+    const problems = problemsOf(plugin({ simulatedTrackers: value as never }));
+    expect(problems.filter((p) => p.includes('simulated'))).toEqual(['simulatedTrackers must be an object']);
+  });
+
   it('sees an own "__proto__" key', () => {
     const simulatedTrackers = JSON.parse('{"__proto__": 1}') as never;
     expect(problemsOf(plugin({ simulatedTrackers }))).toContainEqual('simulated tracker "__proto__" has no node definition');

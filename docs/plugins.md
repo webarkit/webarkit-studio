@@ -274,6 +274,10 @@ const simulatedAcmeTracker: SimulatedTrackerFactory = (params, ctx, view) => ({
 - It creates no worker and asks for no camera.
 - A plugin node that has an input whose socket type is `video` (as declared in its definition) and no simulated
   tracker is refused by name in scene view.
+- The scene view runs one simulated tracker at a time: a graph with two nodes that have one is refused.
+- It applies no lost timer, no filter and none of the real tracker's other settings: only what the view gives
+  (the settings' near and far planes). The simulated jsartoolkitNFT tracker fires lost on the frame the Found
+  switch or the chosen marker changes, and ignores its `filter` input and the AR2 settings.
 - The player and the exports never use it: it is the studio's scene view only.
 
 ## Imports

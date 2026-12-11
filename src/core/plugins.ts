@@ -148,7 +148,10 @@ export function validatePlugin(plugin: PluginManifest, env: { installed: readonl
     if (!types.has(type)) problems.push(`factory "${type}" has no node definition`);
   }
   // Scene view (#217): a simulated tracker stands in for one of the plugin's own controller nodes.
-  const simulated = plugin.simulatedTrackers ?? {};
+  const given: unknown = plugin.simulatedTrackers;
+  const plain = given === undefined || (typeof given === 'object' && given !== null && !Array.isArray(given));
+  if (!plain) problems.push('simulatedTrackers must be an object');
+  const simulated = plain ? ((given ?? {}) as Record<string, unknown>) : {};
   for (const type of Object.keys(simulated)) {
     if (!types.has(type)) problems.push(`simulated tracker "${type}" has no node definition`);
     else if (typeof Object.getOwnPropertyDescriptor(simulated, type)?.value !== 'function') problems.push(`simulated tracker for "${type}" is not a function`);
