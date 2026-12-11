@@ -106,8 +106,8 @@ export interface StudioPlugin {
   codeEmitters?: CodeEmitters;
   /**
    * Scene view (#217): a simulated tracker per controller node type of the plugin. In the studio's scene view, a node
-   * of the plugin that has an input whose socket type is `video` is replaced by its simulated tracker, and refused by
-   * name when it has none.
+   * of the plugin that has a required input whose socket type is `video` is replaced by its simulated tracker, and
+   * refused by name when it has none.
    */
   simulatedTrackers?: Record<string, SimulatedTrackerFactory>;
 }

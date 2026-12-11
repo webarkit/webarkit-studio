@@ -101,6 +101,40 @@ describe('sceneModeRegistry', () => {
   });
 });
 
+describe('a simulated tracker entry that is an accessor (#217)', () => {
+  it('sceneModeRegistry never calls the getter, and keeps the base factory', () => {
+    const getter = vi.fn(() => simulated);
+    const simulatedTrackers = {} as Record<string, never>;
+    Object.defineProperty(simulatedTrackers, 'acme.helper', { get: getter, enumerable: true, configurable: true });
+    const plugin: StudioPlugin = { ...acme, simulatedTrackers };
+    const base: Record<string, NodeFactory> = { ...NODE_REGISTRY, ...acme.factories };
+    const registry = sceneModeRegistry(base, [plugin], createSceneView());
+    expect(getter).not.toHaveBeenCalled();
+    expect(registry['acme.helper']).toBe(base['acme.helper']);
+  });
+
+  it('sceneModeProblems does not count it as a simulated tracker, and does not call it', () => {
+    const getter = vi.fn(() => simulated);
+    const simulatedTrackers = {} as Record<string, never>;
+    Object.defineProperty(simulatedTrackers, 'acme.other', { get: getter, enumerable: true, configurable: true });
+    const plugin: StudioPlugin = { ...acme, simulatedTrackers };
+    const d: GraphDocument = { format: GRAPH_FORMAT, version: GRAPH_VERSION, nodes: [{ id: 'x', type: 'acme.other', params: {} }], edges: [] };
+    expect(sceneModeProblems(d, [plugin], CATALOG)).toEqual([sceneModeRefusal('x', 'acme.other', 'acme')]);
+    expect(getter).not.toHaveBeenCalled();
+  });
+});
+
+describe('an optional video input (#217)', () => {
+  const soft = def('acme.soft', { video: { type: 'video', label: 'Video', optional: true } });
+  const plugin: StudioPlugin = { ...acme, nodes: [soft], factories: { 'acme.soft': () => ({}) }, simulatedTrackers: undefined };
+  it('is not refused, and the base factory stays', () => {
+    const d: GraphDocument = { format: GRAPH_FORMAT, version: GRAPH_VERSION, nodes: [{ id: 's', type: 'acme.soft', params: {} }], edges: [] };
+    expect(sceneModeProblems(d, [plugin], { ...CATALOG, 'acme.soft': soft })).toEqual([]);
+    const base: Record<string, NodeFactory> = { ...NODE_REGISTRY, ...plugin.factories };
+    expect(sceneModeRegistry(base, [plugin], createSceneView())['acme.soft']).toBe(base['acme.soft']);
+  });
+});
+
 describe('no camera in scene mode', () => {
   const had = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
   afterEach(() => {
@@ -344,6 +378,25 @@ describe('the scene view', () => {
     view.setMarkers([pinball]);
     const a = view.read(Number.NaN, Number.NaN);
     expect(view.read(Number.NaN, Number.NaN).projection).toBe(a.projection);
+  });
+
+  it('orbit() returns a copy: editing it changes nothing until setOrbit', () => {
+    const changes = vi.fn();
+    const view = createSceneView({ onChange: changes });
+    view.setMarkers([pinball]);
+    const before = view.read(near, far).pose;
+    changes.mockClear();
+    const o = view.orbit()!;
+    o.yaw += 30;
+    o.target[0] += 5;
+    expect(view.read(near, far).pose).toBe(before);
+    expect(view.orbit()!.yaw).not.toBe(o.yaw);
+    expect(changes).not.toHaveBeenCalled();
+    view.setOrbit(o);
+    expect(changes).toHaveBeenCalledTimes(1);
+    const after = view.read(near, far).pose;
+    expect(after).not.toBe(before);
+    expect(after).not.toEqual(before);
   });
 
   it('chooses another marker and recentres on it, and the Found switch drives found', () => {

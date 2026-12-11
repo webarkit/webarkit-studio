@@ -79,7 +79,7 @@ export function createSceneView(options: { onChange?: () => void } = {}): SceneV
     markers: () => markers,
     chosen: () => chosen,
     found: () => found,
-    orbit: () => orbit,
+    orbit: () => (orbit ? copyOrbit(orbit) : null),
     isDefaultOrbit() {
       if (!orbit || !markers.length) return true;
       return sameOrbit(orbit, defaultFor(markers[chosen]));
@@ -157,11 +157,20 @@ export function createSceneView(options: { onChange?: () => void } = {}): SceneV
   };
 }
 
+type SimulatedFactory = NonNullable<StudioPlugin['simulatedTrackers']>[string];
+
 /** The refusal of a node that needs a tracker the plugin has no simulated one for. */
 export const sceneModeRefusal = (id: string, type: string, pluginId: string) => `Scene view: ${id} (${type}, plugin ${pluginId}) has no simulated tracker`;
 
-// A plugin's definition has no script header, so the raw one is its effective one.
-const takesVideo = (def: NodeDefinition | undefined) => !!def && Object.values(def.inputs ?? {}).some((p) => p.type === 'video');
+// A plugin's definition has no script header, so the raw one is its effective one. Only a required `video` input
+// counts: an optional one runs without a camera.
+const takesVideo = (def: NodeDefinition | undefined) => !!def && Object.values(def.inputs ?? {}).some((p) => p.type === 'video' && !p.optional);
+
+/** A plugin's simulated tracker for `type`: an own data property that is a function. An accessor is never called. */
+const simulatedFor = (simulated: Record<string, unknown>, type: string): ((...args: never[]) => unknown) | undefined => {
+  const value = Object.getOwnPropertyDescriptor(simulated, type)?.value;
+  return typeof value === 'function' ? (value as (...args: never[]) => unknown) : undefined;
+};
 
 /**
  * The factories scene mode runs: `base` with the sources stood in for by stubs, AR View and three.renderScript on the
@@ -183,8 +192,8 @@ export function sceneModeRegistry(base: Record<string, NodeFactory>, plugins: It
   for (const plugin of plugins) {
     const simulated = plugin.simulatedTrackers ?? {};
     for (const def of plugin.nodes) {
-      if (Object.hasOwn(simulated, def.type)) {
-        const factory = simulated[def.type];
+      const factory = simulatedFor(simulated, def.type) as SimulatedFactory | undefined;
+      if (factory) {
         put(def.type, (params, ctx) => factory(params, ctx, view));
       } else if (takesVideo(def)) {
         put(def.type, (_params, ctx) => ({
@@ -199,7 +208,7 @@ export function sceneModeRegistry(base: Record<string, NodeFactory>, plugins: It
 }
 
 /**
- * The nodes scene mode cannot run, as messages: a plugin node with a `video` input and no simulated tracker. The
+ * The nodes scene mode cannot run, as messages: a plugin node with a required `video` input and no simulated tracker. The
  * document is read flat (a macro's inner nodes are named `<macro node>/<inner node>`), through each node's effective
  * definition. Core nodes are never refused here.
  */
@@ -211,7 +220,7 @@ export function sceneModeProblems(doc: GraphDocument, plugins: Iterable<StudioPl
   for (const node of flattenGraph(doc).doc.nodes) {
     const plugin = owners.get(node.type);
     if (!plugin) continue;
-    if (Object.hasOwn(plugin.simulatedTrackers ?? {}, node.type)) trackers.push(node.id);
+    if (simulatedFor(plugin.simulatedTrackers ?? {}, node.type)) trackers.push(node.id);
     else if (takesVideo(effectiveDefinition(node, catalog))) problems.push(sceneModeRefusal(node.id, node.type, plugin.id));
   }
   // Every simulated tracker shares the scene view's one source: two would overwrite each other's markers.
