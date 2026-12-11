@@ -32,7 +32,7 @@ function fset3Bytes(widthPx: number, heightPx: number, dpi: number | null): Uint
 }
 /** A .fset with no scale. */
 const FSET_BYTES = new Uint8Array(4);
-const dataFor = (path: string) => (path.endsWith('.fset3') ? fset3Bytes(dims.widthPx, dims.heightPx, dims.dpi) : FSET_BYTES);
+const dataFor = (path: string) => (/\.fset3(?:[?#]|$)/.test(path) ? fset3Bytes(dims.widthPx, dims.heightPx, dims.dpi) : FSET_BYTES);
 
 let dims: { widthPx: number; heightPx: number; dpi: number | null };
 const setMarker = (m: { widthPx: number; heightPx: number; dpi: number | null }) => {
@@ -196,14 +196,35 @@ describe('simulatedController', () => {
     const { view } = fakeView();
     const node = simulatedController({}, fakeCtx({ virtualFiles }).ctx, view);
     await node.init!({ dataset: [{ url, name: 'up' }] } as never);
-    expect(fetchMock.mock.calls.map((c) => String(c[0])).sort()).toEqual(['blob:one.fset3', 'blob:two.fset']);
+    expect(fetchMock.mock.calls.map((c) => String(c[0])).sort()).toEqual(['blob:one.fset3']);
   });
 
   it('fetches a plain dataset beside its prefix', async () => {
     const { view } = fakeView();
     const node = simulatedController({}, fakeCtx().ctx, view);
     await node.init!({ dataset: datasets('pinball') } as never);
-    expect(fetchMock.mock.calls.map((c) => String(c[0])).sort()).toEqual(['http://localhost/data/pinball.fset', 'http://localhost/data/pinball.fset3']);
+    expect(fetchMock.mock.calls.map((c) => String(c[0])).sort()).toEqual([
+      'http://localhost/data/pinball.fset',
+      'http://localhost/data/pinball.fset3',
+      'http://localhost/data/pinball.iset',
+    ]);
+  });
+
+  it('puts the extension before the query and the fragment, as the library does', async () => {
+    const url = 'https://example.test/data/pinball?v=2#x';
+    const node = simulatedController({}, fakeCtx().ctx, fakeView().view);
+    await node.init!({ dataset: [{ url, name: 'p' }] } as never);
+    const requested = fetchMock.mock.calls.map((c) => String(c[0])).sort();
+    expect(requested).toContain('https://example.test/data/pinball.fset3?v=2#x');
+    expect(requested).toContain('https://example.test/data/pinball.fset?v=2#x');
+    expect(requested.some((u) => u.includes('?v=2.') || u.includes('#x.'))).toBe(false);
+  });
+
+  it('puts the extension before the query on the .zft probe too', async () => {
+    fetchMock.mockImplementation(async (u: unknown) => (String(u).includes('.zft') ? ok(String(u)) : { ok: false, status: 404 }));
+    const node = simulatedController({}, fakeCtx().ctx, fakeView().view);
+    await expect(node.init!({ dataset: [{ url: 'https://example.test/d/z?v=2', name: 'z' }] } as never)).rejects.toThrow('.zft dataset is not supported');
+    expect(fetchMock.mock.calls.map((c) => String(c[0]))).toContain('https://example.test/d/z.zft?v=2');
   });
 
   it('rejects, naming the dataset and the file, and logs a line, when a fetch fails', async () => {
@@ -263,6 +284,57 @@ describe('simulatedController', () => {
     expect(log).toHaveBeenCalledWith(`✗ c1: ${message}`);
   });
 
+  describe('a dataset that AR could not load', () => {
+    const missing = (ext: string) => `: no .${ext} file (AR needs its .iset, .fset and .fset3)`;
+
+    it.each(['iset', 'fset'])('refuses an uploaded dataset with no .%s, naming it', async (ext) => {
+      const url = `${VIRTUAL_ASSET_ORIGIN}/abc/m`;
+      const virtualFiles: Record<string, string> = { [`${url}.fset3`]: 'blob:a', [`${url}.fset`]: 'blob:b', [`${url}.iset`]: 'blob:c' };
+      delete virtualFiles[`${url}.${ext}`];
+      const { ctx, log } = fakeCtx({ virtualFiles });
+      const node = simulatedController({}, ctx, fakeView().view);
+      await expect(node.init!({ dataset: [{ url, name: 'm' }] } as never)).rejects.toThrow(`${url}${missing(ext)}`);
+      expect(log).toHaveBeenCalledWith(`✗ c1: ${url}${missing(ext)}`);
+    });
+
+    it.each(['iset', 'fset'])('refuses a remote dataset with no .%s, naming it', async (ext) => {
+      fetchMock.mockImplementation(async (u: unknown) => (String(u).endsWith(`.${ext}`) ? { ok: false, status: 404 } : ok(String(u))));
+      const { view, setMarkers } = fakeView();
+      const { ctx, log } = fakeCtx();
+      const node = simulatedController({}, ctx, view);
+      await expect(node.init!({ dataset: datasets('half') } as never)).rejects.toThrow(`http://localhost/data/half${missing(ext)}`);
+      expect(log).toHaveBeenCalledWith(`✗ c1: http://localhost/data/half${missing(ext)}`);
+      expect(setMarkers).not.toHaveBeenCalled();
+    });
+
+    it('treats a rejected presence request as missing', async () => {
+      fetchMock.mockImplementation(async (u: unknown) => {
+        if (String(u).endsWith('.iset')) throw new Error('offline');
+        return ok(String(u));
+      });
+      const node = simulatedController({}, fakeCtx().ctx, fakeView().view);
+      await expect(node.init!({ dataset: datasets('half') } as never)).rejects.toThrow(`half${missing('iset')}`);
+    });
+
+    it('cancels the body of a presence request once the status is known, and reads no body from it', async () => {
+      const cancel = vi.fn(async () => {});
+      const arrayBuffer = vi.fn();
+      fetchMock.mockImplementation(async (u: unknown) =>
+        /\.(fset|iset)$/.test(String(u)) ? { ok: true, status: 200, body: { cancel }, arrayBuffer } : ok(String(u)),
+      );
+      const node = simulatedController({}, fakeCtx().ctx, fakeView().view);
+      await node.init!({ dataset: datasets('full') } as never);
+      expect(cancel).toHaveBeenCalledTimes(2);
+      expect(arrayBuffer).not.toHaveBeenCalled();
+    });
+
+    it('keeps the .zft message when the .fset3 is missing and a .zft exists', async () => {
+      fetchMock.mockImplementation(async (u: unknown) => (String(u).endsWith('.zft') ? ok(String(u)) : { ok: false, status: 404 }));
+      const node = simulatedController({}, fakeCtx().ctx, fakeView().view);
+      await expect(node.init!({ dataset: datasets('zipped') } as never)).rejects.toThrow('a .zft dataset is not supported');
+    });
+  });
+
   it('keeps the plain error when there is no .zft either', async () => {
     fetchMock.mockImplementation(async () => ({ ok: false, status: 404 }));
     const node = simulatedController({}, fakeCtx().ctx, fakeView().view);
@@ -296,6 +368,56 @@ describe('simulatedController', () => {
     expect(report).not.toHaveBeenCalled();
   });
 
+  it('aborts the requests and starts no probe when disposed during the fetch; an abort is not a dataset error', async () => {
+    const signals: AbortSignal[] = [];
+    const urls: string[] = [];
+    // A fetch that never answers, and rejects as the real one does when its signal aborts.
+    fetchMock.mockImplementation(
+      (u: unknown, init?: { signal?: AbortSignal }) =>
+        new Promise((_resolve, reject) => {
+          urls.push(String(u));
+          const signal = init?.signal;
+          if (!signal) return;
+          signals.push(signal);
+          signal.addEventListener('abort', () => reject(new DOMException('The operation was aborted.', 'AbortError')));
+        }),
+    );
+    const { view, setMarkers } = fakeView();
+    const { ctx, log, report } = fakeCtx();
+    const node = simulatedController({}, ctx, view);
+    const init = node.init!({ dataset: datasets('a') } as never);
+    await Promise.resolve();
+    expect(signals.length).toBeGreaterThan(0);
+    expect(signals.every((s) => !s.aborted)).toBe(true);
+    node.dispose!();
+    expect(signals.every((s) => s.aborted)).toBe(true);
+    expect(await init).toEqual({});
+    expect(log.mock.calls.filter((c) => String(c[0]).includes('✗'))).toEqual([]);
+    expect(setMarkers).not.toHaveBeenCalled();
+    expect(report).not.toHaveBeenCalled();
+    expect(urls.some((u) => u.endsWith('.zft'))).toBe(false);
+    // Every request had the signal.
+    expect(signals).toHaveLength(urls.length);
+  });
+
+  it('treats an abort that surfaces while the body is read as a stopped run too', async () => {
+    const rejects: Array<() => void> = [];
+    fetchMock.mockImplementation(async () => ({
+      ok: true,
+      status: 200,
+      body: { cancel: async () => {} },
+      arrayBuffer: () => new Promise((_r, reject) => rejects.push(() => reject(new DOMException('aborted', 'AbortError')))),
+    }));
+    const { ctx, log } = fakeCtx();
+    const node = simulatedController({}, ctx, fakeView().view);
+    const init = node.init!({ dataset: datasets('a') } as never);
+    await new Promise((r) => setTimeout(r, 0));
+    node.dispose!();
+    rejects.forEach((r) => r());
+    expect(await init).toEqual({});
+    expect(log.mock.calls.filter((c) => String(c[0]).includes('✗'))).toEqual([]);
+  });
+
   it('reads the facade planes by default, the settings planes when given, and a live change', async () => {
     const { view, read } = fakeView();
     const node = simulatedController({}, fakeCtx().ctx, view);
@@ -310,6 +432,75 @@ describe('simulatedController', () => {
     const n2 = simulatedController({}, fakeCtx().ctx, v2.view);
     await n2.init!({ dataset: datasets('a'), settings: { near: 10, far: 10000 } } as never);
     expect(v2.read).toHaveBeenLastCalledWith(10, 10000);
+  });
+
+  describe('invalid planes', () => {
+    /** A view whose projection is a new array for each near / far pair, as the real one is. */
+    function planeView() {
+      const f = fakeView();
+      const cache = new Map<string, number[]>();
+      f.read.mockImplementation((near: number, far: number) => {
+        const key = `${near}/${far}`;
+        if (!cache.has(key)) cache.set(key, [near, far, ...PROJ]);
+        return { ...f.state.frame, projection: cache.get(key)! };
+      });
+      return f;
+    }
+    const REJECTED = 'near 500 / far 200 ignored (near must be above 0 and below far): keeping near 5 / far 50';
+
+    it('keeps the last valid pair, the same projection, and reports the rejected pair once', async () => {
+      const { view, read } = planeView();
+      const { ctx, report, log } = fakeCtx();
+      const node = simulatedController({}, ctx, view);
+      const first = (await node.init!({ dataset: datasets('a'), settings: { near: 5, far: 50 } } as never)) as Out;
+      expect(read).toHaveBeenLastCalledWith(5, 50);
+      const bad = { near: 500, far: 200 };
+      const a = node.update!({ settings: bad } as never, FRAME) as Out;
+      expect(read).toHaveBeenLastCalledWith(5, 50);
+      expect(a.projection).toBe(first.projection);
+      node.update!({ settings: bad } as never, FRAME);
+      expect(report).toHaveBeenCalledTimes(1);
+      expect(report).toHaveBeenCalledWith(REJECTED);
+      expect(log.mock.calls.filter((c) => String(c[0]).includes('ignored'))).toHaveLength(1);
+    });
+
+    it.each([
+      ['near above far', { near: 500, far: 200 }],
+      ['near equal to far', { near: 10, far: 10 }],
+      ['near zero', { near: 0, far: 100 }],
+      ['near negative', { near: -1, far: 100 }],
+      ['near not finite', { near: Number.NaN, far: 100 }],
+      ['far not finite', { near: 1, far: Number.POSITIVE_INFINITY }],
+    ])('rejects %s', async (_name, pair) => {
+      const { view, read } = planeView();
+      const { ctx, report } = fakeCtx();
+      const node = simulatedController({}, ctx, view);
+      await node.init!({ dataset: datasets('a') } as never);
+      node.update!({ settings: pair } as never, FRAME);
+      expect(read).toHaveBeenLastCalledWith(0.1, 1000);
+      expect(report).toHaveBeenCalledTimes(1);
+      expect(report.mock.calls[0][0]).toContain('ignored (near must be above 0 and below far): keeping near 0.1 / far 1000');
+    });
+
+    it('keeps the defaults, and reports, for an invalid pair in the settings at init', async () => {
+      const { view, read } = planeView();
+      const { ctx, report } = fakeCtx();
+      const node = simulatedController({}, ctx, view);
+      await node.init!({ dataset: datasets('a'), settings: { near: 500, far: 200 } } as never);
+      expect(read).toHaveBeenLastCalledWith(0.1, 1000);
+      expect(report).toHaveBeenCalledTimes(1);
+    });
+
+    it('applies a valid pair after an invalid one, with a new projection', async () => {
+      const { view, read } = planeView();
+      const node = simulatedController({}, fakeCtx().ctx, view);
+      const first = (await node.init!({ dataset: datasets('a') } as never)) as Out;
+      node.update!({ settings: { near: 500, far: 200 } } as never, FRAME);
+      const out = node.update!({ settings: { near: 2, far: 300 } } as never, FRAME) as Out;
+      expect(read).toHaveBeenLastCalledWith(2, 300);
+      expect(out.projection).not.toBe(first.projection);
+      expect(out.projection.slice(0, 2)).toEqual([2, 300]);
+    });
   });
 
   it('uses no camera and no worker', async () => {

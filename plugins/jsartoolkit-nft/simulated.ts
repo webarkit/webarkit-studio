@@ -20,7 +20,7 @@ import type {
 } from '@webarkit/studio-plugin-api';
 import type { ArtkNftDatasetValue, ArtkSettingsValue } from './types';
 import { fired, NOT_FIRED } from './nodes';
-import { checkTrackability } from './trackability';
+import { measureMarker } from './trackability';
 import { VIRTUAL_ASSET_ORIGIN } from './virtual-fetch';
 
 /** The facade's own planes, which apply with no Settings node (tests/unit/conformance/ar-projection.ts is NftSession's projection with `settings: null`). */
@@ -36,6 +36,16 @@ const MM_PER_INCH = 25.4;
  */
 const NO_CAMERA_MATRIX: number[] = [];
 
+/**
+ * A dataset prefix URL with `.ext` added to its path, the query and the fragment staying after it: the rule of the
+ * library's `Utils.withExtension` (`pinball?v=2` gives `pinball.zft?v=2`). Every remote request goes through it.
+ */
+function withExtension(url: string, ext: string): string {
+  const end = url.search(/[?#]/);
+  if (end < 0) return `${url}.${ext}`;
+  return `${url.substring(0, end)}.${ext}${url.substring(end)}`;
+}
+
 /** The virtual file at `key`, as an own key only (`constructor` and the like are not files). */
 const virtualFile = (ctx: RuntimeContext, key: string): string | undefined => {
   const files = ctx.virtualFiles;
@@ -43,24 +53,25 @@ const virtualFile = (ctx: RuntimeContext, key: string): string | undefined => {
 };
 
 /** Whether the dataset is a compressed .zft (the asset kind's alternative to its three files), which the scene view cannot read. */
-async function hasZft(ctx: RuntimeContext, url: string): Promise<boolean> {
+async function hasZft(ctx: RuntimeContext, url: string, signal: AbortSignal): Promise<boolean> {
   const file = `${url}.zft`;
   if (url.startsWith(`${VIRTUAL_ASSET_ORIGIN}/`)) return !!virtualFile(ctx, file);
+  if (signal.aborted) return false;
   try {
-    return (await fetch(new URL(file, ctx.baseUrl).href)).ok;
+    return (await fetch(new URL(withExtension(url, 'zft'), ctx.baseUrl).href, { signal })).ok;
   } catch {
     return false;
   }
 }
 
-/** A dataset file's bytes: an uploaded dataset's from its blob: URL, any other beside its prefix. */
-async function fetchBytes(ctx: RuntimeContext, url: string, extension: 'fset3' | 'fset'): Promise<Uint8Array> {
-  const file = `${url}.${extension}`;
-  const source = url.startsWith(`${VIRTUAL_ASSET_ORIGIN}/`) ? virtualFile(ctx, file) : new URL(file, ctx.baseUrl).href;
-  if (!source) throw new Error(`${url}: no ${extension} file`);
+/** The .fset3's bytes: an uploaded dataset's from its blob: URL, any other beside its prefix. */
+async function fetchFset3(ctx: RuntimeContext, url: string, signal: AbortSignal): Promise<Uint8Array> {
+  const file = `${url}.fset3`;
+  const source = url.startsWith(`${VIRTUAL_ASSET_ORIGIN}/`) ? virtualFile(ctx, file) : new URL(withExtension(url, 'fset3'), ctx.baseUrl).href;
+  if (!source) throw new Error(`${url}: no fset3 file`);
   let response: Response;
   try {
-    response = await fetch(source);
+    response = await fetch(source, { signal });
   } catch (err) {
     throw new Error(`${url}: could not load ${file}: ${(err as Error)?.message ?? err}`);
   }
@@ -68,8 +79,27 @@ async function fetchBytes(ctx: RuntimeContext, url: string, extension: 'fset3' |
   return new Uint8Array(await response.arrayBuffer());
 }
 
+/**
+ * Whether a dataset file exists, without reading it: an uploaded dataset's own key, or a request whose body is
+ * cancelled once the status is known (as the library does with its .zft probe). A failed request, an abort included,
+ * is "missing": the caller checks the run was not stopped.
+ */
+async function hasFile(ctx: RuntimeContext, url: string, extension: 'fset' | 'iset', signal: AbortSignal): Promise<boolean> {
+  if (url.startsWith(`${VIRTUAL_ASSET_ORIGIN}/`)) return !!virtualFile(ctx, `${url}.${extension}`);
+  if (signal.aborted) return false;
+  try {
+    const res = await fetch(new URL(withExtension(url, extension), ctx.baseUrl).href, { signal });
+    res.body?.cancel().catch(() => {});
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
 export const simulatedController: SimulatedTrackerFactory = (_params, ctx, view: SceneViewSource) => {
   let disposed = false;
+  // Every dataset request carries its signal: dispose() aborts them, and an abort is a stopped run, not a dataset error.
+  const abort = new AbortController();
   let ready = false;
   let near = DEFAULT_NEAR;
   let far = DEFAULT_FAR;
@@ -94,8 +124,17 @@ export const simulatedController: SimulatedTrackerFactory = (_params, ctx, view:
   const planes = (settings: ArtkSettingsValue | undefined) => {
     if (!settings || settings === appliedSettings) return;
     appliedSettings = settings;
-    near = settings.near ?? DEFAULT_NEAR;
-    far = settings.far ?? DEFAULT_FAR;
+    const nextNear = settings.near ?? DEFAULT_NEAR;
+    const nextFar = settings.far ?? DEFAULT_FAR;
+    // A pair with near at or past far (the params' ranges allow it) gives a projection with no depth: keep the last valid one.
+    if (!(Number.isFinite(nextNear) && Number.isFinite(nextFar) && nextNear > 0 && nextFar > nextNear)) {
+      const message = `near ${nextNear} / far ${nextFar} ignored (near must be above 0 and below far): keeping near ${near} / far ${far}`;
+      ctx.report(message);
+      ctx.log(`${ctx.nodeId}: ${message}`);
+      return;
+    }
+    near = nextNear;
+    far = nextFar;
   };
 
   const readView = () => {
@@ -122,34 +161,42 @@ export const simulatedController: SimulatedTrackerFactory = (_params, ctx, view:
         throw err;
       }
 
-      let files: { fset3: Uint8Array; fset: Uint8Array }[];
+      let files: Uint8Array[];
       try {
         files = await Promise.all(
           datasets.map(async (d) => {
-            const fset3 = fetchBytes(ctx, d.url, 'fset3');
-            const fset = fetchBytes(ctx, d.url, 'fset');
-            fset.catch(() => {}); // reported by the await below, not as an unhandled rejection
+            const fset3 = fetchFset3(ctx, d.url, abort.signal);
+            fset3.catch(() => {}); // reported by the await below, not as an unhandled rejection
+            // AR loads the .iset, the .fset and the .fset3: a dataset missing one previews here and then fails there.
+            const fset = hasFile(ctx, d.url, 'fset', abort.signal);
+            const iset = hasFile(ctx, d.url, 'iset', abort.signal);
+            let bytes: Uint8Array;
             try {
-              return { fset3: await fset3, fset: await fset };
+              bytes = await fset3;
             } catch (err) {
               // No .fset3 where there is a .zft: say so, rather than that a file is missing.
-              if (await fset3.then(() => false, () => hasZft(ctx, d.url))) {
+              if (await hasZft(ctx, d.url, abort.signal)) {
                 throw new Error(`${d.url}: a .zft dataset is not supported in the scene view: use its .iset, .fset and .fset3`);
               }
               throw err;
             }
+            for (const [extension, present] of [['fset', fset], ['iset', iset]] as const) {
+              if (!(await present)) throw new Error(`${d.url}: no .${extension} file (AR needs its .iset, .fset and .fset3)`);
+            }
+            return bytes;
           }),
         );
       } catch (err) {
+        if (disposed) return {};
         logError(err);
         throw err;
       }
       if (disposed) return {};
 
-      const infos: MarkerInfoValue[] = files.map((dataset, index) => {
+      const infos: MarkerInfoValue[] = files.map((fset3, index) => {
         let marker;
         try {
-          marker = checkTrackability(dataset).marker;
+          marker = measureMarker(fset3);
         } catch (err) {
           const failure = new Error(`${datasets[index].url}: ${(err as Error)?.message ?? err}`);
           logError(failure);
@@ -234,6 +281,7 @@ export const simulatedController: SimulatedTrackerFactory = (_params, ctx, view:
 
     dispose() {
       disposed = true;
+      abort.abort();
     },
   };
 };
