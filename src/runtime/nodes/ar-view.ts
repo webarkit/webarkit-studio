@@ -3,9 +3,10 @@
  * the AR camera. The renderer (and its canvas) is reached through the scene.
  */
 import type { CameraValue, NodeFactory, SceneObjectValue, SceneValue, VideoValue } from '../types';
-import { cappedPixelRatio, mountArFrame, type ArFrame } from '../ar-frame';
+import { cappedPixelRatio, panelFrame, videoFrame, type ArFrame, type FrameMount } from '../ar-frame';
 
-export const arView: NodeFactory = (params, ctx) => {
+/** AR View on a frame: the video's (`arView`) or the scene view's panel (`panelArView`, #217). */
+export const makeArView = (mount: FrameMount): NodeFactory => (params, ctx) => {
   let scene: SceneValue | null = null;
   let arFrame: ArFrame | null = null;
   let wrapper: HTMLDivElement | null = null;
@@ -17,13 +18,13 @@ export const arView: NodeFactory = (params, ctx) => {
 
   return {
     init(inputs) {
-      const video = inputs.video as VideoValue;
+      const video = inputs.video as VideoValue | undefined;
       scene = inputs.scene as SceneValue;
       const renderer = scene.renderer;
 
       // The frame three.renderScript mounts too (#37), at devicePixelRatio capped by the renderer's maxPixelRatio (#137).
       sizedCap = renderer.maxPixelRatio;
-      arFrame = mountArFrame(ctx.stage, video, renderer.canvas, (w, h) => renderer.setSize(w, h), () => cappedPixelRatio(window.devicePixelRatio, sizedCap));
+      arFrame = mount(ctx.stage, video, renderer.canvas, (w, h) => renderer.setSize(w, h), () => cappedPixelRatio(window.devicePixelRatio, sizedCap));
       wrapper = arFrame.wrapper;
 
       const badge = document.createElement('div');
@@ -69,3 +70,6 @@ export const arView: NodeFactory = (params, ctx) => {
     },
   };
 };
+
+export const arView = makeArView(videoFrame);
+export const panelArView = makeArView(panelFrame);
