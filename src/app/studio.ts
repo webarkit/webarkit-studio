@@ -621,6 +621,8 @@ async function run(reason = 'run') {
   stopBtn.disabled = false;
   reloadBtn.disabled = false;
   const doc = studio.toDocument();
+  // The document's Scene view, read with it: a document loaded during the wait below has its own (#217).
+  const docView = sceneState.documentView();
   // Scripts run in this page: never one the user has not allowed (#35).
   if (!(await scriptsAllowed(doc, 'run'))) {
     if (id === runId) stop();
@@ -635,7 +637,7 @@ async function run(reason = 'run') {
   );
   try {
     // Scene view (#217): no camera, the plugins' simulated trackers, the orbit of the document's view.
-    const view = sceneState.runStarted();
+    const view = sceneState.runStarted(docView);
     let registry: ReturnType<typeof sceneModeRegistry> | undefined;
     if (view) {
       const problems = sceneModeProblems(doc, INSTALLED_PLUGINS.values(), NODE_CATALOG);

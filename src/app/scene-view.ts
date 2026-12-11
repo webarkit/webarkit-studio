@@ -45,6 +45,12 @@ function freshView(): SceneView {
 
 export const sceneState = {
   mode: (): ViewMode => mode,
+  /** Sets the mode; the bar redraws. Nothing else: a run going keeps its view until the studio restarts it. */
+  setMode(next: ViewMode): void {
+    if (next === mode) return;
+    mode = next;
+    notify();
+  },
   /** The view the next Scene run uses. */
   documentView: (): SceneView => documentView,
   /** Another document was loaded: its view starts fresh. The mode stays. */
@@ -52,9 +58,13 @@ export const sceneState = {
     documentView = freshView();
     notify();
   },
-  /** A run starts: in Scene mode it takes the document's view, which it returns; in AR mode, null. */
-  runStarted(): SceneView | null {
-    runView = mode === 'scene' ? documentView : null;
+  /**
+   * A run starts: in Scene mode it takes `view`, which it returns; in AR mode, null. `view` is the document's view
+   * read together with the document the run copied (run() waits between the two: a document loaded meanwhile has
+   * its own view, which the old graph must not take).
+   */
+  runStarted(view: SceneView): SceneView | null {
+    runView = mode === 'scene' ? view : null;
     notify();
     return runView;
   },
@@ -131,11 +141,7 @@ export function mountSceneView(els: SceneBarElements, onModeChange: (mode: ViewM
   };
   listeners.add(render);
 
-  const setMode = (next: ViewMode) => {
-    if (next === mode) return;
-    mode = next;
-    notify();
-  };
+  const setMode = sceneState.setMode;
   const pick = (radio: HTMLButtonElement) => {
     const next = radio.dataset.mode === 'scene' ? 'scene' : 'ar';
     if (next === mode) return;
