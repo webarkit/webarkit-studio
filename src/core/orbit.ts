@@ -47,12 +47,19 @@ const FALLBACK_LIMITS: OrbitLimits = { minDistance: 20, maxDistance: 5000 };
 const FALLBACK_SIZE = 100;
 const FALLBACK_FOV_Y = 45;
 
-/** Distance limits for the projection's planes: `max(2 * near, 20)` to `far / 2`; the fallback 20 to 5000 if unusable. */
+/**
+ * Distance limits for the projection's planes. For a valid pair (finite, `0 < near < far`): `max(2 * near, 20)` to
+ * `far / 2` when that range is not empty; when the planes are so tight that it is, the range inside the frustum from
+ * 10% to 90% of the way between them, so the camera never sits behind the far plane. The fallback 20 to 5000 is for
+ * an invalid pair only.
+ */
 export function orbitLimits(near: number, far: number): OrbitLimits {
+  if (!Number.isFinite(near) || !Number.isFinite(far) || near <= 0 || far <= near) return { ...FALLBACK_LIMITS };
   const minDistance = Math.max(2 * near, 20);
   const maxDistance = far / 2;
-  if (!Number.isFinite(minDistance) || !Number.isFinite(maxDistance) || maxDistance <= minDistance) return { ...FALLBACK_LIMITS };
-  return { minDistance, maxDistance };
+  if (Number.isFinite(minDistance) && Number.isFinite(maxDistance) && maxDistance > minDistance) return { minDistance, maxDistance };
+  const span = far - near;
+  return { minDistance: near + 0.1 * span, maxDistance: far - 0.1 * span };
 }
 
 /**

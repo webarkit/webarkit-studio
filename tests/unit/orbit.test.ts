@@ -70,9 +70,35 @@ describe('orbitLimits', () => {
     for (const [n, f] of [
       [NaN, 1000],
       [1, Infinity],
-      [10, 20],
+      [0, 1000],
+      [100, 10],
     ] as const)
       expect(orbitLimits(n, f)).toEqual({ minDistance: 20, maxDistance: 5000 });
+  });
+});
+
+describe('orbitLimits with tight planes (#217)', () => {
+  it('puts the limits inside the frustum when the preferred ones overlap', () => {
+    const l = orbitLimits(60, 100);
+    expect(l.minDistance).toBeCloseTo(64, 9);
+    expect(l.maxDistance).toBeCloseTo(96, 9);
+    const d = clampOrbit(defaultOrbit(pinball, 45), l).distance;
+    expect(d).toBeGreaterThan(60);
+    expect(d).toBeLessThan(100);
+  });
+
+  it('keeps the 20 to 5000 fallback for invalid planes only', () => {
+    for (const [n, f] of [
+      [NaN, 100],
+      [1, NaN],
+      [0, 100],
+      [-1, 100],
+      [100, 100],
+      [100, 60],
+      [1, Infinity],
+      [Infinity, Infinity],
+    ] as const)
+      expect(orbitLimits(n, f), `${n}, ${f}`).toEqual({ minDistance: 20, maxDistance: 5000 });
   });
 });
 
