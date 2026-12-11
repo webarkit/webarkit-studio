@@ -3,12 +3,14 @@
  * the AR camera. The renderer (and its canvas) is reached through the scene.
  */
 import type { CameraValue, NodeFactory, SceneObjectValue, SceneValue, VideoValue } from '../types';
-import { cappedPixelRatio, mountArFrame, type ArFrame } from '../ar-frame';
+import { cappedPixelRatio, panelFrame, videoFrame, type ArFrame, type FrameMount } from '../ar-frame';
 
-export const arView: NodeFactory = (params, ctx) => {
+/** AR View on a frame: the video's (`arView`) or the scene view's panel (`panelArView`, #217). */
+export const makeArView = (mount: FrameMount): NodeFactory => (params, ctx) => {
   let scene: SceneValue | null = null;
   let arFrame: ArFrame | null = null;
   let wrapper: HTMLDivElement | null = null;
+  let badge: HTMLDivElement | null = null;
   let fpsLabel: HTMLDivElement | null = null;
   let fpsFrames = 0;
   let fpsTime = 0;
@@ -17,16 +19,16 @@ export const arView: NodeFactory = (params, ctx) => {
 
   return {
     init(inputs) {
-      const video = inputs.video as VideoValue;
+      const video = inputs.video as VideoValue | undefined;
       scene = inputs.scene as SceneValue;
       const renderer = scene.renderer;
 
       // The frame three.renderScript mounts too (#37), at devicePixelRatio capped by the renderer's maxPixelRatio (#137).
       sizedCap = renderer.maxPixelRatio;
-      arFrame = mountArFrame(ctx.stage, video, renderer.canvas, (w, h) => renderer.setSize(w, h), () => cappedPixelRatio(window.devicePixelRatio, sizedCap));
+      arFrame = mount(ctx.stage, video, renderer.canvas, (w, h) => renderer.setSize(w, h), () => cappedPixelRatio(window.devicePixelRatio, sizedCap));
       wrapper = arFrame.wrapper;
 
-      const badge = document.createElement('div');
+      badge = document.createElement('div');
       badge.className = 'ar-view-badge'; // kept clear of by ui.* panels
       badge.style.cssText = 'position:absolute;top:6px;right:8px;font:11px monospace;color:#fff;opacity:.7;text-shadow:0 0 2px #000';
       badge.textContent = renderer.kind;
@@ -65,7 +67,13 @@ export const arView: NodeFactory = (params, ctx) => {
     },
 
     dispose() {
+      // A box shared with three.renderScript outlives this node: leave it clean.
+      badge?.remove();
+      fpsLabel?.remove();
       arFrame?.remove();
     },
   };
 };
+
+export const arView = makeArView(videoFrame);
+export const panelArView = makeArView(panelFrame);

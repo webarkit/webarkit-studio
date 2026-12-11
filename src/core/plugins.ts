@@ -23,6 +23,7 @@ export interface PluginManifest {
   apiVersion: number;
   nodes: NodeDefinition[];
   factories: Record<string, unknown>;
+  simulatedTrackers?: Record<string, unknown>;
   sockets?: Array<{ id: string; label: string; color: string }>;
   assetKinds?: readonly AssetKindDefinition[];
 }
@@ -97,8 +98,8 @@ function checkAssetKinds(kinds: readonly AssetKindDefinition[], problems: string
 /**
  * Throws PluginValidationError listing every problem: id (plain identifier,
  * not reserved, not loaded twice), version, API version, node and socket
- * prefixes, one factory per node, known socket types on every port, its asset
- * kinds, and known asset kinds on every param.
+ * prefixes, one factory per node, known socket types on every port, its simulated
+ * trackers (#217), its asset kinds, and known asset kinds on every param.
  * `installed`: ids of the plugins already loaded.
  */
 export function validatePlugin(plugin: PluginManifest, env: { installed: readonly string[] } = { installed: Object.keys(LOADED_PLUGINS) }): void {
@@ -145,6 +146,15 @@ export function validatePlugin(plugin: PluginManifest, env: { installed: readonl
   }
   for (const type of Object.keys(plugin.factories ?? {})) {
     if (!types.has(type)) problems.push(`factory "${type}" has no node definition`);
+  }
+  // Scene view (#217): a simulated tracker stands in for one of the plugin's own controller nodes.
+  const given: unknown = plugin.simulatedTrackers;
+  const plain = given === undefined || (typeof given === 'object' && given !== null && !Array.isArray(given));
+  if (!plain) problems.push('simulatedTrackers must be an object');
+  const simulated = plain ? ((given ?? {}) as Record<string, unknown>) : {};
+  for (const type of Object.getOwnPropertyNames(simulated)) {
+    if (!types.has(type)) problems.push(`simulated tracker "${type}" has no node definition`);
+    else if (typeof Object.getOwnPropertyDescriptor(simulated, type)?.value !== 'function') problems.push(`simulated tracker for "${type}" is not a function`);
   }
 
   const ownKinds = checkAssetKinds(plugin.assetKinds ?? [], problems);

@@ -21,6 +21,7 @@ const plugin: StudioPlugin = {
   apiVersion: 1,           // the plugin API version it was built for
   nodes: [/* NodeDefinition, type 'acme.*' */],
   factories: { 'acme.tracker': acmeTracker /* one per node */ },
+  simulatedTrackers: { 'acme.tracker': simulatedAcmeTracker }, // optional, see "Scene view"
   sockets: [{ id: 'acme.marker', label: 'Acme marker', color: '#ffb74d' }],
   assetKinds: [/* see "Asset kinds" */],
   exportFiles: [/* see below */],
@@ -39,6 +40,7 @@ and refuses it with the list of problems if:
 - `version` is not `x.y.z`, or `apiVersion` is not the studio's `PLUGIN_API_VERSION`;
 - a node type or socket id does not start with `<id>.`, or is defined twice;
 - a node has no factory, or a factory has no node;
+- a simulated tracker has no node definition, or is not a function (see "Scene view");
 - a port uses a socket type that is neither a core socket nor one of the plugin's;
 - an asset kind is invalid, or a param's `asset` is neither built in nor declared by the plugin (see
   "Asset kinds").
@@ -246,6 +248,38 @@ const fire = (previous: EventValue, data?: unknown): EventValue => ({ count: pre
 something happened in a worker. Consumers rely on this: an event stamped before their last look does not
 fire. Between firings, keep outputting the same object.
 
+## Scene view
+
+The studio's scene view (#217) runs a graph with no camera. An orbit camera moves around the chosen marker, and
+the marker's Found state is set by hand. A plugin's tracker controller needs a camera, so in the scene view it is
+replaced by a *simulated tracker* that the plugin provides in `simulatedTrackers`, one per controller node type
+(`@webarkit/studio-plugin-api` 1.12.0 adds it):
+
+```ts
+import type { SimulatedTrackerFactory } from '@webarkit/studio-plugin-api';
+
+const simulatedAcmeTracker: SimulatedTrackerFactory = (params, ctx, view) => ({
+  async init() { view.setMarkers([{ name: 'logo', widthMM: 80, heightMM: 80 }]); },
+  update() { const { pose, projection, marker, found } = view.read(near, far); /* ... */ },
+});
+```
+
+- It receives the controller's params and `ctx`, and a `SceneViewSource`: `setMarkers()` once the markers' sizes
+  are known (the studio lists them in its marker menu and frames the chosen one), and `read(near, far)` each
+  frame, which gives `pose` (marker space to camera space), `projection`, the chosen `marker` and `found`.
+  While nothing changes, `pose` and `projection` are the same array objects as the last read, so the tracker
+  can pass them on and output a new value only when they change.
+- It outputs what the real controller outputs, from those values, and fires its found and lost events when
+  `found` or `marker` changes. Its `video` input receives nothing.
+- It creates no worker and asks for no camera.
+- A plugin node that has a required input whose socket type is `video` (as declared in its definition, not
+  `optional`) and no simulated tracker is refused by name in scene view.
+- The scene view runs one simulated tracker at a time: a graph with two nodes that have one is refused.
+- It applies no lost timer, no filter and none of the real tracker's other settings: only what the view gives
+  (the settings' near and far planes). The simulated jsartoolkitNFT tracker fires lost on the frame the Found
+  switch or the chosen marker changes, and ignores its `filter` input and the AR2 settings.
+- The player and the exports never use it: it is the studio's scene view only.
+
 ## Imports
 
 Plugin code imports only:
@@ -271,10 +305,10 @@ It is **not published yet**, because the API is still gaining optional fields. A
 repository installs a tarball:
 
 ```bash
-# In this repository, after npm install: writes webarkit-studio-plugin-api-1.11.0.tgz into the plugin's folder.
+# In this repository, after npm install: writes webarkit-studio-plugin-api-1.12.0.tgz into the plugin's folder.
 npm pack -w @webarkit/studio-plugin-api --pack-destination ../my-plugin
 # In the plugin:
-npm install -D ./webarkit-studio-plugin-api-1.11.0.tgz
+npm install -D ./webarkit-studio-plugin-api-1.12.0.tgz
 ```
 
 `npm pack` generates the types first, so it needs scripts enabled: with `--ignore-scripts` it packs

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { CORE_NODES } from '../../src/nodes/catalog';
 import { PLUGIN_API_VERSION, PluginValidationError, RESERVED_NAMESPACES, compareVersions, validatePlugin } from '../../src/core/plugins';
 import type { PluginSocketType, StudioPlugin } from '../../src/plugin-api';
@@ -133,6 +133,54 @@ describe('validatePlugin', () => {
     expect(problemsOf(unknown)).toContainEqual(expect.stringMatching(/acme\.tracker: input "level" overrides "__proto__", which is not one of its params/));
     const onOutput = plugin({ nodes: [{ ...withParam, outputs: { ...node.outputs, level: { type: 'number', label: 'Level', overrides: ['gain'] } } }] });
     expect(problemsOf(onOutput)).toContainEqual(expect.stringMatching(/acme\.tracker: output "level" has overrides/));
+  });
+});
+
+describe('simulatedTrackers (#217)', () => {
+  it('accepts a plugin without the field', () => {
+    expect(problemsOf(plugin())).toEqual([]);
+  });
+
+  it('accepts an entry for one of its own node types', () => {
+    expect(problemsOf(plugin({ simulatedTrackers: { 'acme.tracker': () => ({}) } }))).toEqual([]);
+  });
+
+  it('refuses a key that is not one of its node types, naming it', () => {
+    const p = plugin({ simulatedTrackers: { 'acme.other': () => ({}) } });
+    expect(problemsOf(p)).toContainEqual('simulated tracker "acme.other" has no node definition');
+    expect(() => validatePlugin(p, { installed: [] })).toThrow(/acme\.other/);
+  });
+
+  it('refuses a value that is not a function, naming the type', () => {
+    const p = plugin({ simulatedTrackers: { 'acme.tracker': 42 as never } });
+    expect(problemsOf(p)).toContainEqual('simulated tracker for "acme.tracker" is not a function');
+  });
+
+  it.each([['a string', 'x'], ['an array', []], ['a number', 3], ['null', null]])('refuses %s with one problem and no per-key ones', (_label, value) => {
+    const problems = problemsOf(plugin({ simulatedTrackers: value as never }));
+    expect(problems.filter((p) => p.includes('simulated'))).toEqual(['simulatedTrackers must be an object']);
+  });
+
+  it('checks a non-enumerable entry too', () => {
+    const sim: Record<string, unknown> = {};
+    Object.defineProperty(sim, 'acme.tracker', { value: 42, enumerable: false });
+    expect(problemsOf(plugin({ simulatedTrackers: sim as never }))).toContainEqual('simulated tracker for "acme.tracker" is not a function');
+    const hidden: Record<string, unknown> = {};
+    Object.defineProperty(hidden, 'acme.nothing', { value: () => ({}), enumerable: false });
+    expect(problemsOf(plugin({ simulatedTrackers: hidden as never }))).toContainEqual('simulated tracker "acme.nothing" has no node definition');
+  });
+
+  it('refuses an accessor entry as not a function, without calling it', () => {
+    const spy = vi.fn(() => () => ({}));
+    const sim: Record<string, unknown> = {};
+    Object.defineProperty(sim, 'acme.tracker', { get: spy, enumerable: true });
+    expect(problemsOf(plugin({ simulatedTrackers: sim as never }))).toContainEqual('simulated tracker for "acme.tracker" is not a function');
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('sees an own "__proto__" key', () => {
+    const simulatedTrackers = JSON.parse('{"__proto__": 1}') as never;
+    expect(problemsOf(plugin({ simulatedTrackers }))).toContainEqual('simulated tracker "__proto__" has no node definition');
   });
 });
 

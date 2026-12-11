@@ -8,6 +8,7 @@
 import type { GraphNode, StudioPlugin } from '@webarkit/studio-plugin-api';
 import { ASSET_KINDS, NODES, SOCKETS } from './catalog';
 import { PLUGIN_ID } from './nft-session';
+import { simulatedController } from './simulated';
 import { artkCameraParams, artkController, artkNativeFilter, artkNftDataset, artkSettings } from './nodes';
 import { WORKER_DIR, workerFiles, type WorkerBuild } from './worker-files';
 import { CODE_EMITTERS } from './codegen';
@@ -46,6 +47,8 @@ const plugin: StudioPlugin = {
   crossOriginIsolation: (nodes) => builds(nodes).some((b) => b === 'td' || b === 'auto'),
   // Source code export (#64): the tracker's nodes as code calling the facade.
   codeEmitters: { three: CODE_EMITTERS },
+  // Scene view (#217): the controller without a camera or a worker.
+  simulatedTrackers: { 'jsartoolkitNFT.controller': simulatedController },
 };
 
 export default plugin;
