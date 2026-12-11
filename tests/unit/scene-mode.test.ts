@@ -476,3 +476,38 @@ describe('the scene view', () => {
     expect(onChange).toHaveBeenCalledTimes(6);
   });
 });
+
+describe('the scene view after Qodo on PR #229 (#217)', () => {
+  const pinball = { name: 'pinball', widthMM: (893 / 120) * 25.4, heightMM: (1117 / 120) * 25.4 };
+  const other = { name: 'kuva', widthMM: 200, heightMM: 100 };
+
+  it('choosing the marker already chosen keeps an adjusted orbit, and tells nobody', () => {
+    const onChange = vi.fn();
+    const view = createSceneView({ onChange });
+    view.setMarkers([pinball, other]);
+    view.setOrbit({ ...view.orbit()!, yaw: 40 });
+    onChange.mockClear();
+    view.chooseMarker(0);
+    expect(view.orbit()!.yaw).toBe(40);
+    expect(view.isDefaultOrbit()).toBe(false);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('a wider far plane that leaves the clamped default behind is told: Reset can be enabled with no gesture', () => {
+    const onChange = vi.fn();
+    const view = createSceneView({ onChange });
+    view.setMarkers([pinball]);
+    // A tight far plane clamps the default orbit: the clamped one is still the default.
+    view.read(0.1, 200);
+    expect(view.orbit()!.distance).toBe(100);
+    expect(view.isDefaultOrbit()).toBe(true);
+    onChange.mockClear();
+    view.read(0.1, 1000);
+    expect(view.isDefaultOrbit()).toBe(false);
+    expect(onChange).toHaveBeenCalledTimes(1);
+    // Never on every frame: the same planes again change nothing.
+    view.read(0.1, 1000);
+    view.read(0.1, 1000);
+    expect(onChange).toHaveBeenCalledTimes(1);
+  });
+});

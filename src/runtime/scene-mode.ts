@@ -77,15 +77,14 @@ export function createSceneView(options: { onChange?: () => void } = {}): SceneV
     return limits ? clampOrbit(state, limits) : state;
   };
 
+  const isDefaultOrbit = () => !orbit || !markers.length || sameOrbit(orbit, defaultFor(markers[chosen]));
+
   return {
     markers: () => markers,
     chosen: () => chosen,
     found: () => found,
     orbit: () => (orbit ? copyOrbit(orbit) : null),
-    isDefaultOrbit() {
-      if (!orbit || !markers.length) return true;
-      return sameOrbit(orbit, defaultFor(markers[chosen]));
-    },
+    isDefaultOrbit,
 
     setMarkers(next) {
       const before = markers[chosen];
@@ -119,6 +118,8 @@ export function createSceneView(options: { onChange?: () => void } = {}): SceneV
 
     chooseMarker(index) {
       if (!Number.isInteger(index) || index < 0 || index >= markers.length) return;
+      // The marker already chosen: the orbit the user adjusted stays.
+      if (index === chosen) return;
       chosen = index;
       orbit = defaultFor(markers[chosen]);
       changed();
@@ -133,10 +134,14 @@ export function createSceneView(options: { onChange?: () => void } = {}): SceneV
     },
 
     read(near, far): SceneViewFrame {
+      // New planes move the default (it is clamped with them): whether the orbit is the default can change with no
+      // setter, and the studio's Reset view reads it. Told only when it changes, never on every frame.
+      const wasDefault = isDefaultOrbit();
       limits = orbitLimits(near, far);
       const known = markers.length > 0;
       const state = clampOrbit(known && orbit ? orbit : defaultOrbit(known ? markers[chosen] : NO_MARKER, SCENE_VIEW_FOV_Y), limits);
       if (known) orbit = state;
+      if (isDefaultOrbit() !== wasDefault) changed();
       // The same arrays while nothing changed: a tracker passes them on and gives a new output only when they change.
       if (!poseCache || !sameOrbit(poseCache.state, state)) poseCache = { state, pose: orbitView(state) };
       if (!projectionCache || !Object.is(projectionCache.near, near) || !Object.is(projectionCache.far, far)) {
