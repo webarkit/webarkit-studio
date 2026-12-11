@@ -12,6 +12,11 @@ The project is in its prototype stage: versions follow SemVer, and 0.x releases 
   marker's rectangle and the box of an object as 1 px lines, the same on Three.js and Babylon.js. They show in the studio only,
   unless "Show in exported apps" is on. `helper` is a reserved namespace. The source code export writes them as a comment, and
   refuses one with that on: export a Standalone app for it. For plugin authors, a code emitter may now leave an output out: a port that takes several skips it (`@webarkit/studio-plugin-api` 1.11.0). A new demo, "Helpers", shows the marker outline, its axes and the bounds of a box.
+- Scene view (#217): an AR / Scene switch above the preview runs the graph with no camera and no printed marker, seen
+  from a camera that orbits the marker: drag or one finger orbits, the wheel or a pinch zooms. A marker menu picks the
+  marker, a Found switch fires its found and lost events by hand, and Reset view goes back to the first view. The frame is
+  4:3, as the AR view's camera frame. For plugin authors, `simulatedTrackers` gives a controller node a simulated tracker
+  for the scene view; a node with a required `video` input and none is refused there (`@webarkit/studio-plugin-api` 1.12.0).
 
 ## [0.4.2] - 2026-12-03
 
