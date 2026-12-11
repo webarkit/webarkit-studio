@@ -29,7 +29,7 @@ export const HELPER_DEFAULTS = {
   gridMaxLines: 401,
   outline: '#ff00ff',
   bounds: '#00ffff',
-  grid: '#202020',
+  grid: '#909090',
   axes: { x: '#ff0000', y: '#00ff00', z: '#0000ff' },
 } as const;
 

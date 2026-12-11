@@ -1714,7 +1714,7 @@ export const CORE_NODES: NodeDefinition[] = [
     params: {
       size: { kind: 'number', label: 'Size (mm)', default: 400, min: 1, max: 10000, step: 10, live: true },
       step: { kind: 'number', label: 'Step (mm)', default: 20, min: 0.1, max: 1000, step: 0.1, live: true },
-      color: { kind: 'color', label: 'Color', default: '#202020', live: true },
+      color: { kind: 'color', label: 'Color', default: '#909090', live: true },
       inExport: { kind: 'boolean', label: 'Show in exported apps', default: false, live: true },
     },
   },

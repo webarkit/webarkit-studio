@@ -1658,8 +1658,8 @@ test.describe('conformance: SceneHandle (the adapters as the studio drives them)
       ],
     },
     {
-      // The grid cases draw white, not HELPER_DEFAULTS.grid (#202020): a dark grey on a transparent canvas would still
-      // pass alpha rules, but `same` and `changed` read colour and need a colour well away from black.
+      // The grid cases draw white, not HELPER_DEFAULTS.grid: `same` and `changed` read colour, and white keeps each
+      // channel at its brightest, well away from black, whatever the default grey.
       name: 'helper lines, a grid of size 80 and step 20: five lines each way, 20 px apart (#216)',
       ops: [...HELPER_GROUP, ...linesOps('grid', gridSegments(80, 20).segments, '#ffffff')],
       regions: { line: [60, 83, 10, 1], gap: [66, 50, 16, 1] },

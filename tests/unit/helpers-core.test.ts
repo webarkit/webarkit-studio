@@ -7,6 +7,7 @@ import {
   normalizeLines,
   outlineSegments,
 } from '../../src/core/helpers';
+import { NODE_CATALOG } from '../../src/nodes/catalog';
 
 describe('axesSegments', () => {
   test('one segment per axis from the origin', () => {
@@ -169,5 +170,52 @@ describe('normalizeLines', () => {
     expect(a.segments).not.toBe(spec.segments);
     expect(a.segments[0]).not.toBe(spec.segments[0]);
     expect(a.segments[0][0]).not.toBe(spec.segments[0][0]);
+  });
+});
+
+// The scene view's background (`src/runtime/ar-frame.ts`) and white paper, behind a marker in AR.
+const SCENE_VIEW_BACKGROUND = '#3a3d42';
+const PAPER = '#ffffff';
+
+/** WCAG 2 relative luminance of a `#rrggbb` colour. */
+function luminance(hex: string): number {
+  const [r, g, b] = [1, 3, 5].map((i) => {
+    const c = parseInt(hex.slice(i, i + 2), 16) / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+/** WCAG 2 contrast ratio of two colours, 1 to 21. */
+function contrast(a: string, b: string): number {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+describe('the helpers\' default colours (#217)', () => {
+  test('the contrast function gives the WCAG values', () => {
+    expect(contrast('#000000', '#ffffff')).toBeCloseTo(21, 5);
+    expect(contrast('#777777', '#777777')).toBe(1);
+  });
+
+  test('the grid stands out at 3:1 or more on the scene view\'s background and on white paper', () => {
+    expect(contrast(HELPER_DEFAULTS.grid, SCENE_VIEW_BACKGROUND)).toBeGreaterThanOrEqual(3);
+    expect(contrast(HELPER_DEFAULTS.grid, PAPER)).toBeGreaterThanOrEqual(3);
+  });
+
+  test('the catalog\'s grid default is HELPER_DEFAULTS.grid', () => {
+    const grid = NODE_CATALOG['helper.grid'];
+    expect(grid.params?.color?.default).toBe(HELPER_DEFAULTS.grid);
+  });
+
+  // For the record: the other colours are kept. The axes keep the RGB convention, whatever their contrast (the blue
+  // Z axis is about 1.27 on the scene view's background), and are not params.
+  test('the other helpers keep their colours, and the blue Z axis stays low on the background', () => {
+    expect({ outline: HELPER_DEFAULTS.outline, bounds: HELPER_DEFAULTS.bounds, axes: HELPER_DEFAULTS.axes }).toEqual({
+      outline: '#ff00ff',
+      bounds: '#00ffff',
+      axes: { x: '#ff0000', y: '#00ff00', z: '#0000ff' },
+    });
+    expect(contrast(HELPER_DEFAULTS.axes.z, SCENE_VIEW_BACKGROUND)).toBeCloseTo(1.27, 2);
   });
 });
