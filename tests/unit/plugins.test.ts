@@ -136,6 +136,32 @@ describe('validatePlugin', () => {
   });
 });
 
+describe('simulatedTrackers (#217)', () => {
+  it('accepts a plugin without the field', () => {
+    expect(problemsOf(plugin())).toEqual([]);
+  });
+
+  it('accepts an entry for one of its own node types', () => {
+    expect(problemsOf(plugin({ simulatedTrackers: { 'acme.tracker': () => ({}) } }))).toEqual([]);
+  });
+
+  it('refuses a key that is not one of its node types, naming it', () => {
+    const p = plugin({ simulatedTrackers: { 'acme.other': () => ({}) } });
+    expect(problemsOf(p)).toContainEqual('simulated tracker "acme.other" has no node definition');
+    expect(() => validatePlugin(p, { installed: [] })).toThrow(/acme\.other/);
+  });
+
+  it('refuses a value that is not a function, naming the type', () => {
+    const p = plugin({ simulatedTrackers: { 'acme.tracker': 42 as never } });
+    expect(problemsOf(p)).toContainEqual('simulated tracker for "acme.tracker" is not a function');
+  });
+
+  it('sees an own "__proto__" key', () => {
+    const simulatedTrackers = JSON.parse('{"__proto__": 1}') as never;
+    expect(problemsOf(plugin({ simulatedTrackers }))).toContainEqual('simulated tracker "__proto__" has no node definition');
+  });
+});
+
 describe('compareVersions', () => {
   it('compares x.y.z numerically', () => {
     expect(compareVersions('0.10.0', '0.9.1')).toBeGreaterThan(0);

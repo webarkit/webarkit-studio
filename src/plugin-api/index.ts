@@ -17,7 +17,7 @@ import type { AssetKindDefinition } from '../core/assets';
 import type { GraphNode, ParamValue } from '../core/graph';
 import type { PluginSocketType } from '../core/sockets';
 import type { NodeDefinition } from '../nodes/catalog';
-import type { NodeFactory, PortValues } from '../runtime/types';
+import type { NodeFactory, PortValues, RuntimeContext, RuntimeNode } from '../runtime/types';
 import type { VIRTUAL_ASSET_ORIGIN } from '../runtime/assets';
 
 export type { AssetKindDefinition } from '../core/assets';
@@ -104,6 +104,53 @@ export interface StudioPlugin {
    * later target is added without changing this field. A node with no emitter for the target is refused.
    */
   codeEmitters?: CodeEmitters;
+  /**
+   * Scene view (#217): a simulated tracker per controller node type of the plugin. In the studio's scene view, a node
+   * of the plugin that has an input whose socket type is `video` is replaced by its simulated tracker, and refused by
+   * name when it has none.
+   */
+  simulatedTrackers?: Record<string, SimulatedTrackerFactory>;
+}
+
+/**
+ * Scene view (#217): a stand-in for one of the plugin's tracker controllers, for the studio's scene view, which runs
+ * a graph with no camera. The studio orbits a camera around the chosen marker; `view` turns it into what a tracker
+ * reports. The node it returns takes the controller's params and inputs (its `video` input receives nothing) and gives
+ * the controller's outputs, from `view.read()` each frame instead of from camera frames. The studio only: the player
+ * and the exports never use it.
+ */
+export type SimulatedTrackerFactory = (params: Record<string, ParamValue>, ctx: RuntimeContext, view: SceneViewSource) => RuntimeNode;
+
+/** What the studio's scene view gives a simulated tracker (#217). */
+export interface SceneViewSource {
+  /** The tracker's markers, in its own order, once it knows their sizes: the studio lists them in its marker menu and frames the chosen one. */
+  setMarkers(markers: readonly SceneViewMarker[]): void;
+  /**
+   * The current view, read each frame, with the tracker's near and far planes (mm). While nothing changes (the
+   * orbit, the view's aspect, the planes), `pose` and `projection` are the same array objects as the last read, so a
+   * tracker can pass them on and give a new output only when they change. Before `setMarkers()`, or with no
+   * markers, `found` is false and `marker` is 0.
+   */
+  read(near: number, far: number): SceneViewFrame;
+}
+
+/** A marker as the scene view knows it: its name and its size in millimetres (its origin is a corner, +X along the width, +Y along the height). */
+export interface SceneViewMarker {
+  name: string;
+  widthMM: number;
+  heightMM: number;
+}
+
+/** One frame of the scene view (#217). */
+export interface SceneViewFrame {
+  /** The orbit camera's view of the chosen marker: marker space (mm) to camera space, column-major. A tracker reports it as that marker's pose. */
+  pose: readonly number[];
+  /** A perspective projection for the view's aspect, with the planes given to `read()`: column-major, OpenGL clip space, the tracker convention (src/core/projection.ts). */
+  projection: readonly number[];
+  /** The index of the chosen marker, in the order given to `setMarkers()`. */
+  marker: number;
+  /** Whether the chosen marker is found (the studio's Found switch). A tracker fires its found and lost events when this or `marker` changes. */
+  found: boolean;
 }
 
 /** RGBA pixels, row by row (an ImageData without the DOM). */
