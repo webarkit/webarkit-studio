@@ -96,6 +96,11 @@ export function mountSceneView(els: SceneBarElements, onModeChange: (mode: ViewM
     }
     els.stage.classList.toggle('scene-mode', mode === 'scene');
     const view = sceneState.active();
+    // A control about to be hidden with the focus gives it to the checked radio, not to the page.
+    const focused = document.activeElement;
+    if (!view && focused && [els.marker, els.found, els.reset].some((el) => !el.hidden && el.contains(focused))) {
+      radios.find((r) => r.dataset.mode === mode)?.focus();
+    }
     els.marker.hidden = els.found.hidden = els.reset.hidden = !view;
     if (!view) {
       els.marker.open = false;
@@ -106,6 +111,8 @@ export function mountSceneView(els: SceneBarElements, onModeChange: (mode: ViewM
     // Rebuilt only for a new list: onChange fires on every move of an orbit.
     if (markers !== shownMarkers) {
       shownMarkers = markers;
+      // An item that had the focus is replaced: the focus goes to the summary, not to the page.
+      if (items.contains(document.activeElement)) summary.focus();
       items.replaceChildren(
         ...markers.map((m, index) => {
           const item = document.createElement('button');

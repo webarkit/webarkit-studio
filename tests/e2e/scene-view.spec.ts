@@ -39,7 +39,11 @@ function babylonCopy(demo: string) {
 }
 
 async function importGraph(page: Page, doc: { nodes: unknown[] }) {
+  // The node count alone is not proof: a copy can have as many nodes as the graph already shown. The studio counts
+  // the documents it has shown (body[data-loads]), so wait for this one.
+  const before = await page.evaluate(() => Number(document.body.dataset.loads ?? 0));
   await page.setInputFiles('#file-import', { name: 'graph.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(doc)) });
+  await expect.poll(() => page.evaluate(() => Number(document.body.dataset.loads ?? 0))).toBeGreaterThan(before);
   await expect(page.locator('.studio-node')).toHaveCount(doc.nodes.length);
 }
 
@@ -286,6 +290,8 @@ test('Reload keeps the orbit (#217)', async ({ page }) => {
   await page.click('#btn-reload');
   await expect(page.locator('#log')).toContainText('⟳ reload');
   await expect(page.locator('#log')).toContainText('✓ running', NEXT);
+  // Visible first: while hidden, the button keeps the state it had before the Reload.
+  await expect(page.locator('#scene-reset')).toBeVisible(NEXT);
   await expect(page.locator('#scene-reset')).toBeEnabled();
   await expect.poll(async () => sameBox(await magentaBox(page), before, 3), POLL).toBe(true);
 });

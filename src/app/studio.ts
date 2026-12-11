@@ -495,10 +495,13 @@ for (const menu of document.querySelectorAll<HTMLDetailsElement>('details.menu')
 }
 // A menu's list is fixed (#182), placed under its summary when it opens. It opens toward the right; one that would
 // leave the window opens toward the left (#179), aligned to the summary's right edge. Either way it keeps 4 px from
-// both edges of the window, even when the summary is cut by one (a toolbar scrolled sideways), and from the left one
-// first when it is wider than the window.
+// both edges of the window, even when the summary is cut by one (a bar scrolled sideways), and from the left one
+// first when it is wider than the window. A menu sits in the toolbar or in the Scene view's bar (#217): both
+// scroll.
 const toolbar = document.querySelector<HTMLElement>('.toolbar')!;
-/** The toolbar's scroll when each open menu was placed: a scroll since then moves the summary away from its list. */
+const menuBars = [toolbar, $('scene-bar')];
+const barOf = (menu: HTMLDetailsElement) => menuBars.find((bar) => bar.contains(menu)) ?? toolbar;
+/** Its bar's scroll when each open menu was placed: a scroll since then moves the summary away from its list. */
 const placedAt = new Map<HTMLDetailsElement, number>();
 for (const menu of document.querySelectorAll<HTMLDetailsElement>('details.menu')) {
   menu.addEventListener('toggle', () => {
@@ -515,15 +518,17 @@ for (const menu of document.querySelectorAll<HTMLDetailsElement>('details.menu')
     const far = window.innerWidth - width - 4; // the most either side may be from its edge, for 4 px on the other
     if (end) items.style.setProperty('--menu-right', `${Math.min(Math.max(4, window.innerWidth - at.right), far)}px`);
     else items.style.setProperty('--menu-left', `${Math.max(4, Math.min(at.left, far))}px`);
-    placedAt.set(menu, toolbar.scrollLeft);
+    placedAt.set(menu, barOf(menu).scrollLeft);
   });
 }
-// A list does not follow its summary: a scroll of the toolbar or a resize of the window closes it. The scroll that
+// A list does not follow its summary: a scroll of its bar or a resize of the window closes it. The scroll that
 // brought a summary into view, delivered a frame later, finds the menu placed after it, at the same scroll.
 const closeMenus = (moved: (menu: HTMLDetailsElement, at: number) => boolean) => {
   for (const [menu, at] of placedAt) if (moved(menu, at)) menu.open = false;
 };
-toolbar.addEventListener('scroll', () => closeMenus((_, at) => toolbar.scrollLeft !== at), { passive: true });
+for (const bar of menuBars) {
+  bar.addEventListener('scroll', () => closeMenus((menu, at) => barOf(menu) === bar && bar.scrollLeft !== at), { passive: true });
+}
 window.addEventListener('resize', () => closeMenus(() => true));
 const fileInput = $<HTMLInputElement>('file-import');
 $('btn-import').onclick = () => fileInput.click();
