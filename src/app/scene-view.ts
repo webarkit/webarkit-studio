@@ -15,6 +15,9 @@ import { createGestureTracker } from './scene-gestures';
 
 export type ViewMode = 'ar' | 'scene';
 
+/** What a press on the stage leaves to the element: a gesture never starts on one of these. */
+const INTERACTIVE = 'a[href], button, input, select, textarea, [contenteditable]:not([contenteditable="false"])';
+
 /** The limits gestures use before the view has read any planes: the facade's own near and far. */
 const FALLBACK_LIMITS: OrbitLimits = orbitLimits(0.1, 1000);
 
@@ -137,7 +140,10 @@ export function mountSceneView(els: SceneBarElements, onModeChange: (mode: ViewM
     summary.textContent = `${chosen?.name ?? ''} ▾`;
     for (const item of items.querySelectorAll<HTMLButtonElement>('button')) item.setAttribute('aria-current', String(item.dataset.marker === String(view.chosen())));
     els.found.setAttribute('aria-checked', String(view.found()));
-    els.reset.disabled = view.isDefaultOrbit();
+    const resetOff = view.isDefaultOrbit();
+    // Reset is about to be disabled with the focus (the user just pressed it): the focus goes to Found, not the page.
+    if (resetOff && document.activeElement === els.reset) els.found.focus();
+    els.reset.disabled = resetOff;
   };
   listeners.add(render);
 
@@ -197,8 +203,11 @@ function attachGestures(stage: HTMLElement): void {
   const release = (e: PointerEvent) => gestures.up(e.pointerId);
 
   stage.addEventListener('pointerdown', (e) => {
-    // The AR view's UI panels stop their events before they get here; the bar is outside the stage.
+    // The AR view's UI panels stop their events before they get here; the bar is outside the stage. Other controls on
+    // the view (action.openUrl's link) do not: a press on one is theirs, never captured, or its click lands on the stage.
     if (!sceneState.active()) return;
+    const control = e.target instanceof Element ? e.target.closest(INTERACTIVE) : null;
+    if (control && control !== stage && stage.contains(control)) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     gestures.down(e.pointerId, e.pointerType, e.clientX, e.clientY);
     try {

@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { DEMOS } from '../../src/app/demos';
 import { openStudio, pickDemo, run } from './helpers';
+import { withoutCamera } from './camera';
 import { touchDrag, touchTap, type Point } from './touch';
 
 // #182: below 900 px the studio shows one panel at a time, behind the Nodes, Graph, Properties and Preview tabs.
@@ -1005,5 +1006,31 @@ test.describe("a mouse at the suite's viewport: no socket hit area (#193)", () =
     await expect(page.locator('.context-menu')).toBeVisible();
     await page.keyboard.press('Escape');
     expect((await savedDoc(page)).edges).toEqual([]);
+  });
+});
+
+test.describe('narrow layout on a short landscape screen, at 640 × 320 (#217)', () => {
+  test.use({ viewport: { width: 640, height: 320 } });
+
+  test('Scene view on the Preview tab keeps a few lines of the log in the window, with no page scroll (#217)', async ({ page }) => {
+    test.setTimeout(120_000);
+    await withoutCamera(page);
+    await openStudio(page);
+    await pickDemo(page, 'pinball-helpers');
+    await tab(page, 'preview').click();
+    await page.click('#view-scene');
+    await expect(page.locator('#view-scene')).toHaveAttribute('aria-checked', 'true');
+    await run(page);
+    await expect(page.locator('.ar-view.scene')).toHaveCount(1, { timeout: 30_000 });
+    const m = await page.evaluate(() => {
+      const log = document.querySelector<HTMLElement>('#log')!;
+      const style = getComputedStyle(log);
+      const line = parseFloat(style.lineHeight) || 1.2 * parseFloat(style.fontSize);
+      return { top: log.getBoundingClientRect().top, line, height: innerHeight, over: document.documentElement.scrollHeight - innerHeight, scrollY };
+    });
+    expect(m.top, `the log's top ${m.top} lies inside the window`).toBeLessThan(m.height);
+    // A few lines: three of the log's own.
+    expect(m.height - m.top, `the log shows ${m.height - m.top} px, three lines are ${3 * m.line}`).toBeGreaterThanOrEqual(3 * m.line);
+    expect({ scrollY: m.scrollY, over: m.over }, 'the page does not scroll').toEqual({ scrollY: 0, over: 0 });
   });
 });

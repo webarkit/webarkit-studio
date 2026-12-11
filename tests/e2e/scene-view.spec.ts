@@ -7,7 +7,7 @@ import { expect, test, type Page, type TestInfo } from '@playwright/test';
 import { cameraCalls, withoutCamera } from './camera';
 import { loadDemo, nodeStatus, openStudio, pickDemo, run } from './helpers';
 import { pixels } from './pixels';
-import { touchDrag, touchPinch, type Point } from './touch';
+import { touchDrag, touchPinch, touchTap, type Point } from './touch';
 
 const NEXT = { timeout: 30_000 };
 const POLL = { timeout: 60_000, intervals: [500, 1000, 2000] };
@@ -372,4 +372,94 @@ test('the keyboard: arrows move between AR and Scene, Space toggles Found (#217)
   await page.keyboard.press('Space');
   await expect(found).toHaveAttribute('aria-checked', 'true');
   await expect(nodeStatus(page, 'Inspector')).toContainText('● tracked', NEXT);
+});
+
+/**
+ * The Helpers demo with an Open URL link shown on found (Qodo on #229): a press on the link must reach it, not the
+ * stage's orbit. Clicks on the link are counted and their navigation stopped, in the capture phase, before the link
+ * would open a tab: a click the stage's pointer capture takes lands on the stage and is not counted.
+ */
+function withLink() {
+  const doc = JSON.parse(readFileSync('public/graphs/pinball-helpers.json', 'utf8'));
+  doc.name = `${doc.name} (a link)`;
+  doc.nodes.push({ id: 'link', type: 'action.openUrl', params: { url: 'https://example.com/', label: 'A link on the view' }, position: { x: 1400, y: 1200 } });
+  doc.edges.push({ id: 'e-link', from: { node: 'select_pinball', port: 'onFound' }, to: { node: 'link', port: 'show' } });
+  return doc;
+}
+async function countLinkClicks(page: Page) {
+  await page.evaluate(() => {
+    const w = window as unknown as { linkClicks: number };
+    w.linkClicks = 0;
+    addEventListener(
+      'click',
+      (e) => {
+        if (!(e.target instanceof Element) || !e.target.closest('.open-url-link')) return;
+        e.preventDefault();
+        w.linkClicks++;
+      },
+      true,
+    );
+  });
+}
+const linkClicks = (page: Page) => page.evaluate(() => (window as unknown as { linkClicks: number }).linkClicks);
+async function linkInScene(page: Page) {
+  await importGraph(page, withLink());
+  await countLinkClicks(page);
+  await run(page);
+  await expect(page.locator(FRAME)).toHaveCount(1, NEXT);
+  await expect(page.locator('.open-url-link')).toBeVisible(NEXT);
+}
+
+test('a link on the scene view takes a mouse click, and a drag on the stage still orbits (#217)', async ({ page }) => {
+  test.setTimeout(120_000);
+  await withoutCamera(page);
+  await loadDemo(page, 'pinball-helpers');
+  await toScene(page);
+  await linkInScene(page);
+  await page.locator('.open-url-link').click();
+  await expect.poll(() => linkClicks(page)).toBe(1);
+  await expect(page.locator('#scene-reset')).toBeDisabled();
+  await mouseDrag(page);
+  await expect(page.locator('#scene-reset')).toBeEnabled();
+  expect(await linkClicks(page)).toBe(1);
+});
+
+test.describe('touch on a link (#217)', () => {
+  test.use({ viewport: { width: 1280, height: 720 }, hasTouch: true, isMobile: true });
+
+  test('a link on the scene view takes a tap, and a finger on the stage still orbits (#217)', async ({ page }) => {
+    test.setTimeout(120_000);
+    await page.goto('/index.html');
+    expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches), 'the page sees a coarse pointer').toBe(true);
+    await withoutCamera(page);
+    await loadDemo(page, 'pinball-helpers');
+    await expect(page.locator('#scene-bar')).toBeVisible();
+    await page.locator('#view-scene').tap();
+    await expect(page.locator('#view-scene')).toHaveAttribute('aria-checked', 'true');
+    await linkInScene(page);
+    const b = (await page.locator('.open-url-link').boundingBox())!;
+    await touchTap(page, { x: b.x + b.width / 2, y: b.y + b.height / 2 });
+    await expect.poll(() => linkClicks(page)).toBe(1);
+    await expect(page.locator('#scene-reset')).toBeDisabled();
+    const c = await frameCentre(page);
+    await touchDrag(page, c, { x: c.x + 80, y: c.y + 30 });
+    await expect(page.locator('#scene-reset')).toBeEnabled();
+    expect(await linkClicks(page)).toBe(1);
+  });
+});
+
+test('Reset view from the keyboard gives the focus to the Found switch (#217)', async ({ page }) => {
+  test.setTimeout(120_000);
+  await withoutCamera(page);
+  await sceneDemo(page, 'pinball-helpers');
+  const reset = page.locator('#scene-reset');
+  await expect(reset).toBeVisible();
+  await mouseDrag(page);
+  await expect(reset).toBeEnabled();
+  await page.locator('#scene-found').focus();
+  await page.keyboard.press('Tab');
+  await expect(reset).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(reset).toBeDisabled();
+  await expect(page.locator('#scene-found')).toBeFocused();
 });
