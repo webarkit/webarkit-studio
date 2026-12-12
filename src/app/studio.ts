@@ -17,7 +17,10 @@ import { isProjectFile, unpackProject } from '../export/project';
 import { openAssetStore } from '../assets/asset-store';
 import { mountAssetsPanel } from './assets-panel';
 import { createLoadQueue } from './load-queue';
-import { loadPlugins } from '../plugins/host';
+import { INSTALLED_PLUGINS, loadPlugins } from '../plugins/host';
+import { NODE_REGISTRY } from '../runtime/registry';
+import { sceneModeProblems, sceneModeRegistry } from '../runtime/scene-mode';
+import { mountSceneView, sceneState } from './scene-view';
 import studioConfig from '../../webarkit-studio.config';
 import { isScriptType, nodeScriptText, scriptNodesIn } from '../core/script';
 import { ALL_SCRIPT_EXAMPLES } from '../editor/script-examples';
@@ -140,6 +143,8 @@ async function loadIntoEditor(doc: GraphDocument): Promise<void> {
   } finally {
     loadingGraph = false;
   }
+  // Another document: the Scene view starts from its default view, first marker, Found on (#217).
+  sceneState.newDocument();
   autosave();
 }
 
@@ -490,10 +495,13 @@ for (const menu of document.querySelectorAll<HTMLDetailsElement>('details.menu')
 }
 // A menu's list is fixed (#182), placed under its summary when it opens. It opens toward the right; one that would
 // leave the window opens toward the left (#179), aligned to the summary's right edge. Either way it keeps 4 px from
-// both edges of the window, even when the summary is cut by one (a toolbar scrolled sideways), and from the left one
-// first when it is wider than the window.
+// both edges of the window, even when the summary is cut by one (a bar scrolled sideways), and from the left one
+// first when it is wider than the window. A menu sits in the toolbar or in the Scene view's bar (#217): both
+// scroll.
 const toolbar = document.querySelector<HTMLElement>('.toolbar')!;
-/** The toolbar's scroll when each open menu was placed: a scroll since then moves the summary away from its list. */
+const menuBars = [toolbar, $('scene-bar')];
+const barOf = (menu: HTMLDetailsElement) => menuBars.find((bar) => bar.contains(menu)) ?? toolbar;
+/** Its bar's scroll when each open menu was placed: a scroll since then moves the summary away from its list. */
 const placedAt = new Map<HTMLDetailsElement, number>();
 for (const menu of document.querySelectorAll<HTMLDetailsElement>('details.menu')) {
   menu.addEventListener('toggle', () => {
@@ -510,15 +518,17 @@ for (const menu of document.querySelectorAll<HTMLDetailsElement>('details.menu')
     const far = window.innerWidth - width - 4; // the most either side may be from its edge, for 4 px on the other
     if (end) items.style.setProperty('--menu-right', `${Math.min(Math.max(4, window.innerWidth - at.right), far)}px`);
     else items.style.setProperty('--menu-left', `${Math.max(4, Math.min(at.left, far))}px`);
-    placedAt.set(menu, toolbar.scrollLeft);
+    placedAt.set(menu, barOf(menu).scrollLeft);
   });
 }
-// A list does not follow its summary: a scroll of the toolbar or a resize of the window closes it. The scroll that
+// A list does not follow its summary: a scroll of its bar or a resize of the window closes it. The scroll that
 // brought a summary into view, delivered a frame later, finds the menu placed after it, at the same scroll.
 const closeMenus = (moved: (menu: HTMLDetailsElement, at: number) => boolean) => {
   for (const [menu, at] of placedAt) if (moved(menu, at)) menu.open = false;
 };
-toolbar.addEventListener('scroll', () => closeMenus((_, at) => toolbar.scrollLeft !== at), { passive: true });
+for (const bar of menuBars) {
+  bar.addEventListener('scroll', () => closeMenus((menu, at) => barOf(menu) === bar && bar.scrollLeft !== at), { passive: true });
+}
 window.addEventListener('resize', () => closeMenus(() => true));
 const fileInput = $<HTMLInputElement>('file-import');
 $('btn-import').onclick = () => fileInput.click();
@@ -590,6 +600,7 @@ const reloadBtn = $<HTMLButtonElement>('btn-reload');
 function stop(keepStatuses = false) {
   runtime?.stop();
   runtime = null;
+  sceneState.runStopped();
   if (!keepStatuses) studio.clearStatuses();
   stage.innerHTML = '<p class="hint">Press ▶ Run to preview the graph.</p>';
   runBtn.disabled = false;
@@ -610,6 +621,8 @@ async function run(reason = 'run') {
   stopBtn.disabled = false;
   reloadBtn.disabled = false;
   const doc = studio.toDocument();
+  // The document's Scene view, read with it: a document loaded during the wait below has its own (#217).
+  const docView = sceneState.documentView();
   // Scripts run in this page: never one the user has not allowed (#35).
   if (!(await scriptsAllowed(doc, 'run'))) {
     if (id === runId) stop();
@@ -623,7 +636,20 @@ async function run(reason = 'run') {
     (macro, inner, status) => studio.setInnerStatus(macro, inner, status),
   );
   try {
+    // Scene view (#217): no camera, the plugins' simulated trackers, the orbit of the document's view.
+    const view = sceneState.runStarted(docView);
+    let registry: ReturnType<typeof sceneModeRegistry> | undefined;
+    if (view) {
+      const problems = sceneModeProblems(doc, INSTALLED_PLUGINS.values(), NODE_CATALOG);
+      if (problems.length) {
+        for (const problem of problems) log(`✗ ${problem}`);
+        stop(true);
+        return;
+      }
+      registry = sceneModeRegistry(NODE_REGISTRY, INSTALLED_PLUGINS.values(), view);
+    }
     runtime = new GraphRuntime(doc, {
+      registry,
       stage,
       log,
       onReport: (nodeId, text) => {
@@ -658,6 +684,24 @@ stopBtn.onclick = () => {
   runId++;
   stop();
 };
+
+// ------------------------------------------------------------- scene view (#217)
+// The AR / Scene switch: while a run is going (or starting), switching restarts it as a plain Run in the new mode;
+// while stopped, it only sets the mode for the next Run.
+mountSceneView(
+  {
+    bar: $('scene-bar'),
+    stage,
+    ar: $<HTMLButtonElement>('view-ar'),
+    scene: $<HTMLButtonElement>('view-scene'),
+    marker: $<HTMLDetailsElement>('scene-marker'),
+    found: $<HTMLButtonElement>('scene-found'),
+    reset: $<HTMLButtonElement>('scene-reset'),
+  },
+  () => {
+    if (runBtn.disabled) void run();
+  },
+);
 
 // ------------------------------------------------------------- startup
 // One ticket for the autosave and the demo it may fall back on: anything the user opens meanwhile wins over both.

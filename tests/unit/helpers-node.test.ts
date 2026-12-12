@@ -94,7 +94,7 @@ describe.each(TYPES)('%s, studio only unless Show in exported apps is on', (type
     FACTORIES[type](params(type), fakeCtx(true).ctx).init!(inputs(reference.scene));
     const expected = reference.of('createLines').map((c) => c[1]);
     // The first line object of a node with a colour param is drawn in that param's default.
-    const colors: Record<string, string> = { 'helper.grid': '#202020', 'helper.markerOutline': '#ff00ff', 'helper.bounds': '#00ffff' };
+    const colors: Record<string, string> = { 'helper.grid': '#909090', 'helper.markerOutline': '#ff00ff', 'helper.bounds': '#00ffff' };
     if (colors[type]) expect((expected[0] as LineSpec).color).toBe(colors[type]);
     for (const bad of [NaN, Infinity, '__proto__', null] as unknown as ParamValue[]) {
       const { scene, of } = fakeScene();
@@ -147,7 +147,7 @@ describe('helper.grid', () => {
     const { scene, of } = fakeScene();
     const { ctx, reports } = fakeCtx();
     helperGrid(params('helper.grid'), ctx).init!({ scene });
-    expect(of('createLines')[0][1]).toEqual({ segments: gridSegments(400, 20).segments, color: '#202020' });
+    expect(of('createLines')[0][1]).toEqual({ segments: gridSegments(400, 20).segments, color: '#909090' });
     expect(reports).toEqual([]);
   });
   it('a live size, step or colour calls setLines once with the new spec and never createLines again', () => {

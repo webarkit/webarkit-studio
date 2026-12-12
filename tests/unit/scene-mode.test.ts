@@ -380,6 +380,20 @@ describe('the scene view', () => {
     expect(view.read(Number.NaN, Number.NaN).projection).toBe(a.projection);
   });
 
+  it('limits() are those of the last read(), as a copy, and null before any', () => {
+    const view = createSceneView();
+    expect(view.limits()).toBeNull();
+    view.setMarkers([pinball]);
+    expect(view.limits()).toBeNull();
+    view.read(near, far);
+    expect(view.limits()).toEqual(orbitLimits(near, far));
+    view.read(1, 2000);
+    const limits = view.limits()!;
+    expect(limits).toEqual(orbitLimits(1, 2000));
+    limits.minDistance = 999;
+    expect(view.limits()).toEqual(orbitLimits(1, 2000));
+  });
+
   it('orbit() returns a copy: editing it changes nothing until setOrbit', () => {
     const changes = vi.fn();
     const view = createSceneView({ onChange: changes });
@@ -460,5 +474,40 @@ describe('the scene view', () => {
     view.setOrbit({ ...view.orbit()!, yaw: 20 });
     view.resetOrbit();
     expect(onChange).toHaveBeenCalledTimes(6);
+  });
+});
+
+describe('the scene view after Qodo on PR #229 (#217)', () => {
+  const pinball = { name: 'pinball', widthMM: (893 / 120) * 25.4, heightMM: (1117 / 120) * 25.4 };
+  const other = { name: 'kuva', widthMM: 200, heightMM: 100 };
+
+  it('choosing the marker already chosen keeps an adjusted orbit, and tells nobody', () => {
+    const onChange = vi.fn();
+    const view = createSceneView({ onChange });
+    view.setMarkers([pinball, other]);
+    view.setOrbit({ ...view.orbit()!, yaw: 40 });
+    onChange.mockClear();
+    view.chooseMarker(0);
+    expect(view.orbit()!.yaw).toBe(40);
+    expect(view.isDefaultOrbit()).toBe(false);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('a wider far plane that leaves the clamped default behind is told: Reset can be enabled with no gesture', () => {
+    const onChange = vi.fn();
+    const view = createSceneView({ onChange });
+    view.setMarkers([pinball]);
+    // A tight far plane clamps the default orbit: the clamped one is still the default.
+    view.read(0.1, 200);
+    expect(view.orbit()!.distance).toBe(100);
+    expect(view.isDefaultOrbit()).toBe(true);
+    onChange.mockClear();
+    view.read(0.1, 1000);
+    expect(view.isDefaultOrbit()).toBe(false);
+    expect(onChange).toHaveBeenCalledTimes(1);
+    // Never on every frame: the same planes again change nothing.
+    view.read(0.1, 1000);
+    view.read(0.1, 1000);
+    expect(onChange).toHaveBeenCalledTimes(1);
   });
 });

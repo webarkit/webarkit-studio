@@ -104,6 +104,53 @@ Pose filters and found / lost state are kept per marker. Select Marker reads a
 tracker-agnostic `trackingResult`, so a future `webarkit.nftTracker` will plug
 into the same nodes.
 
+## Scene view
+
+The **AR / Scene** switch above the preview runs the graph without a camera or a printed marker. It shows the
+graph as it would look on a found marker, seen from a camera that orbits the marker.
+
+### Using it
+
+- **Scene** applies at the next Run. Switching while a graph runs restarts it in the other mode.
+- **The gestures**, in Scene view only:
+  - drag with the mouse or one finger to orbit;
+  - pinch with two fingers, or use the wheel, to zoom.
+  There is no pan.
+- **The marker menu** picks the marker the view looks at. It acts like moving the phone to another poster: the
+  old marker is lost (its `onLost` fires) and the new one is found (`onFound`).
+- **Found** switches the chosen marker between found and lost by hand, to try the graph's found / lost logic.
+- **Reset view** goes back to the view the marker opens with.
+- **What it keeps:** the view survives Reload. Another document, or a page refresh, starts from the default
+  view.
+
+### How it differs from AR
+
+- **The frame is 4:3**, the shape of the AR view's 640 × 480 camera frame, whatever the size of the panel. The
+  projection has the same aspect. Content is framed as it will be in AR, and the frame and the projection
+  cannot drift apart. This departs from #217's point 4, which asked for the canvas to follow the panel's size.
+- **The marker's size** comes from its dataset, as the tracker computes it. A dataset whose dpi cannot be
+  measured is drawn at an assumed 72 dpi. The controller node says so: in AR the size may differ.
+- **The simulated tracker** gives the pose and the projection of the orbit camera, with the near and far
+  planes of the tracker's Settings. It applies no lost delay, no pose filter and none of the other tracking
+  settings: lost fires as soon as Found is off.
+- **One marker at a time:** markers have no positions relative to each other, so the view shows only the
+  chosen one.
+- **Lights left on the scene root follow the camera**, as in AR, where the root is camera space (see
+  [Lights and spaces](#lights-and-spaces)). A light wired to an anchor stays with the marker.
+- **What it refuses:** a plugin's node with a required `video` input runs in Scene view only if its plugin
+  gives a simulated tracker for it (`simulatedTrackers`, [docs/plugins.md](docs/plugins.md)). Without one, the
+  run is refused, naming the node. The scene view does not read `.zft` datasets: use their `.iset`, `.fset`
+  and `.fset3`.
+
+### The helpers' colours
+
+The scene helpers are drawn on the Scene view's grey background (`#3a3d42`) as well as over the camera
+image:
+- **The grid's default colour**, `#909090`, keeps a contrast of 3 or more on both that background and white
+  paper.
+- **The axes** keep the RGB convention: X red, Y green, Z blue. Their colours are fixed, so the blue Z axis
+  stands out little on the background.
+
 ## Tests and benchmarks
 
 ```bash
