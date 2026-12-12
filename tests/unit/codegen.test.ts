@@ -5,6 +5,7 @@ import { parse } from 'acorn';
 import type { GraphDocument } from '../../src/core/graph';
 import { generateSource, CodegenError, codeEmittersFor } from '../../src/export/codegen';
 import { literal } from '../../src/export/codegen/text';
+import { withPlanes } from '../../src/core/projection';
 
 const graph = (name: string): GraphDocument => JSON.parse(readFileSync(`public/graphs/${name}.json`, 'utf8'));
 const lf = (text: string) => text.replace(/\r\n/g, '\n');
@@ -290,5 +291,85 @@ describe('source code export, Three.js (#64)', () => {
       'jsartoolkitNFT.dataset',
       'jsartoolkitNFT.settings',
     ]);
+  });
+});
+
+describe('source code export, AR Camera near / far (#218)', () => {
+  const golden = lf(readFileSync('tests/unit/golden/pinball-three.main.js', 'utf8'));
+  const mainWith = (params: Record<string, unknown>) => {
+    const doc = graph('pinball-three');
+    const node = doc.nodes.find((n) => n.id === 'arcamera')!;
+    (node as { params: Record<string, unknown> }).params = params;
+    return lf(generateSource(doc, 'three', codeEmittersFor('three')).files['src/main.js']);
+  };
+  const elementLines = (main: string) => main.split('\n').filter((l) => l.includes('projectionMatrix.elements['));
+  const ignoreComment = (main: string) => main.split('\n').filter((l) => l.includes('ignored (near must be above 0 and below far)'));
+
+  it('override off writes the same text as before, byte for byte', () => {
+    expect(mainWith({})).toBe(golden);
+    expect(mainWith({ override: false, near: 20, far: 500 })).toBe(golden);
+    expect(mainWith({ override: false, near: 'nonsense', far: -1 })).toBe(golden);
+  });
+
+  it('override on with a valid pair sets the two elements as number literals, after fromArray and before the inverse', () => {
+    const main = mainWith({ override: true, near: 10, far: 50 });
+    const expected = withPlanes(new Array(16).fill(0), 10, 50);
+    const lines = elementLines(main);
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toMatch(/\.projectionMatrix\.elements\[10\] = [^;]+;$/);
+    expect(lines[1]).toMatch(/\.projectionMatrix\.elements\[14\] = [^;]+;$/);
+    expect(Number(lines[0].match(/= ([^;]+);/)![1])).toBe(expected[10]);
+    expect(Number(lines[1].match(/= ([^;]+);/)![1])).toBe(expected[14]);
+    expect(main).toContain('// Its own near / far planes (override): 10 / 50 mm.');
+    const at = (s: string) => main.indexOf(s);
+    expect(at('.projectionMatrix.fromArray(')).toBeLessThan(at('.projectionMatrix.elements[10]'));
+    expect(at('.projectionMatrix.elements[14]')).toBeLessThan(at('.projectionMatrixInverse.copy('));
+    expect(() => parse(main, { ecmaVersion: 'latest', sourceType: 'module' })).not.toThrow();
+    // The planes the literals give: z = -10 maps to NDC -1, z = -50 to +1.
+    const ndc = (z: number) => (expected[10] * z + expected[14]) / -z;
+    expect(ndc(-10)).toBeCloseTo(-1, 9);
+    expect(ndc(-50)).toBeCloseTo(1, 9);
+  });
+
+  it.each([
+    [500, 50],
+    [0, 50],
+    [-5, 50],
+    [10, 10],
+    [Number.NaN, 50],
+    [10, Number.POSITIVE_INFINITY],
+    ['nonsense', 50],
+    [null, null],
+  ])('override on with an invalid pair (%s / %s) keeps the tracker planes and says so in a comment', (near, far) => {
+    const main = mainWith({ override: true, near, far });
+    expect(elementLines(main)).toEqual([]);
+    const comment = ignoreComment(main);
+    expect(comment).toHaveLength(1);
+    expect(comment[0]).toMatch(/^\/\/ near .* \/ far .* ignored \(near must be above 0 and below far\): the tracker's planes are kept\.$/);
+    expect(main.replace(`${comment[0]}\n`, '')).toBe(golden);
+    expect(() => parse(main, { ecmaVersion: 'latest', sourceType: 'module' })).not.toThrow();
+  });
+
+  it('a near / far that is text stays on one comment line', () => {
+    const main = mainWith({ override: true, near: 'a\nb\u2028c', far: 50 });
+    expect(ignoreComment(main)).toHaveLength(1);
+    expect(() => parse(main, { ecmaVersion: 'latest', sourceType: 'module' })).not.toThrow();
+  });
+
+  it("the fov output is the projection's vertical field of view, read from element 5", () => {
+    const emit = codeEmittersFor('three')['scene.arCamera'];
+    const result = emit({
+      name: () => 'cam',
+      params: { override: false, near: 10, far: 10000 },
+      inputs: { projection: 'proj' },
+      literal,
+    } as never);
+    const fov = (result as { outputs: Record<string, string> }).outputs.fov;
+    expect(fov).toContain('projectionMatrix.elements[5]');
+    expect(fov).toContain('cam');
+    // Evaluated on a 45 degree projection, it gives 45.
+    const f = 1 / Math.tan((45 * Math.PI) / 360);
+    const value = new Function('cam', `return ${fov};`)({ projectionMatrix: { elements: [0, 0, 0, 0, 0, f] } });
+    expect(value).toBeCloseTo(45, 9);
   });
 });
