@@ -52,3 +52,14 @@ export function perspective({ fovY, aspect, near, far }: PerspectiveOptions): nu
   ];
   return withPlanes(p, near, far);
 }
+
+/**
+ * The vertical field of view of `projection`, in degrees: `2 * atan(1 / P[5])`, from its y scale (the planes do
+ * not touch it). `null` when there is no projection, or P[5] is missing, not finite or not > 0.
+ */
+export function fovY(projection: ArrayLike<number> | null | undefined): number | null {
+  if (!projection || projection.length < 6) return null;
+  const s = projection[5];
+  if (!Number.isFinite(s) || s <= 0) return null;
+  return (2 * Math.atan(1 / s) * 180) / Math.PI;
+}
