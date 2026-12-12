@@ -99,13 +99,19 @@ test('AR view: a rejected pair is reported and the last valid planes stay (#218)
   await loadDemo(page, 'pinball-image');
   await run(page);
   await expect.poll(() => knot(page), POLL).toBeGreaterThan(200);
+  // A valid pair that clears the knot (near 0.5 / far 1) is held; near 5 is then invalid against far 1.
+  await setNumber(page, 'Near plane', 0.5);
   await setOverride(page, true);
-  await expect(nodeStatus(page, 'AR Camera')).toContainText('near / far 10 / 10000', NEXT);
-  await setNumber(page, 'Near plane', 500);
-  await setNumber(page, 'Far plane', 50);
+  await setNumber(page, 'Far plane', 1);
+  await expect(nodeStatus(page, 'AR Camera')).toContainText('near / far 0.5 / 1', NEXT);
+  await expect.poll(() => knot(page), POLL).toBeLessThan(5);
+  await setNumber(page, 'Near plane', 5);
   await expect(nodeStatus(page, 'AR Camera')).toContainText('ignored', NEXT);
-  // The last valid pair is kept (near 500, far 10000 was the last one accepted): the knot stays drawn.
-  await expect.poll(() => knot(page), POLL).toBeGreaterThan(200);
+  // The pair held stays applied: the knot stays cleared (sampled over a few seconds), never back to the tracker's planes.
+  for (let i = 0; i < 3; i++) {
+    expect(await knot(page)).toBeLessThan(5);
+    await page.waitForTimeout(1000);
+  }
   expect(errors).toEqual([]);
 });
 

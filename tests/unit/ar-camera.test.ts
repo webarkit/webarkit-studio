@@ -178,9 +178,40 @@ describe('scene.arCamera factory', () => {
     t.outs.set('near', 5);
     t.outs.set('far', 8);
     t.outs.set('far', 3); // invalid, override off
-    const out = t.outs.set('override', true) as PortValues;
-    expect((out.camera as CameraValue).projection).toBe(AR_PROJECTION);
+    // nothing the camera carries changes (the input, as before): no new camera, only the rejection is shown
+    expect(keys(t.outs.set('override', true))).not.toContain('camera');
+    expect(t.camera().projection).toBe(AR_PROJECTION);
     expect(lastReport(t.report)).toContain("keeping the tracker's planes");
+  });
+
+  it("9e. the override off clears the last valid pair: a later invalid pair keeps the tracker's planes", () => {
+    const t = make({ override: true, near: 10, far: 50 });
+    expect(Array.from(t.camera().projection as ArrayLike<number>)).toEqual(withPlanes(AR_PROJECTION, 10, 50));
+    t.outs.set('override', false);
+    t.outs.set('near', 500); // 500 / 50, invalid, while off
+    t.outs.set('override', true);
+    expect(t.camera().projection).toBe(AR_PROJECTION);
+    expect(lastReport(t.report)).toContain(`${REJECT}: keeping the tracker's planes`);
+    expect(t.log).toHaveBeenLastCalledWith(`cam: ${REJECT}: keeping the tracker's planes`);
+  });
+
+  it('9f. no camera when what it carries does not change', () => {
+    const t = make({ override: false, near: 500, far: 50 });
+    const out = t.outs.set('override', true); // invalid, no pair ever applied: still the input reference
+    expect(keys(out)).not.toContain('camera');
+    expect(t.camera().projection).toBe(AR_PROJECTION);
+    expect(lastReport(t.report)).toContain("keeping the tracker's planes");
+    // a valid pair then does change it
+    expect(keys(t.outs.set('near', 10))).toContain('camera');
+  });
+
+  it('9g. the text names near / far only for planes applied (an input shorter than 16 elements)', () => {
+    const short = [0, 0, 0, 0, 0, 2, 0, 0, 0, 0];
+    const t = make({ override: true, near: 10, far: 50 }, short);
+    expect(t.camera().projection).toBe(short);
+    expect(fovY(short)).not.toBeNull();
+    expect(lastReport(t.report)).toMatch(/^fov [\d.]+°$/);
+    expect(lastReport(t.report)).not.toContain('near / far');
   });
 
   it('9d. a projection shorter than 16 elements is passed on unchanged with override on', () => {

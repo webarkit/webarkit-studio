@@ -50,7 +50,6 @@ export const arCamera: NodeFactory = (params, ctx) => {
   let inputChanged = true;
   let applied: { near: number; far: number } | null = null; // the pair in the projection given out
   let lastValid: { near: number; far: number } | null = null;
-  let overridden = false;
   let fov: number | null = null;
   let shown = '';
   let logged = '';
@@ -63,17 +62,20 @@ export const arCamera: NodeFactory = (params, ctx) => {
       const far = Number(params.far);
       const on = params.override === true;
       const valid = planeTerms(near, far) !== null;
-      if (on && valid) lastValid = { near, far };
+      // With the override off the tracker's planes are the ones applied: no pair is kept from before.
+      if (!on) lastValid = null;
+      else if (valid) lastValid = { near, far };
       const pair = on ? (valid ? { near, far } : lastValid) : null;
+      // The pair that reaches the projection given out: none for an input that is not a projection.
+      const given = pair && input && input.length >= 16 ? pair : null;
       const out: PortValues = {};
-      if (first || inputChanged || on !== overridden || pair?.near !== applied?.near || pair?.far !== applied?.far) {
-        camera = { projection: pair && input && input.length >= 16 ? withPlanes(input, pair.near, pair.far) : input };
+      if (first || inputChanged || given?.near !== applied?.near || given?.far !== applied?.far) {
+        camera = { projection: given && input ? withPlanes(input, given.near, given.far) : input };
         out.camera = camera;
       }
       first = false;
       inputChanged = false;
-      overridden = on;
-      applied = pair;
+      applied = given;
       const f = fovY(camera.projection);
       if (f !== fov) {
         fov = f; // null once the projection given out has no field of view any more
@@ -86,7 +88,7 @@ export const arCamera: NodeFactory = (params, ctx) => {
             (lastValid ? `near ${lastValid.near} / far ${lastValid.far}` : "the tracker's planes")
           : '';
       const lines: string[] = [];
-      if (f !== null) lines.push(`fov ${f.toFixed(1)}°` + (pair && input ? ` · near / far ${pair.near} / ${pair.far}` : ''));
+      if (f !== null) lines.push(`fov ${f.toFixed(1)}°` + (given ? ` · near / far ${given.near} / ${given.far}` : ''));
       if (rejection) lines.push(rejection);
       const text = lines.join('\n');
       if (text !== shown) {
