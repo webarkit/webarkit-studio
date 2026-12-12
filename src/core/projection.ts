@@ -37,6 +37,22 @@ export function withPlanes(projection: ArrayLike<number>, near: number, far: num
 }
 
 /**
+ * A near / far param as a plane: the number itself, or `NaN` (refused by `planeTerms`) for anything else. A graph's
+ * JSON may hold any value there, and `Number()` throws on an object whose `toString` and `valueOf` are not callable.
+ */
+export const planeValue = (value: unknown): number => (typeof value === 'number' ? value : Number.NaN);
+
+/** How a refused near / far is named: a number or a string as written, anything else by its type, never `String()`. */
+export function planeText(value: unknown): string {
+  if (typeof value === 'number' || typeof value === 'string') return String(value);
+  if (value === null) return 'null';
+  if (value === undefined) return 'nothing';
+  if (Array.isArray(value)) return 'an array';
+  if (typeof value === 'object') return 'an object';
+  return `a ${typeof value}`;
+}
+
+/**
  * The one rule for a pair of planes: P[10] and P[14] for them, or `null` when the pair is not usable (either not
  * finite, `near <= 0`, `far <= near`, or a term that overflows to a non-finite number).
  */

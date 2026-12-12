@@ -223,6 +223,43 @@ describe('scene.arCamera factory', () => {
     expect(t.camera().projection).toBe(short);
   });
 
+  it("9h. a valid pair seen during a projection outage is not kept: with none applied before, the tracker's planes come back", () => {
+    const t = make({ override: true, near: 10, far: 50 }, null);
+    t.outs.set('far', 40); // valid, but no projection to apply it to
+    t.outs.set('near', 500); // invalid
+    t.outs.update(AR_PROJECTION);
+    expect(t.camera().projection).toBe(AR_PROJECTION);
+    expect(lastReport(t.report)).toContain("near 500 / far 40 ignored (near must be above 0 and below far): keeping the tracker's planes");
+  });
+
+  it('9i. a valid pair seen during a projection outage is not kept: the pair applied before the outage comes back', () => {
+    const t = make({ override: true, near: 10, far: 50 });
+    t.outs.update(null);
+    t.outs.set('far', 40); // valid, never applied
+    t.outs.set('near', 500); // invalid
+    t.outs.update(AR_PROJECTION);
+    expect(Array.from(t.camera().projection as ArrayLike<number>)).toEqual(withPlanes(AR_PROJECTION, 10, 50));
+    expect(lastReport(t.report)).toContain('near 500 / far 40 ignored (near must be above 0 and below far): keeping near 10 / far 50');
+  });
+
+  it('9j. a near that is not a number never throws: override off passes the projection on, override on keeps the planes and names its type', () => {
+    const odd = { toString: 1 } as never;
+    const t = make({ near: odd });
+    expect(t.camera().projection).toBe(AR_PROJECTION);
+    expect(t.log).not.toHaveBeenCalled();
+    expect(() => t.outs.set('override', true)).not.toThrow();
+    expect(t.camera().projection).toBe(AR_PROJECTION);
+    expect(lastReport(t.report)).toContain("near an object / far 10000 ignored (near must be above 0 and below far): keeping the tracker's planes");
+    // Only numbers are planes: a number written as text is refused too, named as written; arrays and null by type.
+    t.outs.set('near', '10' as never);
+    expect(lastReport(t.report)).toContain('near 10 / far 10000 ignored');
+    expect(t.camera().projection).toBe(AR_PROJECTION);
+    t.outs.set('near', [1] as never);
+    expect(lastReport(t.report)).toContain('near an array / far 10000 ignored');
+    t.outs.set('near', null as never);
+    expect(lastReport(t.report)).toContain('near null / far 10000 ignored');
+  });
+
   it('never throws on odd values', () => {
     const t = make({ override: true, near: 10, far: 50 });
     expect(() => {

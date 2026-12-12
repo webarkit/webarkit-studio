@@ -9,7 +9,7 @@ import { materialSpec, textureSpec, type MaterialSpec } from '../../core/materia
 import { lightSpec, shadowCatcherSpec } from '../../core/light';
 import { environmentSpec, ONE_ENVIRONMENT } from '../../core/environment';
 import { markerOffset, nonZeroScale } from '../../core/math';
-import { fovY, planeTerms, withPlanes } from '../../core/projection';
+import { fovY, planeTerms, planeText, planeValue, withPlanes } from '../../core/projection';
 import { transformMatrix, type MaterialSetup, type TextureSource } from '../renderers/adapter';
 import { LOAD_HINT, sourceUrl } from './sources';
 import type {
@@ -58,16 +58,18 @@ export const arCamera: NodeFactory = (params, ctx) => {
   /** Works out everything from the input and the params; returns what changed. */
   const refresh = (): PortValues | void => {
     try {
-      const near = Number(params.near);
-      const far = Number(params.far);
       const on = params.override === true;
-      const valid = planeTerms(near, far) !== null;
-      // With the override off the tracker's planes are the ones applied: no pair is kept from before.
-      if (!on) lastValid = null;
-      else if (valid) lastValid = { near, far };
+      // near / far are read only with the override on, and only numbers are planes (`planeValue`).
+      const near = on ? planeValue(params.near) : Number.NaN;
+      const far = on ? planeValue(params.far) : Number.NaN;
+      const valid = on && planeTerms(near, far) !== null;
       const pair = on ? (valid ? { near, far } : lastValid) : null;
       // The pair that reaches the projection given out: none for an input that is not a projection.
       const given = pair && input && input.length >= 16 ? pair : null;
+      // The last valid pair is the last one applied: kept through a projection outage, set only when a pair reaches a
+      // full projection, and cleared with the override off (the tracker's planes are the ones applied then).
+      if (!on) lastValid = null;
+      else if (given) lastValid = given;
       const out: PortValues = {};
       if (first || inputChanged || given?.near !== applied?.near || given?.far !== applied?.far) {
         camera = { projection: given && input ? withPlanes(input, given.near, given.far) : input };
@@ -84,7 +86,7 @@ export const arCamera: NodeFactory = (params, ctx) => {
       // The text on the node, and the rejection (once in the log).
       const rejection =
         on && !valid
-          ? `near ${String(params.near)} / far ${String(params.far)} ignored (near must be above 0 and below far): keeping ` +
+          ? `near ${planeText(params.near)} / far ${planeText(params.far)} ignored (near must be above 0 and below far): keeping ` +
             (lastValid ? `near ${lastValid.near} / far ${lastValid.far}` : "the tracker's planes")
           : '';
       const lines: string[] = [];

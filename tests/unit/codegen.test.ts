@@ -357,6 +357,20 @@ describe('source code export, AR Camera near / far (#218)', () => {
     expect(() => parse(main, { ecmaVersion: 'latest', sourceType: 'module' })).not.toThrow();
   });
 
+  it('a near that is not a number never throws: override off writes the golden, override on the fallback comment naming its type', () => {
+    const odd = { toString: 1 };
+    expect(mainWith({ near: odd })).toBe(golden);
+    expect(mainWith({ override: false, near: odd, far: [1] })).toBe(golden);
+    const main = mainWith({ override: true, near: odd, far: 50 });
+    expect(elementLines(main)).toEqual([]);
+    expect(ignoreComment(main)).toEqual(["// near an object / far 50 ignored (near must be above 0 and below far): the tracker's planes are kept."]);
+    expect(ignoreComment(mainWith({ override: true, near: 10, far: [1] }))[0]).toContain('far an array ignored');
+    // Only numbers are planes: a number written as text is refused, named as written.
+    const text = mainWith({ override: true, near: '10', far: 50 });
+    expect(elementLines(text)).toEqual([]);
+    expect(ignoreComment(text)[0]).toContain('// near 10 / far 50 ignored');
+  });
+
   it('a near / far that is text stays on one comment line', () => {
     const main = mainWith({ override: true, near: 'a\nb\u2028c', far: 50 });
     expect(ignoreComment(main)).toHaveLength(1);
