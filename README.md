@@ -132,7 +132,8 @@ graph as it would look on a found marker, seen from a camera that orbits the mar
   measured is drawn at an assumed 72 dpi. The controller node says so: in AR the size may differ.
 - **The simulated tracker** gives the pose and the projection of the orbit camera, with the near and far
   planes of the tracker's Settings. It applies no lost delay, no pose filter and none of the other tracking
-  settings: lost fires as soon as Found is off.
+  settings: lost fires as soon as Found is off. An AR Camera with its override on draws with its own
+  planes, but the orbit's distance limits still follow the tracker's, so content beyond its far plane is clipped.
 - **One marker at a time:** markers have no positions relative to each other, so the view shows only the
   chosen one.
 - **Lights left on the scene root follow the camera**, as in AR, where the root is camera space (see
@@ -803,7 +804,7 @@ Planned split once the format stabilises (npm workspaces):
 | `three.renderer` | ✅ ⚡ | → renderer, info (*antialias*, *power preference*, *preserve drawing buffer*, *stencil* recreate it; ⚡ *max pixel ratio*, *tone mapping*, *exposure*, *output colour space*) |
 | `babylon.renderer` | ✅ ⚡ | → renderer, info (*antialias*, *power preference*, *preserve drawing buffer*, *stencil* recreate it; ⚡ *max pixel ratio*, *tone mapping* on / off, *tone mapping type*, *exposure*) |
 | `scene.scene` | ✅ | renderer → scene |
-| `scene.arCamera` | ✅ | projection → camera |
+| `scene.arCamera` | ✅ ⚡ | projection → camera, fov (override: its own near / far) |
 | `scene.light` | ✅ ⚡ | scene, color? → sceneObject (directional / hemisphere / ambient / point / spot; position, target, distance, spot angle and penumbra; point and spot intensity in candela at 1 m; directional and spot cast shadows, map size and bias) |
 | `scene.mesh` | ✅ ⚡ | scene, geometry, position?, rotation?, scale?, color?, material? → sceneObject (rests on the marker; position, rotation, scale per axis, spin; a default PBR material, alpha below 1 is transparent; a connected material replaces it and sets the colour aside; casts and receives shadows; connected inputs override the params) |
 | `babylon.nodeMaterial` | ✅ | scene → material (a Babylon.js Node Material from a `.json` saved by the Node Material Editor; Babylon.js only: refused in a Three.js scene; exposed inputs not mapped yet; a texture named by URL is refused) |
@@ -883,7 +884,6 @@ Planned split once the format stabilises (npm workspaces):
 | `webarkit.nftTracker` | planned | video, cvBackend, target, filter? → pose, found, … |
 | `filter.ema`, `filter.kalman` | planned | → poseFilter |
 | `scene.text`, `scene.video` | planned | scene → sceneObject |
-| AR Camera near / far override | planned | renderer-side override, for trackers that do not own their planes |
 | `playcanvas.renderer`, `aframe.renderer` | idea | → renderer |
 | `debug.featurePoints` | planned | → overlay |
 
@@ -960,7 +960,8 @@ worker (`createNFTTrackerWorker` from `@webarkit/jsartoolkit-nft/client`,
   the tracker's.
 - Near / far are in marker units (mm). Controller Settings defaults to
   10 mm / 10 m; without a settings node the library planes (0.1 / 1000) are used,
-  so content farther than 1 m from the camera is clipped.
+  so content farther than 1 m from the camera is clipped. An AR Camera with its
+  override on replaces them in the projection it gives the renderer; the tracker keeps its own.
 - The data-oriented API proposal,
   [jsartoolkitNFT#720](https://github.com/webarkit/jsartoolkitNFT/issues/720)
   (`docs/proposals/`), is still open upstream; 1.15.0 ships its tracker facade,
