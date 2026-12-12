@@ -9,6 +9,7 @@ import { materialSpec, textureSpec, type MaterialSpec } from '../../core/materia
 import { lightSpec, shadowCatcherSpec } from '../../core/light';
 import { environmentSpec, ONE_ENVIRONMENT } from '../../core/environment';
 import { markerOffset, nonZeroScale } from '../../core/math';
+import { fovY, withPlanes } from '../../core/projection';
 import { transformMatrix, type MaterialSetup, type TextureSource } from '../renderers/adapter';
 import { LOAD_HINT, sourceUrl } from './sources';
 import type {
@@ -36,20 +37,92 @@ export const sceneNode: NodeFactory = (params) => ({
   },
 });
 
-/** scene.arCamera — passes the tracker projection on as a renderer-agnostic camera. */
-export const arCamera: NodeFactory = () => {
+/** A pair of planes the projection can use: both finite, near above 0 and below far. */
+const validPlanes = (near: number, far: number) => Number.isFinite(near) && Number.isFinite(far) && near > 0 && far > near;
+
+/**
+ * scene.arCamera — passes the tracker projection on as a renderer-agnostic camera (#218). With `override` on, its
+ * near / far replace the tracker's (`withPlanes`). An invalid pair is ignored: the last valid one stays (the
+ * tracker's planes if there never was one), with the reason shown on the node and logged once. `fov` is the
+ * vertical field of view of the projection given out, never set. A new camera and a new `fov` come out only when
+ * something changed, never per frame.
+ */
+export const arCamera: NodeFactory = (params, ctx) => {
   let camera: CameraValue = { projection: null };
+  let input: ProjectionValue = null;
+  let inputChanged = true;
+  let applied: { near: number; far: number } | null = null; // the pair in the projection given out
+  let lastValid: { near: number; far: number } | null = null;
+  let overridden = false;
+  let fov: number | null = null;
+  let shown = '';
+  let logged = '';
+  let first = true;
+
+  /** Works out everything from the input and the params; returns what changed. */
+  const refresh = (): PortValues | void => {
+    try {
+      const near = Number(params.near);
+      const far = Number(params.far);
+      const on = params.override === true;
+      const valid = validPlanes(near, far);
+      if (valid) lastValid = { near, far };
+      const pair = on ? (valid ? { near, far } : lastValid) : null;
+      const out: PortValues = {};
+      if (first || inputChanged || on !== overridden || pair?.near !== applied?.near || pair?.far !== applied?.far) {
+        camera = { projection: pair && input ? withPlanes(input, pair.near, pair.far) : input };
+        out.camera = camera;
+      }
+      first = false;
+      inputChanged = false;
+      overridden = on;
+      applied = pair;
+      const f = fovY(camera.projection);
+      if (f !== null && f !== fov) {
+        fov = f;
+        out.fov = f;
+      }
+      // The text on the node, and the rejection (once in the log).
+      const rejection =
+        on && !valid
+          ? `near ${String(params.near)} / far ${String(params.far)} ignored (near must be above 0 and below far): keeping ` +
+            (lastValid ? `near ${lastValid.near} / far ${lastValid.far}` : "the tracker's planes")
+          : '';
+      const lines: string[] = [];
+      if (f !== null) lines.push(`fov ${f.toFixed(1)}°` + (pair && input ? ` · near / far ${pair.near} / ${pair.far}` : ''));
+      if (rejection) lines.push(rejection);
+      const text = lines.join('\n');
+      if (text !== shown) {
+        shown = text;
+        ctx.report(text);
+      }
+      if (rejection !== logged) {
+        logged = rejection;
+        if (rejection) ctx.log(`${ctx.nodeId}: ${rejection}`);
+      }
+      return Object.keys(out).length > 0 ? out : undefined;
+    } catch (e) {
+      ctx.log(`${ctx.nodeId}: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+  const read = (inputs: PortValues) => {
+    const projection = (inputs.projection as ProjectionValue | undefined) ?? null;
+    if (projection !== input) {
+      input = projection;
+      inputChanged = true;
+    }
+  };
   return {
     init(inputs) {
-      camera = { projection: (inputs.projection as ProjectionValue | undefined) ?? null };
-      return { camera };
+      read(inputs);
+      return { ...refresh(), camera };
     },
     update(inputs) {
-      const projection = (inputs.projection as ProjectionValue | undefined) ?? null;
-      if (projection !== camera.projection) {
-        camera = { projection };
-        return { camera };
-      }
+      read(inputs);
+      return refresh();
+    },
+    onParamChange() {
+      return refresh();
     },
   };
 };

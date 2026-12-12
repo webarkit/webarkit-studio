@@ -686,10 +686,18 @@ export const CORE_NODES: NodeDefinition[] = [
     label: 'AR Camera',
     category: 'scene',
     provider: 'core',
-    description: 'Camera driven by the tracker projection (camera intrinsics). Near / far planes: planned.',
+    description:
+      "Camera driven by the tracker projection (camera intrinsics). Override on: its near / far planes replace the tracker's " +
+      "(Controller Settings' near / far then apply only to the tracker). In Scene view the orbit's distance limits still follow " +
+      "the tracker's planes, so content beyond this far plane is clipped. The field of view (vertical, degrees) is shown and " +
+      "output, never set: a value other than the physical camera's would misplace content against the video.",
     inputs: { projection: { type: 'projection', label: 'Projection' } },
-    outputs: { camera: { type: 'camera', label: 'Camera' } },
-    params: {},
+    outputs: { camera: { type: 'camera', label: 'Camera' }, fov: { type: 'number', label: 'Field of view (°)' } },
+    params: {
+      override: { kind: 'boolean', label: 'Override planes', default: false, live: true },
+      near: { kind: 'number', label: 'Near plane (mm)', default: 10, min: 0.1, max: 1000, step: 1, live: true },
+      far: { kind: 'number', label: 'Far plane (mm)', default: 10000, min: 1, max: 100000, step: 100, live: true },
+    },
   },
   {
     type: 'scene.light',
