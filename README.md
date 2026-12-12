@@ -961,7 +961,8 @@ worker (`createNFTTrackerWorker` from `@webarkit/jsartoolkit-nft/client`,
 - Near / far are in marker units (mm). Controller Settings defaults to
   10 mm / 10 m; without a settings node the library planes (0.1 / 1000) are used,
   so content farther than 1 m from the camera is clipped. An AR Camera with its
-  override on replaces them in the projection it gives the renderer; the tracker keeps its own.
+  override on replaces them in the projection it gives the renderer; the tracker keeps its own. Render Script
+  takes the tracker's projection directly, so AR Camera's override does not reach it.
 - The data-oriented API proposal,
   [jsartoolkitNFT#720](https://github.com/webarkit/jsartoolkitNFT/issues/720)
   (`docs/proposals/`), is still open upstream; 1.15.0 ships its tracker facade,

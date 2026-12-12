@@ -9,7 +9,7 @@ import { materialSpec, textureSpec, type MaterialSpec } from '../../core/materia
 import { lightSpec, shadowCatcherSpec } from '../../core/light';
 import { environmentSpec, ONE_ENVIRONMENT } from '../../core/environment';
 import { markerOffset, nonZeroScale } from '../../core/math';
-import { fovY, withPlanes } from '../../core/projection';
+import { fovY, planeTerms, withPlanes } from '../../core/projection';
 import { transformMatrix, type MaterialSetup, type TextureSource } from '../renderers/adapter';
 import { LOAD_HINT, sourceUrl } from './sources';
 import type {
@@ -37,9 +37,6 @@ export const sceneNode: NodeFactory = (params) => ({
   },
 });
 
-/** A pair of planes the projection can use: both finite, near above 0 and below far. */
-const validPlanes = (near: number, far: number) => Number.isFinite(near) && Number.isFinite(far) && near > 0 && far > near;
-
 /**
  * scene.arCamera — passes the tracker projection on as a renderer-agnostic camera (#218). With `override` on, its
  * near / far replace the tracker's (`withPlanes`). An invalid pair is ignored: the last valid one stays (the
@@ -65,12 +62,12 @@ export const arCamera: NodeFactory = (params, ctx) => {
       const near = Number(params.near);
       const far = Number(params.far);
       const on = params.override === true;
-      const valid = validPlanes(near, far);
-      if (valid) lastValid = { near, far };
+      const valid = planeTerms(near, far) !== null;
+      if (on && valid) lastValid = { near, far };
       const pair = on ? (valid ? { near, far } : lastValid) : null;
       const out: PortValues = {};
       if (first || inputChanged || on !== overridden || pair?.near !== applied?.near || pair?.far !== applied?.far) {
-        camera = { projection: pair && input ? withPlanes(input, pair.near, pair.far) : input };
+        camera = { projection: pair && input && input.length >= 16 ? withPlanes(input, pair.near, pair.far) : input };
         out.camera = camera;
       }
       first = false;
@@ -78,8 +75,8 @@ export const arCamera: NodeFactory = (params, ctx) => {
       overridden = on;
       applied = pair;
       const f = fovY(camera.projection);
-      if (f !== null && f !== fov) {
-        fov = f;
+      if (f !== fov) {
+        fov = f; // null once the projection given out has no field of view any more
         out.fov = f;
       }
       // The text on the node, and the rejection (once in the log).

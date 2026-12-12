@@ -127,11 +127,12 @@ describe('scene.arCamera factory', () => {
     const n = on.report.mock.calls.length;
     on.outs.update(AR_PROJECTION);
     on.outs.update(AR_PROJECTION);
-    on.outs.set('far', 40); // still invalid (500 > 40), the text is unchanged
-    expect(on.report.mock.calls.length).toBeGreaterThanOrEqual(n); // the rejection names far 40 now
-    const m = on.report.mock.calls.length;
+    expect(on.report.mock.calls.length).toBe(n); // nothing changed: no report
+    on.outs.set('far', 40); // still invalid (500 > 40), but the rejection names far 40 now: one report
+    expect(on.report.mock.calls.length).toBe(n + 1);
+    expect(lastReport(on.report)).toContain('near 500 / far 40 ignored');
     on.outs.update(AR_PROJECTION);
-    expect(on.report.mock.calls.length).toBe(m);
+    expect(on.report.mock.calls.length).toBe(n + 1);
     expect(off.report).toHaveBeenCalledTimes(1);
   });
 
@@ -157,6 +158,38 @@ describe('scene.arCamera factory', () => {
     const out = t.outs.update(wider) as PortValues;
     expect(out.fov).toBeCloseTo(fovY(wider)!, 10);
     expect(keys(t.outs.update(Array.from(wider)))).not.toContain('fov');
+  });
+
+  it('9b. fov goes to null once when the projection given out has none, and stays absent if there never was one', () => {
+    const t = make({ override: true, near: 10, far: 50 });
+    const out = t.outs.update(null) as PortValues;
+    expect(Object.hasOwn(out, 'fov')).toBe(true);
+    expect(out.fov).toBeNull();
+    expect(keys(t.outs.update(null))).toEqual([]);
+    expect(t.outs.update(Array.from(AR_PROJECTION))!.fov).toBeCloseTo(FOV, 10);
+    const bad = Array.from(AR_PROJECTION);
+    bad[5] = 0;
+    expect((t.outs.update(bad) as PortValues).fov).toBeNull();
+    expect(keys(t.outs.update(Array.from(bad)))).not.toContain('fov');
+  });
+
+  it('9c. the last valid pair is the last one applied: not one seen while override was off', () => {
+    const t = make({ override: false, near: 10, far: 50 });
+    t.outs.set('near', 5);
+    t.outs.set('far', 8);
+    t.outs.set('far', 3); // invalid, override off
+    const out = t.outs.set('override', true) as PortValues;
+    expect((out.camera as CameraValue).projection).toBe(AR_PROJECTION);
+    expect(lastReport(t.report)).toContain("keeping the tracker's planes");
+  });
+
+  it('9d. a projection shorter than 16 elements is passed on unchanged with override on', () => {
+    const empty: number[] = [];
+    const t = make({ override: true, near: 10, far: 50 }, empty);
+    expect(t.camera().projection).toBe(empty);
+    const short = [1, 2, 3];
+    expect((t.outs.update(short) as PortValues).camera).toEqual({ projection: short });
+    expect(t.camera().projection).toBe(short);
   });
 
   it('never throws on odd values', () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fovY, perspective, withPlanes } from '../../src/core/projection';
+import { fovY, perspective, planeTerms, withPlanes } from '../../src/core/projection';
 import { AR_PROJECTION } from './conformance/ar-projection';
 
 const project = (p: readonly number[], v: [number, number, number]) => {
@@ -48,6 +48,23 @@ describe('withPlanes', () => {
       expect(out).toEqual([...AR_PROJECTION]);
       expect(out).not.toBe(AR_PROJECTION);
     }
+  });
+});
+
+describe('planeTerms', () => {
+  it('gives P[10] and P[14] for a valid pair', () => {
+    expect(planeTerms(10, 50)).toEqual({ p10: -(50 + 10) / (50 - 10), p14: (-2 * 50 * 10) / (50 - 10) });
+  });
+
+  it('is null for an invalid pair', () => {
+    for (const [n, f] of [[NaN, 10], [1, Infinity], [0, 10], [-1, 10], [5, 5], [5, 2]] as const) expect(planeTerms(n, f)).toBeNull();
+  });
+
+  it('is null when a term overflows, and withPlanes then returns an unchanged copy', () => {
+    expect(planeTerms(1e308, 1.7e308)).toBeNull();
+    const out = withPlanes(AR_PROJECTION, 1e308, 1.7e308);
+    expect(out).toEqual([...AR_PROJECTION]);
+    expect(out).not.toBe(AR_PROJECTION);
   });
 });
 

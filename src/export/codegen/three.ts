@@ -11,6 +11,7 @@ import { materialSpec, textureSpec, type MaterialSide, type MaterialSpec, type T
 import { rgbaToHex } from '../../core/color';
 import { DIRECTIONAL_SHADOW_NEAR, directionalShadowFar, engineIntensity, lightSpec, normalizeLight, shadowCatcherSpec, SHADOW_EXTENT, SPOT_SHADOW_FAR, SPOT_SHADOW_NEAR, type NormalLight } from '../../core/light';
 import { environmentSpec } from '../../core/environment';
+import { planeTerms } from '../../core/projection';
 import { exposureOf, pixelRatioCap } from '../../core/renderer';
 import type { CodeEmitContext, CodeEmitter } from './types';
 import { commentText, templateText } from './text';
@@ -178,9 +179,9 @@ const arCamera: CodeEmitter = (ctx) => {
   if (ctx.params.override === true) {
     const near = Number(ctx.params.near);
     const far = Number(ctx.params.far);
-    if (Number.isFinite(near) && Number.isFinite(far) && near > 0 && far > near) {
-      const p10 = -(far + near) / (far - near);
-      const p14 = (-2 * far * near) / (far - near);
+    const terms = planeTerms(near, far);
+    if (terms) {
+      const { p10, p14 } = terms;
       planes = `\n// Its own near / far planes (override): ${near} / ${far} mm.\n${c}.projectionMatrix.elements[10] = ${p10};\n${c}.projectionMatrix.elements[14] = ${p14};`;
     } else {
       planes = `\n// near ${commentText(String(ctx.params.near))} / far ${commentText(String(ctx.params.far))} ignored (near must be above 0 and below far): the tracker's planes are kept.`;
@@ -194,7 +195,7 @@ ${c}.matrixAutoUpdate = false;
 ${c}.projectionMatrix.fromArray(${projection});${planes}
 ${c}.projectionMatrixInverse.copy(${c}.projectionMatrix).invert();`,
     // The vertical field of view, in degrees, from the projection's y scale (the planes do not touch it).
-    outputs: { camera: c, fov: `(2 * Math.atan(1 / ${c}.projectionMatrix.elements[5]) * 180 / Math.PI)` },
+    outputs: { camera: c, fov: `((s) => (Number.isFinite(s) && s > 0 ? (2 * Math.atan(1 / s) * 180) / Math.PI : null))(${c}.projectionMatrix.elements[5])` },
   };
 };
 

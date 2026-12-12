@@ -350,6 +350,13 @@ describe('source code export, AR Camera near / far (#218)', () => {
     expect(() => parse(main, { ecmaVersion: 'latest', sourceType: 'module' })).not.toThrow();
   });
 
+  it('a pair whose terms overflow is ignored like an invalid one', () => {
+    const main = mainWith({ override: true, near: 1e308, far: 1.7e308 });
+    expect(elementLines(main)).toEqual([]);
+    expect(ignoreComment(main)).toHaveLength(1);
+    expect(() => parse(main, { ecmaVersion: 'latest', sourceType: 'module' })).not.toThrow();
+  });
+
   it('a near / far that is text stays on one comment line', () => {
     const main = mainWith({ override: true, near: 'a\nb\u2028c', far: 50 });
     expect(ignoreComment(main)).toHaveLength(1);
@@ -371,5 +378,8 @@ describe('source code export, AR Camera near / far (#218)', () => {
     const f = 1 / Math.tan((45 * Math.PI) / 360);
     const value = new Function('cam', `return ${fov};`)({ projectionMatrix: { elements: [0, 0, 0, 0, 0, f] } });
     expect(value).toBeCloseTo(45, 9);
+    // A y scale that is not finite or not above 0 gives null, never NaN or a negative angle.
+    const at = (s: number) => new Function('cam', `return ${fov};`)({ projectionMatrix: { elements: [0, 0, 0, 0, 0, s] } });
+    for (const s of [0, -1, Number.NaN, Number.POSITIVE_INFINITY, undefined]) expect(at(s as number)).toBeNull();
   });
 });

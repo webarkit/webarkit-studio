@@ -29,10 +29,22 @@ const DEFAULT_ASPECT = 1;
  */
 export function withPlanes(projection: ArrayLike<number>, near: number, far: number): number[] {
   const out = Array.from({ length: 16 }, (_, i) => projection[i]);
-  if (!Number.isFinite(near) || !Number.isFinite(far) || near <= 0 || far <= near) return out;
-  out[10] = -(far + near) / (far - near);
-  out[14] = (-2 * far * near) / (far - near);
+  const terms = planeTerms(near, far);
+  if (!terms) return out;
+  out[10] = terms.p10;
+  out[14] = terms.p14;
   return out;
+}
+
+/**
+ * The one rule for a pair of planes: P[10] and P[14] for them, or `null` when the pair is not usable (either not
+ * finite, `near <= 0`, `far <= near`, or a term that overflows to a non-finite number).
+ */
+export function planeTerms(near: number, far: number): { p10: number; p14: number } | null {
+  if (!Number.isFinite(near) || !Number.isFinite(far) || near <= 0 || far <= near) return null;
+  const p10 = -(far + near) / (far - near);
+  const p14 = (-2 * far * near) / (far - near);
+  return Number.isFinite(p10) && Number.isFinite(p14) ? { p10, p14 } : null;
 }
 
 /**
