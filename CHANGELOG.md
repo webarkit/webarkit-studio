@@ -30,6 +30,7 @@ The project is in its prototype stage: versions follow SemVer, and 0.x releases 
   Three.js and Babylon.js; missing normals are computed, the mesh rests on the marker by its bounds, and an invalid value
   is reported on the node. A Script may output one (`out shape meshData`). The source code export writes the `json`
   shape (a wired input is refused by name). A new Custom Geometry demo draws a ribbon a script computes, in vertex colours.
+  For plugin authors, Mesh Data is a new core socket type, a studio internal (`@webarkit/studio-plugin-api` 1.13.0).
 
 ## [0.4.2] - 2026-12-03
 
