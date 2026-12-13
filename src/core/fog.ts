@@ -73,7 +73,8 @@ export function normalizeFog(spec: FogSpec): { spec: FogSpec; changed: string[] 
   const start = clamped(spec.start, FOG_DEFAULTS.start, 'start', MAX_DISTANCE);
   let end = clamped(spec.end, FOG_DEFAULTS.end, 'end', MAX_DISTANCE);
   const density = clamped(spec.density, FOG_DEFAULTS.density, 'density', MAX_DENSITY);
-  if (end <= start) {
+  // Compared as the GPU holds them (float32): two edges ordered in float64 can be equal there, near the top of the range.
+  if (Math.fround(end) <= Math.fround(start)) {
     end = start + 1;
     if (fogMode(spec.mode) === 'linear') changed.push(`end must be above start: end set to ${end}`);
   }

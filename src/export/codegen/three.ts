@@ -416,7 +416,10 @@ const fog: CodeEmitter = (ctx) => {
   const s = required(ctx, 'scene');
   paramsOnly(ctx, 'color', 'start', 'end', 'density');
   const { spec } = normalizeFog(fogSpec(params));
-  const fogged = spec.mode === 'exp2' ? `new THREE.FogExp2(${literal(spec.color)}, ${decimal(spec.density)})` : `new THREE.Fog(${literal(spec.color)}, ${decimal(spec.start)}, ${decimal(spec.end)})`;
+  // The numbers as round-trip literals, not decimal()'s six decimals: a density of 1e-7 would become 0, and two close edges
+  // equal. normalizeFog() gives finite numbers only.
+  const n = (v: number) => String(v);
+  const fogged = spec.mode === 'exp2' ? `new THREE.FogExp2(${literal(spec.color)}, ${n(spec.density)})` : `new THREE.Fog(${literal(spec.color)}, ${n(spec.start)}, ${n(spec.end)})`;
   return {
     imports: [THREE_IMPORT],
     setup: `// Fades the content toward its colour with the view depth; the shadow catcher and lines are not fogged. One per scene.\n${s}.fog = ${fogged};`,

@@ -113,6 +113,16 @@ describe('normalizeFog (#219)', () => {
     expect(Math.fround(both.spec.end)).toBeGreaterThan(Math.fround(both.spec.start));
   });
 
+  it('an ordered pair that is equal in float32 (the GPU\'s precision) gets end = start + 1, and says so in linear mode', () => {
+    // 99999.999 < 100000 in float64, but both are 100000 in float32, where smoothstep's edges would be equal.
+    expect(Math.fround(99999.999)).toBe(Math.fround(100000));
+    const r = normalizeFog(spec({ start: 99999.999, end: 100000 }));
+    expect(r.spec.end).toBe(99999.999 + 1);
+    expect(Math.fround(r.spec.start)).toBeLessThan(Math.fround(r.spec.end));
+    expect(r.changed.join('; ')).toMatch(/end must be above start/);
+    expect(normalizeFog(spec({ mode: 'exp2', start: 99999.999, end: 100000 })).changed).toEqual([]);
+  });
+
   it('the values at the maxima are left as they are', () => {
     expect(normalizeFog(spec({ start: 99999, end: 100000, density: 1 }))).toEqual({ spec: spec({ start: 99999, end: 100000, density: 1 }), changed: [] });
   });

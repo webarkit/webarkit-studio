@@ -426,6 +426,15 @@ describe('source code export, scene.fog (#219)', () => {
     expect(main(withFog({ start: -5, end: 50 }))).toContain('new THREE.Fog("#ffffff", 0, 50);');
   });
 
+  it('writes the fog\'s numbers as round-trip literals: a small density, and close edges, stay as the runtime uses them', () => {
+    expect(main(withFog({ mode: 'exp2', density: 1e-7 }))).toContain('scene.fog = new THREE.FogExp2("#ffffff", 1e-7);');
+    // Distinct in float32, equal at six decimals.
+    expect(Math.fround(1e-7)).toBeLessThan(Math.fround(2e-7));
+    expect(main(withFog({ start: 1e-7, end: 2e-7 }))).toContain('scene.fog = new THREE.Fog("#ffffff", 1e-7, 2e-7);');
+    expect(Math.fround(1.0000001)).toBeLessThan(Math.fround(1.0000003));
+    expect(main(withFog({ start: 1.0000001, end: 1.0000003 }))).toContain('new THREE.Fog("#ffffff", 1.0000001, 1.0000003);');
+  });
+
   it('a param that is not what it should be gives the defaults, never a throw', () => {
     const code = main(withFog({ mode: '__proto__', color: 'nope', start: 'x', end: NaN, density: {} }));
     expect(code).toContain('scene.fog = new THREE.Fog("#ffffff", 100, 1000);');
