@@ -19,7 +19,8 @@ import type { AdapterOp, Harness, LinesDesc, OpenOptions, SceneDesc, V3 } from '
 import type { MaterialSpec, TextureSpec } from '../../src/core/material';
 import type { LightSpec } from '../../src/core/light';
 import type { EnvironmentSpec } from '../../src/core/environment';
-import type { GeometrySpec } from '../../src/core/geometry';
+import { customSpec, type GeometrySpec } from '../../src/core/geometry';
+import { readMeshData, type MeshData } from '../../src/core/mesh-data';
 import type { FogSpec } from '../../src/core/fog';
 import { axesSegments, gridSegments, HELPER_DEFAULTS, outlineSegments, type LineSpec } from '../../src/core/helpers';
 import { multiplyMatrices, nonZeroScale, transformMatrix, transformPoint } from '../../src/core/math';
@@ -551,6 +552,8 @@ test.describe('conformance: SceneHandle (the adapters as the studio drives them)
     | { region: string; is: 'changed'; from: string; /** #195: only this engine; both when omitted. */ engine?: Engine }
     /** #219: per engine, RGBA within SAME of the same region in frame `from` (fog that must not reach an object). */
     | { region: string; is: 'unchanged'; from: string }
+    /** #220: per engine, RGB within SAME of `value` (a value pinned in the test: vertex colours read as linear). */
+    | { region: string; is: 'rgb'; value: number[] }
   ) & {
     /** The frame the rule reads: a `render` operation's `capture`; the final frame when omitted. */
     frame?: string;
@@ -743,6 +746,50 @@ test.describe('conformance: SceneHandle (the adapters as the studio drives them)
     ]);
   /** The ops of a fog case: its scene, the frame without fog, then the fog. */
   const fogged = (scene: AdapterOp[], spec: FogSpec): AdapterOp[] => [...scene, { op: 'render', capture: 'nofog' }, { op: 'setFog', spec }];
+
+  // #220: custom geometry (geometry.custom's spec) through the adapters' createGeometry and setGeometry, never the
+  // harness's own VertexData ("conformance: custom geometry shown"). Each spec is a meshData value read by the core, as
+  // the node reads it (readMeshData, then customSpec): plain JSON, so it crosses page.evaluate. Its normals are the
+  // core's where none are given. Two meshes side by side, 80 mm away, at x −30 and +30 mm, show at px 40 and 88: a
+  // triangle of half side 20 mm covers px 24..56 (or 72..104) across and 48..80 down, and its regions L and R sit at
+  // its middle (the box of `box()` there too).
+  const meshSpec = (data: MeshData): GeometrySpec => {
+    const read = readMeshData(data);
+    if ('problem' in read) throw new Error(`meshData: ${read.problem}`);
+    return customSpec(read.data);
+  };
+  /** A triangle of half side h about the origin, in the XY plane, counter-clockwise seen from +Z (facing the camera). */
+  const triPositions = (h: number) => [-h, -h, 0, h, -h, 0, 0, h, 0];
+  const perVertex = (n: number, v: number[]) => [...Array(n)].flatMap(() => v);
+  const VCOLOUR = [0.5, 0.25, 0.75];
+  /** VCOLOUR read as linear and encoded for the sRGB output (#215: no translation on either engine). */
+  const VCOLOUR_PIXEL = [188, 137, 225];
+  const rgbTri = (h = 20, alpha?: number) => meshSpec({ positions: triPositions(h), indices: [0, 1, 2], colors: perVertex(3, alpha === undefined ? VCOLOUR : [...VCOLOUR, alpha]) });
+  /** A custom mesh `id` of `spec` at `at`, at the root, drawn with `material`, or its own material when omitted. */
+  const customOps = (id: string, spec: GeometrySpec, at: V3, material?: string): AdapterOp[] => [
+    { op: 'createGeometry', id: `${id}_g`, spec },
+    { op: 'createMesh', id, geometry: `${id}_g` },
+    { op: 'setPosition', id, position: at },
+    { op: 'addRoot', id },
+    ...(material ? [{ op: 'setMeshMaterial', mesh: id, material } as AdapterOp] : []),
+  ];
+  const SIDE_BY_SIDE: Record<string, Region> = { L: [38, 64, 4, 4], R: [86, 64, 4, 4] };
+  /** A triangle of half side 30 mm, 80 mm away, centred: px 40..88 down; its region C is inside it at any row 56..72. */
+  const CENTRED: Record<string, Region> = { C: [62, 66, 4, 4] };
+  const plainTri = (h = 30, dx = 0) => meshSpec({ positions: triPositions(h).map((v, i) => (i % 3 === 0 ? v + dx : v)), indices: [0, 1, 2] });
+  const encodeSrgb = (c: number) => 255 * (c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055);
+  /** The pixel of VCOLOUR under an unlit material of sRGB colour `material` (decoded, multiplied, encoded), times `alpha`. */
+  const tinted = (material: number[], alpha = 1) => material.map((m, i) => encodeSrgb(toLinear(255 * m) * VCOLOUR[i]) * alpha);
+  /** A directional light from the upper right front, aimed at the meshes 80 mm away (#220's lit cases). */
+  const SLANT_SUN: AdapterOp[] = lightOps({ kind: 'directional', color: '#ffffff', intensity: 1, position: [100, 50, 100], target: [0, 0, -80] }, 'sun');
+  /** #215's fan (tests/unit/conformance/custom-geometry.test.ts), × 6: three triangles sharing vertex 0, not in one plane. */
+  /**
+   * What row 6 measured (#220), Three.js and Babylon.js within 0.2 of each other: the fan's first triangle with flat
+   * normals (106 everywhere), and with the core's (brighter towards the shared vertex 0; near vertex 1 within LOOK).
+   */
+  const FAN_FLAT_PIXEL = { v0: [106, 106, 106], mid: [106, 106, 106], v1: [106, 106, 106] };
+  const FAN_SMOOTH_PIXEL = { v0: [126.6, 126.6, 126.6], mid: [121.4, 121.4, 121.4], v1: [112.4, 112.4, 112.4] };
+  const FAN = { positions: [0, 0, 0, 10, 0, 0, 0, 10, 0, -2, 0, 2, 0, -3, 3].map((v) => v * 6), indices: [0, 1, 2, 0, 2, 3, 0, 3, 4] };
 
   const CASES: Case[] = [
     ...(['box', 'sphere', 'torusKnot'] as const).map(
@@ -1915,6 +1962,274 @@ test.describe('conformance: SceneHandle (the adapters as the studio drives them)
       regions: { tl: [30, 30, 4, 4], tr: [94, 30, 4, 4], bl: [30, 94, 4, 4], br: [94, 94, 4, 4] },
       rules: fogRules(['tl', 'tr', 'bl', 'br']),
     },
+    {
+      // #220, plan §5: a coloured mesh under a shared scene.material draws with a copy of its own, flagged (Three.js
+      // vertexColors and transparent; Babylon.js hasVertexAlpha and ALPHABLEND), which writeMaterial would reset on a
+      // setMaterial. A box beside it is the opaque control.
+      name: 'custom geometry, RGBA alpha 0.5 under a shared scene.material at opacity 1, then a live setMaterial: still blended, the same on both (#220)',
+      ops: [
+        { op: 'createMaterial', id: 'sm', spec: mat() },
+        ...customOps('c', rgbTri(20, 0.5), [-30, 0, -80], 'sm'),
+        ...box('b', 30, [30, 0, -80]),
+        { op: 'addRoot', id: 'b' },
+        { op: 'render', capture: 'before' },
+        { op: 'setMaterial', id: 'sm', spec: mat({ color: [0.5, 1, 0.5] }) },
+      ],
+      regions: { c: SIDE_BY_SIDE.L, b: SIDE_BY_SIDE.R },
+      rules: [
+        { frame: 'before', region: 'b', is: 'drawn' },
+        { frame: 'before', region: 'c', is: 'alpha', value: 128 },
+        { frame: 'before', region: 'c', is: 'same' },
+        { frame: 'before', region: 'c', is: 'rgb', value: tinted([1, 1, 1], 0.5) },
+        { region: 'b', is: 'drawn' },
+        { region: 'c', is: 'alpha', value: 128 },
+        { region: 'c', is: 'same' },
+        { region: 'c', is: 'rgb', value: tinted([0.5, 1, 0.5], 0.5) },
+        { region: 'c', is: 'changed', from: 'before' },
+      ],
+    },
+    {
+      // #220, plan §5: one shared scene.material on a coloured custom mesh and a box. The box keeps the shared material
+      // itself, unflagged: it draws as it did before the custom mesh existed; a setMaterial reaches both.
+      name: 'custom geometry, one shared scene.material on an RGB custom mesh and a box: the box unchanged by it, both follow a setMaterial, the same on both (#220)',
+      ops: [
+        { op: 'createMaterial', id: 'sm', spec: mat({ color: [0.8, 0.6, 0.4] }) },
+        ...customOps('b', { shape: 'box', width: 30, depth: 30, height: 30 }, [30, 0, -80], 'sm'),
+        { op: 'render', capture: 'nocustom' },
+        ...customOps('c', rgbTri(), [-30, 0, -80], 'sm'),
+        { op: 'render', capture: 'custom' },
+        { op: 'setMaterial', id: 'sm', spec: mat({ color: [0.4, 0.6, 0.8] }) },
+      ],
+      regions: { c: SIDE_BY_SIDE.L, b: SIDE_BY_SIDE.R },
+      rules: [
+        { frame: 'nocustom', region: 'b', is: 'drawn' },
+        { frame: 'nocustom', region: 'b', is: 'same' },
+        { frame: 'custom', region: 'b', is: 'drawn' },
+        { frame: 'custom', region: 'c', is: 'drawn' },
+        { frame: 'custom', region: 'c', is: 'same' },
+        { frame: 'custom', region: 'c', is: 'rgb', value: tinted([0.8, 0.6, 0.4]) },
+        { frame: 'custom', region: 'b', is: 'same' },
+        { frame: 'custom', region: 'b', is: 'unchanged', from: 'nocustom' },
+        { region: 'b', is: 'drawn' },
+        { region: 'c', is: 'drawn' },
+        { region: 'b', is: 'same' },
+        { region: 'c', is: 'same' },
+        { region: 'c', is: 'rgb', value: tinted([0.4, 0.6, 0.8]) },
+        { region: 'b', is: 'changed', from: 'custom' },
+        { region: 'c', is: 'changed', from: 'custom' },
+      ],
+    },
+    {
+      name: 'custom geometry, a triangle counter-clockwise from +Z, side front: drawn, the same silhouette on both (#220)',
+      ops: [{ op: 'createMaterial', id: 'sm', spec: mat() }, ...customOps('t', plainTri(), [0, 0, -80], 'sm')],
+      regions: CENTRED,
+      rules: [{ region: 'C', is: 'drawn' }, { region: 'C', is: 'same' }, { row: 56, is: 'edges' }, { row: 72, is: 'edges' }],
+    },
+    {
+      // The adapters' winding: Babylon.js's indices are reversed per triangle (#215), so a clockwise one is a back face.
+      name: 'custom geometry, the same triangle given clockwise, side front: culled on both, a counter-clockwise one beside it drawn (#220)',
+      ops: [
+        { op: 'createMaterial', id: 'sm', spec: mat() },
+        ...customOps('cw', meshSpec({ positions: triPositions(20), indices: [0, 2, 1] }), [-30, 0, -80], 'sm'),
+        ...customOps('ccw', plainTri(20), [30, 0, -80], 'sm'),
+      ],
+      regions: SIDE_BY_SIDE,
+      rules: [{ region: 'L', is: 'empty' }, { region: 'R', is: 'drawn' }, { region: 'R', is: 'same' }],
+    },
+    {
+      // Babylon.js draws nothing unindexed (#215, "facing"): its adapter gives 0…n−1, reversed.
+      name: 'custom geometry, an unindexed triangle: drawn, the same silhouette on both (#220)',
+      ops: [{ op: 'createMaterial', id: 'sm', spec: mat() }, ...customOps('t', meshSpec({ positions: triPositions(30) }), [0, 0, -80], 'sm')],
+      regions: CENTRED,
+      rules: [{ region: 'C', is: 'drawn' }, { region: 'C', is: 'same' }, { row: 56, is: 'edges' }, { row: 72, is: 'edges' }],
+    },
+    {
+      name: 'custom geometry, RGB vertex colours (0.5, 0.25, 0.75), unlit: changed from a white triangle, the same on both (#220)',
+      ops: [
+        { op: 'createMaterial', id: 'sm', spec: mat() },
+        ...customOps('w', plainTri(), [0, 0, -80], 'sm'),
+        { op: 'render', capture: 'white' },
+        { op: 'setVisible', id: 'w', visible: false },
+        ...customOps('c', rgbTri(30), [0, 0, -80], 'sm'),
+      ],
+      regions: CENTRED,
+      rules: [
+        { frame: 'white', region: 'C', is: 'drawn' },
+        { frame: 'white', region: 'C', is: 'same' },
+        { region: 'C', is: 'drawn' },
+        { region: 'C', is: 'same' },
+        { region: 'C', is: 'changed', from: 'white' },
+      ],
+    },
+    {
+      // Colours are linear on both engines (#215): (0.5, 0.25, 0.75) is 188 / 137 / 225, not 128 / 64 / 191 (sRGB).
+      name: 'custom geometry, RGB vertex colours read as linear: 188 / 137 / 225 on both (#220)',
+      ops: [{ op: 'createMaterial', id: 'sm', spec: mat() }, ...customOps('c', rgbTri(30), [0, 0, -80], 'sm')],
+      regions: CENTRED,
+      rules: [{ region: 'C', is: 'drawn' }, { region: 'C', is: 'same' }, { region: 'C', is: 'rgb', value: VCOLOUR_PIXEL }],
+    },
+    {
+      // No normals given: the core computes them, area-weighted (meshNormals), and both adapters draw those. #215's fan
+      // at (−20, −20, −80): its first triangle (face normal +Z) covers px 48..96 across, 32..80 down. The shared vertex 0
+      // gets (0.20, 0.05, 0.98), vertex 2 (0.16, 0, 0.99), vertex 1 (0, 0, 1): a light grazing from +X (70° from the
+      // normal, intensity 3) brightens the first triangle near vertex 0 (v0) and at its middle (mid) against flat per-face
+      // normals, and barely near vertex 1 (v1). The control frame `flat` draws the same fan unindexed, where the core
+      // gives each face its own normal; `setGeometry` then gives the indexed fan with no normals.
+      name: "custom geometry, no normals (#215's fan), lit by a grazing directional light: the core's area-weighted normals, not flat ones, the same on both (#220)",
+      ops: [
+        ...lightOps({ kind: 'directional', color: '#ffffff', intensity: 3, position: [94, 0, -46], target: [0, 0, -80] }, 'sun'),
+        ...LIT_OPS,
+        ...customOps('fan', meshSpec({ positions: FAN.indices.flatMap((i) => FAN.positions.slice(3 * i, 3 * i + 3)) }), [-20, -20, -80], 'lit'),
+        { op: 'render', capture: 'flat' },
+        { op: 'setGeometry', id: 'fan_g', spec: meshSpec(FAN) },
+      ],
+      regions: { v0: [52, 72, 4, 4], mid: [62, 62, 4, 4], v1: [82, 72, 4, 4] },
+      rules: [
+        ...(['v0', 'mid', 'v1'] as const).flatMap((region): Rule[] => [
+          { frame: 'flat', region, is: 'drawn' },
+          { frame: 'flat', region, is: 'same' },
+          { frame: 'flat', region, is: 'rgb', value: FAN_FLAT_PIXEL[region] },
+          { region, is: 'drawn' },
+          { region, is: 'same' },
+          { region, is: 'rgb', value: FAN_SMOOTH_PIXEL[region] },
+        ]),
+        { region: 'v0', is: 'changed', from: 'flat' },
+        { region: 'mid', is: 'changed', from: 'flat' },
+      ],
+    },
+    {
+      // Normals given are used as given: the triangle with the core's (0, 0, 1), then the same positions with normals
+      // turned away from the light, (−0.6, 0, 0.8): it darkens on both.
+      name: 'custom geometry, normals given, lit: used as given, the same on both (#220)',
+      ops: [
+        ...SLANT_SUN,
+        ...LIT_OPS,
+        ...customOps('t', plainTri(), [0, 0, -80], 'lit'),
+        { op: 'render', capture: 'computed' },
+        { op: 'setGeometry', id: 't_g', spec: meshSpec({ positions: triPositions(30), indices: [0, 1, 2], normals: perVertex(3, [-0.6, 0, 0.8]) }) },
+      ],
+      regions: CENTRED,
+      rules: [
+        { frame: 'computed', region: 'C', is: 'drawn' },
+        { frame: 'computed', region: 'C', is: 'same' },
+        { region: 'C', is: 'drawn' },
+        { region: 'C', is: 'same' },
+        { region: 'C', is: 'changed', from: 'computed' },
+      ],
+    },
+    {
+      // The mesh's own material (createMesh's), lit: RGBA blends at alpha 0.5; an RGB mesh beside it stays opaque.
+      name: "custom geometry, RGBA alpha 0.5 on the mesh's own material, lit: blended, an RGB one opaque, the same on both (#220)",
+      ops: [...SLANT_SUN, ...customOps('c', rgbTri(20, 0.5), [-30, 0, -80]), ...customOps('o', rgbTri(20), [30, 0, -80])],
+      regions: SIDE_BY_SIDE,
+      rules: [
+        { region: 'R', is: 'drawn' },
+        { region: 'R', is: 'same' },
+        { region: 'L', is: 'alpha', value: 128 },
+        { region: 'L', is: 'same' },
+        { region: 'L', is: 'sameAlpha' },
+      ],
+    },
+    {
+      // uvs as given: a quad of 60 mm at 50 mm (px 26..102), uv (0, 0) at its (−, −) corner, the quadrants image the
+      // same way up as on a plane (#133). The plan names a data texture; the adapters' textures are images (createTexture),
+      // so the quadrants canvas stands in, each quadrant pinned so a flip both engines shared would not pass.
+      name: 'custom geometry, uvs with the quadrants texture, unlit: each quadrant where its uvs put it, the same on both (#220)',
+      ops: [
+        { op: 'createTexture', id: 'tx', source: 'quadrants', spec: tex() },
+        { op: 'createMaterial', id: 'sm', spec: mat(), map: 'tx' },
+        ...customOps('q', meshSpec({ positions: [-30, -30, 0, 30, -30, 0, 30, 30, 0, -30, 30, 0], indices: [0, 1, 2, 0, 2, 3], uvs: [0, 0, 1, 0, 1, 1, 0, 1] }), [0, 0, -50], 'sm'),
+      ],
+      regions: { tl: [36, 36, 8, 8], tr: [84, 36, 8, 8], bl: [36, 84, 8, 8], br: [84, 84, 8, 8] },
+      rules: (
+        [
+          ['tl', [255, 0, 0]],
+          ['tr', [0, 255, 0]],
+          ['bl', [0, 0, 255]],
+          ['br', [255, 255, 255]],
+        ] as const
+      ).flatMap(([region, value]): Rule[] => [{ region, is: 'drawn' }, { region, is: 'same' }, { region, is: 'rgb', value: [...value] }]),
+    },
+    {
+      // setGeometry on a running scene: the triangle moves from the left to the right of the mesh's origin.
+      name: 'custom geometry, a live setGeometry from one shape to another: the mesh follows, the same on both (#220)',
+      ops: [{ op: 'createMaterial', id: 'sm', spec: mat() }, ...customOps('t', plainTri(20, -30), [0, 0, -80], 'sm'), { op: 'render', capture: 'first' }, { op: 'setGeometry', id: 't_g', spec: plainTri(20, 30) }],
+      regions: SIDE_BY_SIDE,
+      rules: [
+        { frame: 'first', region: 'L', is: 'drawn' },
+        { frame: 'first', region: 'R', is: 'empty' },
+        { frame: 'first', region: 'L', is: 'same' },
+        { region: 'R', is: 'drawn' },
+        { region: 'L', is: 'empty' },
+        { region: 'R', is: 'same' },
+        { region: 'L', is: 'changed', from: 'first' },
+        { region: 'R', is: 'changed', from: 'first' },
+      ],
+    },
+    {
+      // A coloured mesh under a shared material draws with its copy; plain data gives it the shared material back.
+      name: "custom geometry, a live setGeometry from RGB to no colours under a shared scene.material: the material's own colour, the same on both (#220)",
+      ops: [
+        { op: 'createMaterial', id: 'sm', spec: mat({ color: [0.8, 0.6, 0.4] }) },
+        ...customOps('t', rgbTri(30), [0, 0, -80], 'sm'),
+        { op: 'render', capture: 'coloured' },
+        { op: 'setGeometry', id: 't_g', spec: plainTri() },
+      ],
+      regions: CENTRED,
+      rules: [
+        { frame: 'coloured', region: 'C', is: 'drawn' },
+        { frame: 'coloured', region: 'C', is: 'same' },
+        { frame: 'coloured', region: 'C', is: 'rgb', value: tinted([0.8, 0.6, 0.4]) },
+        { region: 'C', is: 'drawn' },
+        { region: 'C', is: 'same' },
+        { region: 'C', is: 'rgb', value: [204, 153, 102] },
+        { region: 'C', is: 'changed', from: 'coloured' },
+      ],
+    },
+    {
+      // geometry.custom's output before any valid data: no vertices (EMPTY_CUSTOM). readMeshData refuses it, so the
+      // spec is written as the core's constant is. On its own material and on a shared one, beside a drawn box.
+      name: 'custom geometry, an empty geometry beside a box: nothing drawn where it is, the box drawn, no throw, on both (#220)',
+      ops: [
+        { op: 'createMaterial', id: 'sm', spec: mat() },
+        ...customOps('e', { shape: 'custom', positions: [], normals: [] }, [-30, 0, -80]),
+        ...customOps('es', { shape: 'custom', positions: [], normals: [] }, [-30, 0, -80], 'sm'),
+        ...box('b', 30, [30, 0, -80]),
+        { op: 'addRoot', id: 'b' },
+      ],
+      regions: SIDE_BY_SIDE,
+      rules: [{ region: 'L', is: 'empty' }, { region: 'R', is: 'drawn' }, { region: 'R', is: 'same' }],
+    },
+    {
+      // One RGBA mesh that overlaps itself: two parallel quads, the near one (red, 20 mm half side, at the mesh's origin)
+      // first in index order, the far one (blue, 30 mm, 20 mm behind) after it; at 60 mm both cover the region O. If both
+      // blend, the far one is drawn over the near one: (64, 0, 128) at alpha 191 (0.5 + 0.5 × 0.5); if the near one wrote
+      // depth, the far one is rejected: (128, 0, 0) at 128. A box beside them is the opaque control.
+      name: 'custom geometry, one RGBA mesh at alpha 0.5 overlapping itself, far triangles after near ones: both blend, the same on both (#220)',
+      ops: [
+        { op: 'createMaterial', id: 'sm', spec: mat() },
+        ...customOps(
+          'm',
+          meshSpec({
+            positions: [-20, -20, 0, 20, -20, 0, 20, 20, 0, -20, 20, 0, -30, -30, -20, 30, -30, -20, 30, 30, -20, -30, 30, -20],
+            indices: [0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7],
+            colors: [...perVertex(4, [1, 0, 0, 0.5]), ...perVertex(4, [0, 0, 1, 0.5])],
+          }),
+          [0, 0, -60],
+          'sm',
+        ),
+        ...box('b', 20, [45, 0, -80]),
+        { op: 'addRoot', id: 'b' },
+      ],
+      regions: { O: [60, 60, 8, 8], b: [102, 62, 4, 4] },
+      rules: [
+        { region: 'b', is: 'drawn' },
+        { region: 'O', is: 'same' },
+        { region: 'O', is: 'sameAlpha' },
+        { region: 'O', is: 'alpha', value: 191 },
+        { region: 'O', is: 'rgb', value: [64, 0, 128] },
+      ],
+    },
   ];
 
   const FINAL = 'final';
@@ -2025,6 +2340,11 @@ test.describe('conformance: SceneHandle (the adapters as the studio drives them)
           expect(before, `${engine}: frame "${rule.from}" was read`).toBeDefined();
           const now = r[engine].regions[rule.region];
           expect(Math.max(maxDiff(now, before!), Math.abs(now[3] - before![3])), `${engine} ${rule.region}${at} against "${rule.from}": ${before} → ${now}`).toBeLessThanOrEqual(SAME);
+        }
+      } else if (rule.is === 'rgb') {
+        for (const engine of ENGINES) {
+          const v = r[engine].regions[rule.region];
+          expect(maxDiff(v, rule.value), `${engine} ${rule.region}${at} ${rgb(v)}, expected ${rule.value}`).toBeLessThanOrEqual(SAME);
         }
       } else if (rule.is === 'sameAlpha') expect(Math.abs(b[3] - t[3]), `${rule.region}${at} alpha: ${t[3]} / ${b[3]}`).toBeLessThanOrEqual(SAME);
       else expect(Math.max(maxDiff(b, t), Math.abs(b[3] - t[3])), `${rule.region}${at}: ${t} / ${b}`).toBeLessThanOrEqual(SAME);

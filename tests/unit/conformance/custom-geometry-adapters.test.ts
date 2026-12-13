@@ -391,3 +391,31 @@ describe.each(['three', 'babylon'] as const)('%s: vertex colours and alpha per m
     else expect(tracked.has(sharedNative(shared, engine) as THREE.Material)).toBe(true);
   });
 });
+
+describe('three: a change of the flags recompiles the material (#220)', () => {
+  // Three.js reads vertexColors and transparent when it builds a program: without needsUpdate, a mesh whose geometry gains
+  // colours live keeps drawing with the program it had, which ignores them (the version is what the renderer compares).
+  test("setGeometry from plain to RGB, then to RGBA, then back to plain: the own material's version increases each time", () => {
+    const adapter = ADAPTERS.three();
+    const scene = adapter.createScene({ defaultLights: false });
+    try {
+      const geometry = scene.createGeometry(PLAIN_QUAD);
+      const mesh = scene.createMesh(geometry);
+      scene.addRoot(mesh);
+      const material = (mesh.native as THREE.Mesh).material as THREE.MeshStandardMaterial;
+      for (const [spec, flags] of [
+        [FAN, { vertexColors: true, transparent: false }],
+        [RGBA_TRIANGLE, { vertexColors: true, transparent: true }],
+        [PLAIN_QUAD, { vertexColors: false, transparent: false }],
+      ] as const) {
+        const before = material.version;
+        scene.setGeometry(geometry, spec);
+        expect((mesh.native as THREE.Mesh).material, 'still the own material').toBe(material);
+        expect(material).toMatchObject(flags);
+        expect(material.version, `version after ${JSON.stringify(flags)}`).toBeGreaterThan(before);
+      }
+    } finally {
+      adapter.dispose();
+    }
+  });
+});
