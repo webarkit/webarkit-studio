@@ -82,6 +82,23 @@ translated, what the plugin reaches (#215)" of `tests/e2e/conformance.spec.ts`. 
 `tests/e2e/harness/three-fog-plugin.ts`. #129's rows on the formulas (linear, exp2 off-axis, exp, where the fog is
 blended) stand as they are.
 
+**Since #219.** The plugin moved into the adapter as `StudioFog` (`src/runtime/renderers/babylon-fog.ts`), with the
+same key, replacement and mix, and the harness's copy is gone. The tables below stay as #215 measured them; their
+tests went here, all in `tests/e2e/conformance.spec.ts`:
+
+- "conformance: fog in the browser (centre of the view)" and "conformance: fog, three distances" keep their titles. They
+  open Babylon.js with `fogTranslation: false`, so they still show Babylon.js's own fog.
+- The "tone mapping off (#215)" describe's cases became entries of the "conformance: SceneHandle" table, named
+  "fog (setFog), …": the six black-in-white cases, the coloured one, the three off-axis ones and the half-transparent
+  plane. The table adds the shadow catcher and the lines left unfogged, a lit, coloured `scene.material` and a textured
+  one, all `same` on both engines.
+- "… ACES on (#215)" is now "conformance: fog through the adapter, ACES on (#219)", with the same assertions, through
+  `SceneHandle.setFog`. Its ACES control without fog moved there from "what the plugin reaches".
+- "conformance: fog translated, what the plugin reaches (#215)" is now "conformance: fog, what the StudioFog plugin
+  reaches (#219)". It probes the adapter's primitive, the glTF square and a harness `PBRMaterial` in the adapter's
+  scene, and adds a `PBRMaterial` in a scene the adapter did not make, which the plugin leaves alone. The control runs
+  of each three-page test use an adapter made with `fogTranslation: false`.
+
 ### The cause of Babylon.js's extra fog: established
 
 #129 measured more fog on Babylon.js than its own formula predicts, and could not say why. The cause is in

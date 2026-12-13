@@ -1,7 +1,7 @@
 /**
  * scene.fog on Babylon.js (#219): a material plugin that makes a PBR material's fog follow Three.js's formula, so one
- * FogSpec gives one picture on both engines. Moved from #215's harness experiment (tests/e2e/harness/three-fog-plugin.ts),
- * with the same key, replacement and mix.
+ * FogSpec gives one picture on both engines. Moved from #215's experiment in the conformance harness (its copy removed
+ * by #219), with the same key, replacement and mix.
  *
  * The approach: mix after the image processing, with Babylon.js's own mix removed by a regex key. Babylon.js's FOG
  * define stays on, so its fog varying (vFogDistance, the view-space position: fogVertex.js) and uniforms (vFogInfos,
@@ -52,15 +52,15 @@ const KEEP_EXP_ONLY = '/* StudioFog: mixed after the image processing */ if (FOG
 /** Three.js's amount on the view depth (fog_fragment.glsl.js), mixed in sRGB with the fog colour encoded again. */
 const STUDIO_FOG_MIX = `#ifdef FOG
 {
-float threeFogDepth=-vFogDistance.z;
-float threeFogAmount=0.0;
-if (FOGMODE_LINEAR==vFogInfos.x) threeFogAmount=smoothstep(vFogInfos.y,vFogInfos.z,threeFogDepth);
-else if (FOGMODE_EXP2==vFogInfos.x) threeFogAmount=1.0-exp(-vFogInfos.w*vFogInfos.w*threeFogDepth*threeFogDepth);
-vec3 threeFogColor=toGammaSpace(vFogColor);
+float studioFogDepth=-vFogDistance.z;
+float studioFogAmount=0.0;
+if (FOGMODE_LINEAR==vFogInfos.x) studioFogAmount=smoothstep(vFogInfos.y,vFogInfos.z,studioFogDepth);
+else if (FOGMODE_EXP2==vFogInfos.x) studioFogAmount=1.0-exp(-vFogInfos.w*vFogInfos.w*studioFogDepth*studioFogDepth);
+vec3 studioFogColor=toGammaSpace(vFogColor);
 #ifdef PREMULTIPLYALPHA
-threeFogColor*=finalColor.a;
+studioFogColor*=finalColor.a;
 #endif
-if (FOGMODE_EXP!=vFogInfos.x) finalColor.rgb=mix(finalColor.rgb,threeFogColor,threeFogAmount);
+if (FOGMODE_EXP!=vFogInfos.x) finalColor.rgb=mix(finalColor.rgb,studioFogColor,studioFogAmount);
 }
 #endif
 `;

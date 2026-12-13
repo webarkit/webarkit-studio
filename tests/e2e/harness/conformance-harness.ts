@@ -58,7 +58,8 @@ import type { ShadowCatcherSpec } from '../../../src/core/light';
 import type { EnvironmentSpec } from '../../../src/core/environment';
 import type { GeometrySpec } from '../../../src/core/geometry';
 import { createPrimitive, type PrimitiveSpec } from '../../helpers/primitive';
-import { registerThreeFog, THREE_FOG_PLUGIN } from './three-fog-plugin';
+import type { FogSpec } from '../../../src/core/fog';
+import { STUDIO_FOG_PLUGIN } from '../../../src/runtime/renderers/babylon-fog';
 
 /** Looking down −Z from the origin, 90° field of view, near 0.1: the animation harness's projection. */
 export const PROJECTION = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1, -1, 0, 0, -0.2, 0];
@@ -262,7 +263,9 @@ export type AdapterOp =
    */
   | { op: 'createLines'; id: string; spec: LineSpec }
   | { op: 'setLines'; id: string; spec: LineSpec }
-  | { op: 'bounds'; id: string; into: string };
+  | { op: 'bounds'; id: string; into: string }
+  /** #219: the scene's fog (SceneHandle.setFog; null removes it), then renders until Babylon.js's shaders are ready again. */
+  | { op: 'setFog'; spec: FogSpec | null };
 
 const DEG = Math.PI / 180;
 
@@ -411,16 +414,16 @@ export interface Harness {
   /** #215: the colour (sRGB hex) of line list i of the last build, changed live, as SceneDesc's `lines` set it. */
   setLinesColor(i: number, color: string): void;
   /**
-   * #215, fog: sets the scene's fog after buildAdapterScene (which leaves it as it is), then renders until Babylon.js's
-   * shaders are ready again (a fog change recompiles them).
+   * #215, #219, fog, Babylon.js only (Three.js: []): each drawn mesh's material, its class, whether the adapter's StudioFog
+   * plugin (src/runtime/renderers/babylon-fog.ts) is attached, and in its compiled fragment shader whether Babylon.js's
+   * fog mix (`mix(vFogColor,`) is still there unguarded and whether the plugin's code is.
    */
-  setFog(fog: SceneDesc['fog']): Promise<void>;
+  fogProbe(): FogProbe[];
   /**
-   * #215, fog, Babylon.js only (Three.js: []): each drawn mesh's material, its class, whether the ThreeFog plugin is
-   * attached, and in its compiled fragment shader whether Babylon.js's fog mix (`mix(vFogColor,`) is still there
-   * unguarded and whether the plugin's code is.
+   * #219, fog, Babylon.js only (Three.js: []): the same probe on a PBRMaterial plane in a scene the adapter did not make
+   * (`new Scene(engine)` on the adapter's engine), in linear fog: the plugin must leave it alone. The scene is disposed after.
    */
-  fogProbe(): Array<{ mesh: string; material: string; className: string; plugin: boolean; babylonMix: number; pluginMarker: boolean; pluginMix: boolean }>;
+  foreignFogProbe(): Promise<FogProbe[]>;
   /** Two renders of the same frame give the same bytes. */
   repeatIdentical(): boolean;
   /** Renderer state that decides colours: output colour space, tone mapping, exposure, alpha. */
@@ -430,6 +433,17 @@ export interface Harness {
   /** A per-engine value read from the scene, by name (defaults of a fresh material or light, shadow settings). */
   state(name: string): unknown;
   dispose(): void;
+}
+
+/** One drawn mesh's fog, read from its material and its compiled fragment shader (Harness.fogProbe). */
+export interface FogProbe {
+  mesh: string;
+  material: string;
+  className: string;
+  plugin: boolean;
+  babylonMix: number;
+  pluginMarker: boolean;
+  pluginMix: boolean;
 }
 
 /**
@@ -452,8 +466,9 @@ export interface OpenOptions {
    */
   antialias?: boolean;
   /**
-   * #215, fog: Babylon.js only, registers the ThreeFog material plugin (./three-fog-plugin.ts) for every PBR material
-   * created from then on, before anything is built: Babylon.js's fog drawn with Three.js's formula.
+   * #219, fog: Babylon.js only, passed to the adapter (BabylonRendererOptions.fogTranslation). Left out, the adapter's
+   * own: on, its scenes' PBR materials get the StudioFog plugin. False: Babylon.js draws its own fog, the control that
+   * shows what #215 found without the translation.
    */
   fogTranslation?: boolean;
   /**
@@ -471,12 +486,15 @@ async function open(engine: Engine, size: number, options: OpenOptions = {}): Pr
   textures.set('video', { video: await videoOf('#c08040') });
 
   const projection = options.projection ?? PROJECTION;
-  if (engine === 'babylon' && options.fogTranslation) registerThreeFog();
   const aces = options.toneMapping === 'aces';
   const renderer: RendererAdapter =
     engine === 'three'
       ? createThreeAdapter({ antialias: options.antialias ?? false, ...(aces ? { toneMapping: 'ACESFilmicToneMapping' } : {}) })
-      : createBabylonAdapter({ antialias: options.antialias ?? false, ...(aces ? { toneMappingEnabled: true, toneMappingType: 'TONEMAPPING_ACES' } : {}) });
+      : createBabylonAdapter({
+          antialias: options.antialias ?? false,
+          ...(aces ? { toneMappingEnabled: true, toneMappingType: 'TONEMAPPING_ACES' } : {}),
+          ...(options.fogTranslation !== undefined ? { fogTranslation: options.fogTranslation } : {}),
+        });
   document.body.appendChild(renderer.canvas);
   renderer.canvas.style.cssText = `position:absolute;left:0;top:0;width:${size}px;height:${size}px`;
   renderer.setSize(size, size);
@@ -539,6 +557,26 @@ async function open(engine: Engine, size: number, options: OpenOptions = {}): Pr
       if (fog.far !== undefined) scene.fogEnd = fog.far;
       if (fog.density !== undefined) scene.fogDensity = fog.density;
     } else scene.fogMode = BabylonScene.FOGMODE_NONE;
+  }
+
+  /** The fog of each drawn mesh of a Babylon.js scene, from its material and its compiled fragment shader. */
+  function probeFog(scene: BScene): FogProbe[] {
+    return scene.meshes
+      .filter((m) => m.material && m.isEnabled() && m.isVisible && m.subMeshes?.length)
+      .map((m) => {
+        const mat = m.material!;
+        const code = m.subMeshes[0].effect?.fragmentSourceCode ?? '';
+        return {
+          mesh: m.name,
+          material: mat.name,
+          className: mat.getClassName(),
+          plugin: !!(mat as unknown as { pluginManager?: { getPlugin(n: string): unknown } }).pluginManager?.getPlugin(STUDIO_FOG_PLUGIN),
+          // Babylon.js's own mix, outside the plugin's FOGMODE_EXP guard.
+          babylonMix: (code.match(/(?<![{\w])\w+\.rgb\s*=\s*mix\(vFogColor,/g) ?? []).length,
+          pluginMarker: code.includes('StudioFog: mixed after the image processing'),
+          pluginMix: code.includes('studioFogAmount'),
+        };
+      });
   }
 
   // ---------------------------------------------------------------- Three.js builders
@@ -1202,6 +1240,11 @@ async function open(engine: Engine, size: number, options: OpenOptions = {}): Pr
           case 'setLines':
             handle.setLines(get(step.id), step.spec);
             break;
+          case 'setFog':
+            handle.setFog(step.spec);
+            // A change of fog mode recompiles Babylon.js's shaders.
+            await babylonReady();
+            break;
           case 'bounds': {
             const box = handle.bounds(get(step.id));
             if (!box) throw new Error(`bounds of "${step.id}": no mesh`);
@@ -1274,30 +1317,28 @@ async function open(engine: Engine, size: number, options: OpenOptions = {}): Pr
       if (engine === 'three') ((l.native as THREE.LineSegments).material as THREE.LineBasicMaterial).color.set(color);
       else (l.native as LinesMesh).color = l.desc.babylonColor === 'linear' ? linearColor3(color) : Color3.FromHexString(color);
     },
-    async setFog(fog) {
-      applyFog(fog);
-      await babylonReady();
-    },
     fogProbe() {
       if (engine === 'three') return [];
-      const scene = babylonScene();
       handle.render(projection);
-      return scene.meshes
-        .filter((m) => m.material && m.isEnabled() && m.isVisible && m.subMeshes?.length)
-        .map((m) => {
-          const mat = m.material!;
-          const code = m.subMeshes[0].effect?.fragmentSourceCode ?? '';
-          return {
-            mesh: m.name,
-            material: mat.name,
-            className: mat.getClassName(),
-            plugin: !!(mat as unknown as { pluginManager?: { getPlugin(n: string): unknown } }).pluginManager?.getPlugin(THREE_FOG_PLUGIN),
-            // Babylon.js's own mix, outside the plugin's FOGMODE_EXP guard.
-            babylonMix: (code.match(/(?<![{\w])\w+\.rgb\s*=\s*mix\(vFogColor,/g) ?? []).length,
-            pluginMarker: code.includes('ThreeFog: mixed after the image processing'),
-            pluginMix: code.includes('threeFogAmount'),
-          };
-        });
+      return probeFog(babylonScene());
+    },
+    async foreignFogProbe() {
+      if (engine === 'three') return [];
+      // A scene the adapter did not make, on its engine: the StudioFog factory returns null for its materials.
+      const scene = new BabylonScene(babylonScene().getEngine());
+      try {
+        const mesh = CreatePlane('foreign', { size: 100 }, scene);
+        mesh.material = new PBRMaterial('foreign', scene);
+        scene.fogMode = BabylonScene.FOGMODE_LINEAR;
+        scene.fogStart = 1;
+        scene.fogEnd = 1000;
+        scene.createDefaultCamera(false);
+        await scene.whenReadyAsync();
+        scene.render();
+        return probeFog(scene);
+      } finally {
+        scene.dispose();
+      }
     },
     repeatIdentical() {
       handle.render(projection);
