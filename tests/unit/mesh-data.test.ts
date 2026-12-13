@@ -92,6 +92,21 @@ describe('readMeshData: what it refuses, naming the field', () => {
     expect(problem({ positions: TRIANGLE, normals: [0, 0, 1, 0, 0, 1, 0, 0, Number.NaN] })).toBe('normals[8]: NaN is not a finite number');
   });
 
+  it('refuses a position, normal or uv outside the 32-bit float range (#220: the attributes are Float32Array), naming it', () => {
+    const at = (i: number, v: number) => TRIANGLE.map((x, j) => (j === i ? v : x));
+    expect(problem({ positions: at(4, 1e39) })).toBe('positions[4]: 1e+39 is outside the 32-bit float range');
+    expect(problem({ positions: at(0, -1e39) })).toBe('positions[0]: -1e+39 is outside the 32-bit float range');
+    expect(problem({ positions: TRIANGLE, normals: [0, 0, 1, 0, 0, 1, 0, 0, 3.5e38] })).toBe('normals[8]: 3.5e+38 is outside the 32-bit float range');
+    expect(problem({ positions: TRIANGLE, uvs: [0, 0, 1, 0, 1e39, 1] })).toBe('uvs[4]: 1e+39 is outside the 32-bit float range');
+    // The largest float32, and a value too small for one, are accepted as they are (the double is kept).
+    const max = 3.4028234663852886e38;
+    expect(data({ positions: at(1, max) }).positions[1]).toBe(max);
+    expect(data({ positions: at(1, 1e-50) }).positions[1]).toBe(1e-50);
+    // Colours are clamped, and indices keep their own rules.
+    expect(data({ positions: TRIANGLE, colors: [1e39, 0, 0, 0, 1, 0, 0, 0, 1] }).colors).toEqual([1, 0, 0, 0, 1, 0, 0, 0, 1]);
+    expect(problem({ positions: TRIANGLE, indices: [0, 1, 1e39] })).toBe('indices[2]: 1e+39 is out of range (3 vertices)');
+  });
+
   it('refuses positions whose length is not 3n with n ≥ 3', () => {
     expect(problem({ positions: [0, 0, 0, 10, 0, 0, 0, 10, 0, 1] })).toBe('positions: length 10 is not a multiple of 3');
     expect(problem({ positions: [0, 0, 0, 10, 0, 0] })).toBe('positions: 2 vertices, at least 3 are needed');
@@ -202,9 +217,11 @@ describe('readMeshData: what it gives', () => {
   it('gives a vertex whose faces are all degenerate the marker up (0, 0, 1), never NaN', () => {
     const line = [0, 0, 0, 5, 0, 0, 10, 0, 0];
     expect(data({ positions: line }).normals).toEqual([0, 0, 1, 0, 0, 1, 0, 0, 1]);
-    // Vertex 3 belongs to no triangle; huge finite positions overflow the cross product.
+    // Vertex 3 belongs to no triangle.
     expect(data({ positions: [...TRIANGLE, 1, 1, 1], indices: [0, 1, 2] }).normals.slice(9)).toEqual([0, 0, 1]);
-    const huge = data({ positions: [0, 0, 0, 1e200, 0, 0, 0, 1e200, 0] }).normals;
+    // Huge finite positions overflow the cross product. readMeshData refuses them now (outside the 32-bit float range),
+    // so meshNormals is given them directly.
+    const huge = meshNormals([0, 0, 0, 1e200, 0, 0, 0, 1e200, 0]);
     expect(huge.every(Number.isFinite)).toBe(true);
   });
 });
@@ -226,6 +243,9 @@ describe('meshDataFromJson', () => {
     expect(p(null)).toBe('must be text, not null');
     expect(p('[1]')).toBe('must be an object, not an array');
     expect(p('{"positions": "x"}')).toBe('positions: must be an array, not text');
+    // JSON reads 1e39 as a double: refused as outside the 32-bit float range, as when given directly (#220).
+    expect(p('{"positions": [0, 0, 0, 10, 0, 0, 0, 1e39, 0]}')).toBe('positions[7]: 1e+39 is outside the 32-bit float range');
+    expect(p('{"positions": [0, 0, 0, 10, 0, 0, 0, 10, 0], "uvs": [0, 0, 1, 0, 0, -1e39]}')).toBe('uvs[5]: -1e+39 is outside the 32-bit float range');
   });
 
   it('refuses a text over 16 MiB (counted in characters) without parsing it', () => {

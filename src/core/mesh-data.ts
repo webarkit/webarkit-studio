@@ -81,13 +81,17 @@ function element(v: unknown): string {
 
 /**
  * Reads one array field: absent (or undefined) gives undefined; otherwise a new array of finite numbers, or a problem.
- * `max` is checked before any element is read, so an oversized array is refused without being walked.
+ * `max` is checked before any element is read, so an oversized array is refused without being walked. With `float32`,
+ * an element that is finite as a double but not as a 32-bit float is refused too: the adapters and the export hold the
+ * field in a Float32Array, where it would be ±Infinity while the bounds use the double (#220). The number accepted is
+ * kept as given.
  */
 function numbers(
   source: object,
   key: string,
   max: number,
   tooLong: (length: number) => string,
+  float32 = false,
 ): { values?: number[]; problem?: string } {
   if (!Object.hasOwn(source, key)) return {};
   const value: unknown = (source as Record<string, unknown>)[key];
@@ -101,6 +105,7 @@ function numbers(
   for (let i = 0; i < value.length; i++) {
     const v: unknown = value[i];
     if (typeof v !== 'number' || !Number.isFinite(v)) return { problem: `${key}[${i}]: ${element(v)} is not a finite number` };
+    if (float32 && !Number.isFinite(Math.fround(v))) return { problem: `${key}[${i}]: ${v} is outside the 32-bit float range` };
     out[i] = v;
   }
   return { values: out };
@@ -123,7 +128,7 @@ function read(value: unknown): MeshDataResult {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return { problem: `must be an object, not ${describe(value)}` };
   if (!Object.hasOwn(value, 'positions')) return { problem: 'positions: missing' };
 
-  const p = numbers(value, 'positions', 3 * MAX_MESH_VERTICES, (l) => `length ${l} is more than the cap of ${MAX_MESH_VERTICES} vertices`);
+  const p = numbers(value, 'positions', 3 * MAX_MESH_VERTICES, (l) => `length ${l} is more than the cap of ${MAX_MESH_VERTICES} vertices`, true);
   if (p.problem) return { problem: p.problem };
   // `positions: undefined` is as good as missing.
   if (!p.values) return { problem: 'positions: missing' };
@@ -148,11 +153,11 @@ function read(value: unknown): MeshDataResult {
     return { problem: `positions: ${n} vertices without indices do not form whole triangles` };
   }
 
-  const nm = numbers(value, 'normals', 3 * n, (l) => `length ${l}, expected ${3 * n} (3 per vertex)`);
+  const nm = numbers(value, 'normals', 3 * n, (l) => `length ${l}, expected ${3 * n} (3 per vertex)`, true);
   if (nm.problem) return { problem: nm.problem };
   if (nm.values && nm.values.length !== 3 * n) return { problem: `normals: length ${nm.values.length}, expected ${3 * n} (3 per vertex)` };
 
-  const uv = numbers(value, 'uvs', 2 * n, (l) => `length ${l}, expected ${2 * n} (2 per vertex)`);
+  const uv = numbers(value, 'uvs', 2 * n, (l) => `length ${l}, expected ${2 * n} (2 per vertex)`, true);
   if (uv.problem) return { problem: uv.problem };
   if (uv.values && uv.values.length !== 2 * n) return { problem: `uvs: length ${uv.values.length}, expected ${2 * n} (2 per vertex)` };
 
