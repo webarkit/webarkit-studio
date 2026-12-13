@@ -681,7 +681,8 @@ function createBabylonScene(adapter: RendererAdapter, engine: Engine, defaultLig
    * mode per material on every setMaterial. So, as on Three.js, each mesh of createMesh gets its flags from its geometry:
    * hasVertexAlpha, and PBRMATERIAL_ALPHABLEND on its own material (null otherwise: no mode, as threeLikePbr makes it, so
    * setColor's alpha below 1 still blends). A shared createMaterial material is replaced, on a mesh whose geometry has
-   * colours, by a copy of its own written with the shared one's setup on every setMaterial, then ALPHABLEND when RGBA;
+   * colours, by a copy of its own written with the shared one's setup on every setMaterial, then ALPHABLEND, and the map's
+   * alpha (useAlphaFromAlbedoTexture), when RGBA;
    * a mesh without colours keeps the shared material itself. A copy is disposed (never its textures, the texture node's)
    * when the mesh leaves the shared material, loses its colours or is released.
    */
@@ -702,6 +703,9 @@ function createBabylonScene(adapter: RendererAdapter, engine: Engine, defaultLig
     const alpha = colors && color.getSize() === 4;
     mesh.hasVertexAlpha = alpha;
     own.transparencyMode = alpha ? PBRMaterial.PBRMATERIAL_ALPHABLEND : null;
+    // Blending, Three.js multiplies a map's alpha in (#220): with RGBA vertex colours, as below opacity 1. The mesh's own
+    // material has no map, as no writeMaterial reaches it; set for symmetry with its copy.
+    own.useAlphaFromAlbedoTexture = alpha;
     const shared = sharedOf.get(mesh);
     if (!shared || !colors) {
       dropCopy(mesh);
@@ -714,7 +718,11 @@ function createBabylonScene(adapter: RendererAdapter, engine: Engine, defaultLig
       copies.set(mesh, copy);
     }
     writeMaterial(copy, setups.get(shared)!);
-    if (alpha) copy.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
+    if (alpha) {
+      // Set on the copy only, never on the shared material, which other meshes draw with as it is.
+      copy.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
+      copy.useAlphaFromAlbedoTexture = true;
+    }
     mesh.material = copy;
   };
   const transform = (o: SceneObject) => node(o) as TransformNode;

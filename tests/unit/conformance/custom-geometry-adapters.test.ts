@@ -305,6 +305,25 @@ describe.each(['three', 'babylon'] as const)('%s: vertex colours and alpha per m
     expect(drawn(rgb, engine).material, 'one copy per mesh').not.toBe(drawn(rgba, engine).material);
   });
 
+  test.runIf(engine === 'babylon')("Babylon.js: an RGBA mesh's copy reads a map's alpha at opacity 1, as Three.js does; never the shared material, nor an RGB mesh's copy", () => {
+    // Three.js multiplies a map's alpha in whatever the transparency; Babylon.js only with useAlphaFromAlbedoTexture.
+    const shared = scene.createMaterial(setup());
+    const rgb = meshOf(FAN);
+    const rgba = meshOf(RGBA_TRIANGLE);
+    scene.setMeshMaterial(rgb, shared);
+    scene.setMeshMaterial(rgba, shared);
+    const fromMap = (m: unknown) => (m as PBRMaterial).useAlphaFromAlbedoTexture;
+    const check = (when: string) => {
+      expect(fromMap(drawn(rgba, engine).material), `${when}: the RGBA copy`).toBe(true);
+      expect(fromMap(drawn(rgb, engine).material), `${when}: the RGB copy`).toBe(false);
+      expect(fromMap(sharedNative(shared, engine)), `${when}: the shared material`).toBe(false);
+    };
+    check('at setMeshMaterial');
+    // writeMaterial resets the flag from the opacity on every setMaterial: the RGBA copy gets it back.
+    scene.setMaterial(shared, setup({ color: [0.25, 0.5, 1] }));
+    check('after a setMaterial');
+  });
+
   test('a live setMaterial on the shared material reaches the copies, which keep their flags', () => {
     const shared = scene.createMaterial(setup());
     const box = meshOf({ shape: 'box', width: 10, depth: 10, height: 10 });

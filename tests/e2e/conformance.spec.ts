@@ -1989,6 +1989,38 @@ test.describe('conformance: SceneHandle (the adapters as the studio drives them)
       ],
     },
     {
+      // #220: a map's alpha on an RGBA custom mesh at opacity 1. Three.js multiplies the map's alpha in whatever the
+      // material's transparency; Babylon.js reads it only with useAlphaFromAlbedoTexture, which the adapter sets on the
+      // mesh's copy of the shared material when its colours are RGBA. A quad of half side 30 mm, 80 mm away (px 40..88),
+      // vertex alpha 0.75, under a map whose centre half is cut out (px 52..76): row 64 crosses the quad's two edges and
+      // the cutout's two.
+      name: "custom geometry, RGBA vertex colours under a map with a cutout at opacity 1: the map's alpha counts, the same on both (#220)",
+      ops: [
+        { op: 'createTexture', id: 't', source: 'cutout', spec: tex() },
+        { op: 'createMaterial', id: 'sm', spec: mat(), map: 't' },
+        ...customOps(
+          'q',
+          meshSpec({
+            positions: [-30, -30, 0, 30, -30, 0, 30, 30, 0, -30, 30, 0],
+            indices: [0, 1, 2, 0, 2, 3],
+            uvs: [0, 0, 1, 0, 1, 1, 0, 1],
+            colors: perVertex(4, [...VCOLOUR, 0.75]),
+          }),
+          [0, 0, -80],
+          'sm',
+        ),
+      ],
+      regions: { rim: [43, 62, 4, 4], hole: [62, 62, 4, 4] },
+      rules: [
+        { row: 64, is: 'edges' },
+        { region: 'hole', is: 'alpha', value: 0 },
+        { region: 'rim', is: 'alpha', value: 191 },
+        { region: 'rim', is: 'rgb', value: tinted([1, 1, 1], 0.75) },
+        { region: 'rim', is: 'same' },
+        { region: 'hole', is: 'same' },
+      ],
+    },
+    {
       // #220: one shared scene.material on a coloured custom mesh and a box. The box keeps the shared material
       // itself, unflagged: it draws as it did before the custom mesh existed; a setMaterial reaches both.
       name: 'custom geometry, one shared scene.material on an RGB custom mesh and a box: the box unchanged by it, both follow a setMaterial, the same on both (#220)',
