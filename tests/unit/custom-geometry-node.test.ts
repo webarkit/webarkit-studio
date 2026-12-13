@@ -250,6 +250,32 @@ describe('geometry.custom (#220): the runtime node', () => {
     expect(geometryOf(node.onParamChange!('json', p.json))).toBeDefined();
   });
 
+  it('a scene that refuses a later valid input hands back to the json param, as at init, and a json edit then rebuilds', () => {
+    const { scene, set } = fakeScene();
+    // The scene accepts every shape but TALL (the only one with a z of 30).
+    const refusing = {
+      ...scene,
+      setGeometry: (h: GeometryObject, spec: GeometrySpec) => {
+        if ((spec as CustomSpec).positions.includes(30)) throw new Error('refused');
+        scene.setGeometry(h, spec);
+      },
+    } as unknown as SceneHandle;
+    const { node, p, reports } = make();
+    node.init!({ scene: refusing, meshData: TRIANGLE });
+    expect(reports.at(-1)).toBe('3 vertices, 1 triangles');
+    // The replacement is refused: the json param (the default square) applies, as init does in the same case.
+    const fallback = geometryOf(node.update!({ scene: refusing, meshData: TALL }, frame));
+    expect(positionsOf(fallback)).toEqual([-20, -20, 0, 20, -20, 0, 20, 20, 0, -20, 20, 0]);
+    expect(reports.at(-1)).toBe('✗ input "meshData": refused; drawing the json param (4 vertices, 2 triangles)');
+    // The input is no longer in force: a json edit rebuilds, and the input's problem stays in the report.
+    p.json = JSON.stringify(TRIANGLE);
+    const edited = geometryOf(node.onParamChange!('json', p.json));
+    expect(positionsOf(edited)).toEqual(TRIANGLE.positions);
+    expect(edited).not.toBe(fallback);
+    expect(set).toHaveLength(2);
+    expect(reports.at(-1)).toBe('✗ input "meshData": refused; drawing the json param (3 vertices, 1 triangles)');
+  });
+
   it('a scene that refuses the data is reported, never thrown: the empty geometry at init, the last one later', () => {
     const { scene, created, set } = fakeScene();
     const refusing = {
@@ -267,8 +293,9 @@ describe('geometry.custom (#220): the runtime node', () => {
     expect(first.spec).toBe(EMPTY_CUSTOM);
     expect(created).toEqual([EMPTY_CUSTOM]);
     expect(reports.at(-1)).toBe('✗ refused; nothing drawn');
+    // The input is refused, then the json param it hands back to, as at init.
     expect(node.update!({ scene: refusing, meshData: TALL }, frame)).toBeUndefined();
-    expect(reports.at(-1)).toBe('✗ refused again; nothing drawn');
+    expect(reports.at(-1)).toBe('✗ input "meshData": refused again; param "json": refused again; nothing drawn');
     p.json = JSON.stringify(TALL);
     expect(() => node.onParamChange!('json', p.json)).not.toThrow();
     expect(set).toEqual([]);

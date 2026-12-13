@@ -8,8 +8,8 @@
  * - Later, a valid change (a new input value, or a live `json` change while no valid input is in force) rebuilds the
  *   geometry in place (SceneHandle.setGeometry) and outputs a new value with the new bounds, so scene.mesh rests again.
  *   An input value that is not a mesh hands back to the `json` param, as any overridden param applies again (AGENTS.md,
- *   "Inputs override params"); only when the param is invalid too is the last good geometry kept. Every problem is
- *   reported. The same input value as last frame is not read again.
+ *   "Inputs override params"), and so does a mesh the scene refuses, as at init; only when the param is invalid too is the
+ *   last good geometry kept. Every problem is reported. The same input value as last frame is not read again.
  * - The node reports what it drew (`n vertices, m triangles`) or the problem; each distinct problem also goes to the log,
  *   once. Nothing a value does throws out of the node.
  * - A geometry is released with its scene (as the geometry.* nodes' are): dispose only lets go of it.
@@ -48,19 +48,18 @@ export const customGeometry: NodeFactory = (params, ctx) => {
   };
 
   /**
-   * Rebuilds the geometry in place from `spec`, and the new value to output; undefined when the scene refuses it, which
-   * is reported and keeps the last geometry (nothing throws out of the node).
+   * Rebuilds the geometry in place from `spec`: the new value to output, or why the scene refused it, which keeps the last
+   * geometry (nothing throws out of the node). The caller reports a refusal.
    */
-  const rebuild = (spec: CustomSpec): PortValues | undefined => {
-    if (!scene || !value) return undefined;
+  const rebuild = (spec: CustomSpec): { out: PortValues } | { refused: string } => {
+    if (!scene || !value) return { refused: 'no scene' };
     try {
       scene.setGeometry(value.handle, spec);
     } catch (err) {
-      report(`✗ ${err instanceof Error ? err.message : 'the geometry could not be rebuilt'}; ${kept()}`);
-      return undefined;
+      return { refused: err instanceof Error ? err.message : 'the geometry could not be rebuilt' };
     }
     value = { handle: value.handle, spec, bounds: geometryBounds(spec) };
-    return { geometry: value };
+    return { out: { geometry: value } };
   };
 
   /** What is kept when a value is refused: said in the report. */
@@ -93,9 +92,13 @@ export const customGeometry: NodeFactory = (params, ctx) => {
     }
     const spec = fromJson(inputProblem);
     if (!spec) return undefined;
-    const out = rebuild(spec);
-    if (out) drawnJson = params.json;
-    return out;
+    const built = rebuild(spec);
+    if ('refused' in built) {
+      report(inputProblem ? `✗ input "meshData": ${inputProblem}; param "json": ${built.refused}; ${kept()}` : `✗ ${built.refused}; ${kept()}`);
+      return undefined;
+    }
+    drawnJson = params.json;
+    return built.out;
   };
 
   return {
@@ -156,14 +159,18 @@ export const customGeometry: NodeFactory = (params, ctx) => {
         inputProblem = read.problem;
         return drawJson(inputProblem);
       }
-      inputProblem = null;
-      report(drawn(read.data));
-      const out = rebuild(customSpec(read.data));
-      if (out) {
-        inputInForce = true;
-        drawnJson = undefined;
+      const built = rebuild(customSpec(read.data));
+      if ('refused' in built) {
+        // A valid mesh the scene refuses: the json param applies, as at init, or the last good geometry stays.
+        inputInForce = false;
+        inputProblem = built.refused;
+        return drawJson(inputProblem);
       }
-      return out;
+      inputProblem = null;
+      inputInForce = true;
+      drawnJson = undefined;
+      report(drawn(read.data));
+      return built.out;
     },
     onParamChange(key) {
       if (key !== 'json' || !scene || !value || inputInForce) return;
