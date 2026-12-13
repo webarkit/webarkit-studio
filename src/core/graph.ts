@@ -234,7 +234,8 @@ export function validateGraph(
     // as it may hold two parents; Run, the exports and the MCP server refuse it.
     problems.push(...engineProblems(g, nodes, catalog));
     // One fog per scene (#219): the adapters hold one fog a scene. Read by the core type, not a catalog flag, which
-    // would add a field to NodeDefinition, which the plugin API exports.
+    // would add a field to NodeDefinition, which the plugin API exports. A scene is keyed by the output a fog is wired to:
+    // one reached through a script node's own declared `scene` output is not followed.
     const fogOf = new Map<string, string>();
     for (const e of g.edges) {
       const fog = nodes.get(e.to.node);

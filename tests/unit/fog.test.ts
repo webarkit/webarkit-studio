@@ -91,6 +91,39 @@ describe('normalizeFog (#219)', () => {
     }
   });
 
+  it('clamps start and end to 100000 mm and density to 1 /mm (the catalog maxima), names each, and keeps end above start', () => {
+    for (const r of [
+      normalizeFog(spec({ start: 1e20 })),
+      normalizeFog(fogSpec({}, { start: 1e20 })),
+      normalizeFog(fogSpec({ start: 1e20 })),
+    ]) {
+      expect(r.spec.start).toBe(100000);
+      expect(r.spec.end).toBe(100001);
+      expect(r.spec.end).toBeGreaterThan(r.spec.start);
+      expect(r.changed.join('; ')).toMatch(/start .* lowered to 100000/);
+    }
+    const e = normalizeFog(spec({ end: 1e20 }));
+    expect(e.spec).toMatchObject({ start: 100, end: 100000 });
+    expect(e.changed.join('; ')).toMatch(/end .* lowered to 100000/);
+    const d = normalizeFog(spec({ density: 1e9 }));
+    expect(d.spec.density).toBe(1);
+    expect(d.changed.join('; ')).toMatch(/density .* lowered to 1/);
+    const both = normalizeFog(spec({ start: 1e20, end: 2e20 }));
+    expect(both.spec).toMatchObject({ start: 100000, end: 100001 });
+    expect(Math.fround(both.spec.end)).toBeGreaterThan(Math.fround(both.spec.start));
+  });
+
+  it('the values at the maxima are left as they are', () => {
+    expect(normalizeFog(spec({ start: 99999, end: 100000, density: 1 }))).toEqual({ spec: spec({ start: 99999, end: 100000, density: 1 }), changed: [] });
+  });
+
+  it('the end note is for linear fog only: exp2 with end <= start reports none, and keeps the clamped end', () => {
+    const r = normalizeFog(spec({ mode: 'exp2', start: 100, end: 50 }));
+    expect(r.changed).toEqual([]);
+    expect(r.spec.end).toBe(101);
+    expect(normalizeFog(spec({ mode: 'linear', start: 100, end: 50 })).changed.join('; ')).toMatch(/end must be above start/);
+  });
+
   it('does not change its argument', () => {
     const s = spec({ start: 100, end: 50 });
     normalizeFog(s);

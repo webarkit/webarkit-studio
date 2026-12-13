@@ -171,11 +171,12 @@ pass and no `test.fail` remains in the fog describes.
 | In a scene | Three.js | Babylon.js | Reached by the plugin? | Status |
 |---|---|---|---|---|
 | `scene.material` / `scene.primitive` | `MeshStandardMaterial` / physical | `PBRMaterial` (`threeLikePbr`, `src/runtime/renderers/babylon-adapter.ts:150`) | yes, by the global registration | Tested: "fog through the adapter: a black scene.primitive box (the adapter's own PBRMaterial) in white linear fog at 500 mm", Δ 0 (222 without the plugin) |
-| `scene.gltf` | the loader's materials | `PBRMaterial` from the loader (`@babylonjs/loaders/glTF/2.0/glTFLoader.pure.js:354`), unless `useOpenPBR` or `KHR_materials_openpbr` (`:323`) | yes for `PBRMaterial`; **no** for `OpenPBRMaterial` | Tested: "fog through the adapter: a black unlit glTF square (the loader's materials) in white linear fog at 500 mm", Δ 0. OpenPBR: excluded, untested |
+| `scene.gltf` | the loader's materials | `PBRMaterial` from the loader (`@babylonjs/loaders/glTF/2.0/glTFLoader.pure.js:354`), unless `useOpenPBR` or `KHR_materials_openpbr` (`:323`) | yes for `PBRMaterial`; **no** for `OpenPBRMaterial` | Tested: "fog through the adapter: a black unlit glTF square (the loader's materials) in white linear fog at 500 mm", Δ 0. OpenPBR: not reached by the plugin, but fogged by Babylon.js's own formula (`openpbrMaterial.pure.js` `PrepareDefinesForMisc`, `BindFogParameters`; `openpbr.fragment.js` includes `fogFragment`): more fog than on Three.js, untested |
 | `scene.shadowCatcher` | `ShadowMaterial` | `BackgroundMaterial` `shadowOnly` (`babylon-adapter.ts:840`) | **no**: its effect is created with no `processCodeAfterIncludes` (`Materials/Background/backgroundMaterial.pure.js:778`) | Excluded. It keeps Babylon.js's own fog (`Shaders/background.fragment.js:216`) |
 | Lines (#216) | `LineBasicMaterial` | `LinesMesh` (`ShaderMaterial`, `Meshes/linesMesh.pure.js:103`) | **no** | Excluded: lines need their own translation, or no fog |
 | `babylon.nodeMaterial` | — | `NodeMaterial` | no | Excluded: its graph decides |
-| `three.script`, `three.renderScript` | what the script makes | — | n/a | Excluded: the script decides |
+| `three.script` | what the script makes, in the studio's Three.js scene | — | n/a | Fogged as Three.js fogs it, unless the script's materials set `fog: false` or the script sets its own scene fog |
+| `three.renderScript` | its own renderer and scene | — | n/a | Not reached |
 
 ### ACES
 
@@ -316,8 +317,9 @@ is not byte-comparable; it may come from another source image.
 - **The regex key is tied to @babylonjs/core 9.30.0's include text** (`fogFragment.js`). A test that reads the
   compiled shader, as the harness's `fogProbe()` does, must stay with it, so that an update which brings Babylon.js's
   mix back fails a test.
-- **Not reached:** `BackgroundMaterial` (`scene.shadowCatcher` keeps Babylon.js's fog), lines, OpenPBR glTF materials,
-  `NodeMaterial` and scripts. The node's description should say so, or the node should not fog them. Decided
+- **Not reached:** `BackgroundMaterial` (`scene.shadowCatcher` keeps Babylon.js's fog), lines, `NodeMaterial` and three.js Render Script;
+  OpenPBR glTF materials are not reached by the plugin but are fogged by Babylon.js's own formula. A three.js Script is
+  in the studio's Three.js scene and is fogged as Three.js fogs it. The node's description says so. Decided
   2026-12-09, in the maintainer's comment on #219: `scene.shadowCatcher` and #216's helpers are not fogged on either
   engine.
 - **"Exponential" is exp2**, density in 1/mm, on both. Three.js has no plain exponential fog; `FOGMODE_EXP` can only be

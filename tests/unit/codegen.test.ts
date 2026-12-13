@@ -431,9 +431,10 @@ describe('source code export, scene.fog (#219)', () => {
     expect(code).toContain('scene.fog = new THREE.Fog("#ffffff", 100, 1000);');
   });
 
-  it('graph text reaches the code only through literal(): a colour that is text is never written as it is', () => {
+  it('a colour that is not a #rrggbb string becomes white in the export, and the output still parses', () => {
     const code = main(withFog({ color: '"; throw 1; //\u2028' }));
     expect(code).not.toContain('throw 1');
+    expect(code).toContain('scene.fog = new THREE.Fog("#ffffff", 100, 1000);');
     expect(() => parse(code, { ecmaVersion: 'latest', sourceType: 'module' })).not.toThrow();
   });
 

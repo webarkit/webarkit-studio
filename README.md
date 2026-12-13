@@ -742,8 +742,11 @@ adapter). With ACES on, a coloured object keeps the two renderers' tone-curve di
 remove.
 - **It fades toward the fog's colour**, not toward the camera video, which is under the canvas.
 - **Not fogged:** the Shadow Catcher and the helpers.
-- **Not reached:** a Babylon.js Node Material (its graph decides), a glTF model with OpenPBR materials (drawn with no
-  fog on Babylon.js and with fog on Three.js), and three.js Script / Render Script (the script decides).
+- **Not reached:** a Babylon.js Node Material (its graph decides) and three.js Render Script (its own renderer and
+  scene). A three.js Script's objects live in the studio's Three.js scene, so they are fogged as Three.js fogs them,
+  unless the script's materials set `fog: false` (or the script sets its own scene fog).
+- **A glTF model with OpenPBR materials** is fogged on Babylon.js with Babylon.js's own formula, not the translated one,
+  so it gets more fog than on Three.js.
 - **One per scene:** a second one on the same scene makes Run refuse the graph.
 - **An `end` at or below `start`** is moved to `start` + 1 mm, and the node says so.
 
@@ -1036,7 +1039,9 @@ The source of truth for the roadmap is
 
 **Phase 5 — Authoring tools (v0.5.0; [#224](https://github.com/webarkit/webarkit-studio/issues/224) has the full list)**
 - [ ] A scene view with a preview camera, scene helpers
-- [ ] Near / far on AR Camera, fog, custom geometry
+- [x] Near / far on AR Camera ([#218](https://github.com/webarkit/webarkit-studio/issues/218))
+- [x] Fog ([#219](https://github.com/webarkit/webarkit-studio/issues/219))
+- [ ] Custom geometry ([#220](https://github.com/webarkit/webarkit-studio/issues/220))
 - [ ] NFT dataset generation from an uploaded image
 - [ ] Compatible sockets highlighted while wiring
 

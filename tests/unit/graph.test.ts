@@ -418,9 +418,9 @@ describe('one fog per scene (#219)', () => {
       [['s1', 'scene', 'f1', 'scene'], ['s1', 'scene', 'f2', 'scene'], ['s1', 'scene', 'f3', 'scene']],
     );
     expect(problemsOf(doc)).toEqual([
-        'node f2 (Fog): its scene (s1.scene) already has a fog (f1): one fog per scene',
-        'node f3 (Fog): its scene (s1.scene) already has a fog (f1): one fog per scene',
-      ]);
+      'node f2 (Fog): its scene (s1.scene) already has a fog (f1): one fog per scene',
+      'node f3 (Fog): its scene (s1.scene) already has a fog (f1): one fog per scene',
+    ]);
   });
 
   it('one fog on each of two scenes is accepted', () => {

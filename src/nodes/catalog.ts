@@ -906,8 +906,10 @@ export const CORE_NODES: NodeDefinition[] = [
       'camera video, which is under the canvas. Linear follows smoothstep(start, end, depth) on the view depth; Exp2 is ' +
       '1 - exp(-(density x depth)^2). An end at or below the start is moved to start + 1 mm. In Scene view, orbiting away ' +
       'fades the content too. Not fogged: the Shadow Catcher and the helpers. Not reached by the fog: Babylon.js Node ' +
-      'Material (its graph decides), three.js Script and three.js Render Script (the script decides), and glTF models ' +
-      'with OpenPBR materials, which are drawn without fog on Babylon.js and with fog on Three.js. With tone mapping on, coloured objects keep the two renderers\' tone-curve difference. One per scene.',
+      "Material (its graph decides) and three.js Render Script (its own renderer and scene). A three.js Script's objects " +
+      'are fogged as Three.js fogs them, unless its materials set fog: false. glTF models with OpenPBR materials are ' +
+      "fogged on Babylon.js with Babylon.js's own formula, not the translated one, so they get more fog than on Three.js. " +
+      "With tone mapping on, coloured objects keep the two renderers' tone-curve difference. One per scene.",
     inputs: {
       scene: { type: 'scene', label: 'Scene' },
       color: { type: 'color', label: 'Color', optional: true },

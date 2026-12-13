@@ -526,7 +526,7 @@ export const environment: NodeFactory = (params, ctx) => {
  * scene.fog — the fog of its scene (#219). Every param is live, and the inputs `color`, `start`, `end` and `density`
  * override the param of the same name while they hold a valid value. The scene is given the normalised spec (an end at
  * or below the start moved to start + 1 mm), only when it differs from the one it has; the node reports the fog it uses
- * and what it changed (logged once per change). Dispose takes the fog away.
+ * and what it changed (logged once per change), and a scene that keeps throwing in setFog is logged once per message. Dispose takes the fog away.
  */
 export const fog: NodeFactory = (params, ctx) => {
   let scene: SceneValue | null = null;
@@ -535,6 +535,7 @@ export const fog: NodeFactory = (params, ctx) => {
   let applied: FogSpec | null = null;
   let shown = '';
   let logged = '';
+  let failed = '';
   const apply = () => {
     if (disposed || !scene) return;
     try {
@@ -552,8 +553,14 @@ export const fog: NodeFactory = (params, ctx) => {
       if (applied && JSON.stringify(applied) === JSON.stringify(spec)) return;
       scene.setFog(spec);
       applied = spec;
+      failed = '';
     } catch (e) {
-      ctx.log(`${ctx.nodeId}: ${e instanceof Error ? e.message : String(e)}`);
+      // A scene that keeps throwing is logged once per distinct message, not on every frame.
+      const message = e instanceof Error ? e.message : String(e);
+      if (message !== failed) {
+        failed = message;
+        ctx.log(`${ctx.nodeId}: ${message}`);
+      }
     }
   };
   return {

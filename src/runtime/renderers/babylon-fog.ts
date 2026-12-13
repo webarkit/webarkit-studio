@@ -32,7 +32,8 @@
  * - setting scene.fogMode marks every material dirty (a recompile); start, end, density and colour are uniforms
  *   (scene.pure.js:490–496).
  *
- * Not reached: a material that is not a PBRBaseMaterial (Node Material, glTF's OpenPBRMaterial), and any material of a
+ * Not reached: a material that is not a PBRBaseMaterial (Node Material; glTF's OpenPBRMaterial, which does fog, with Babylon.js's own
+ * formula), and any material of a
  * scene the adapter did not make (a user's own Babylon.js code, another engine's scene).
  */
 import { MaterialPluginBase } from '@babylonjs/core/Materials/materialPluginBase';

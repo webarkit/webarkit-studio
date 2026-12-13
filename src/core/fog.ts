@@ -45,27 +45,37 @@ export function fogSpec(params: Record<string, unknown>, inputs: Record<string, 
   return { mode: fogMode(params.mode), color, start: number('start'), end: number('end'), density: number('density') };
 }
 
+/** The catalog's maxima (scene.fog's params): start and end in mm, density in 1/mm. */
+const MAX_DISTANCE = 100000;
+const MAX_DENSITY = 1;
+
 /**
- * The spec both engines are given: a `#rrggbb` colour (white otherwise), start, end and density at 0 or above, and `end > start`. GLSL's smoothstep is undefined
- * when its edges are equal or reversed, so end ≤ start gives end = start + 1 (mm), a defined, near-hard edge. `changed`
- * names each adjustment, for the node's report.
+ * The spec both engines are given: a `#rrggbb` colour (white otherwise), start and end between 0 and 100000 mm, density
+ * between 0 and 1 /mm (the catalog's limits, so a value far above them cannot reach float32 as Infinity or make two
+ * edges equal), and `end > start`. GLSL's smoothstep is undefined when its edges are equal or reversed, so end ≤ start
+ * gives end = start + 1 (mm), a defined, near-hard edge; the note says so in linear mode only, the one that uses it.
+ * `changed` names each adjustment, for the node's report.
  */
 export function normalizeFog(spec: FogSpec): { spec: FogSpec; changed: string[] } {
   const changed: string[] = [];
-  const atLeast0 = (v: number, fallback: number, name: string): number => {
+  const clamped = (v: number, fallback: number, name: string, max: number): number => {
     if (!finite(v)) return fallback;
     if (v < 0) {
       changed.push(`${name} ${v} raised to 0`);
       return 0;
     }
+    if (v > max) {
+      changed.push(`${name} ${v} lowered to ${max}`);
+      return max;
+    }
     return v;
   };
-  const start = atLeast0(spec.start, FOG_DEFAULTS.start, 'start');
-  let end = atLeast0(spec.end, FOG_DEFAULTS.end, 'end');
-  const density = atLeast0(spec.density, FOG_DEFAULTS.density, 'density');
+  const start = clamped(spec.start, FOG_DEFAULTS.start, 'start', MAX_DISTANCE);
+  let end = clamped(spec.end, FOG_DEFAULTS.end, 'end', MAX_DISTANCE);
+  const density = clamped(spec.density, FOG_DEFAULTS.density, 'density', MAX_DENSITY);
   if (end <= start) {
     end = start + 1;
-    changed.push(`end must be above start: end set to ${end}`);
+    if (fogMode(spec.mode) === 'linear') changed.push(`end must be above start: end set to ${end}`);
   }
   // A spec built by hand may hold anything as its colour; the adapters and the export write it as it is.
   let color = spec.color;

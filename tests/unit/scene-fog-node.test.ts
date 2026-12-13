@@ -162,6 +162,27 @@ describe('scene.fog factory (#219)', () => {
   });
 });
 
+describe('scene.fog factory, a scene that keeps throwing (#219)', () => {
+  it('logs a message once, again only when it changes', async () => {
+    const t = make();
+    let message = 'boom';
+    t.setFog.mockImplementation(() => {
+      throw new Error(message);
+    });
+    await t.init();
+    t.update({});
+    t.update({});
+    t.set('start', 5);
+    t.set('start', 6);
+    expect(t.log.mock.calls.filter((c) => String(c[0]).includes('boom'))).toHaveLength(1);
+    message = 'bang';
+    t.set('start', 7);
+    t.set('start', 8);
+    expect(t.log.mock.calls.filter((c) => String(c[0]).includes('bang'))).toHaveLength(1);
+    expect(t.log.mock.calls.filter((c) => String(c[0]).includes('boom'))).toHaveLength(1);
+  });
+});
+
 describe('scene.fog inputs override the params of the same name while valid (#219)', () => {
   it('color: a valid colour wins, an invalid one falls back to the param', async () => {
     const t = make({ color: '#102030' });
