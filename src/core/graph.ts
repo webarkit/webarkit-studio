@@ -8,6 +8,7 @@ import { NODE_CATALOG, type NodeDefinition } from '../nodes/catalog';
 import { compareVersions, isVersion, LOADED_PLUGINS } from './plugins';
 import { effectiveDefinition, isScriptType } from './script';
 import { engineProblems, ownPort } from './engine';
+import { ONE_FOG } from './fog';
 import { socketsCompatible } from './sockets';
 import { checkMacros, flattenGraph, type MacroDefinitions } from './macros';
 
@@ -232,6 +233,17 @@ export function validateGraph(
     // The engine rule (#138): a node of one engine in a scene of the other never runs. A work in progress may hold it,
     // as it may hold two parents; Run, the exports and the MCP server refuse it.
     problems.push(...engineProblems(g, nodes, catalog));
+    // One fog per scene (#219): the adapters hold one fog a scene. Read by the core type, not a catalog flag, which
+    // would add a field to NodeDefinition, which the plugin API exports.
+    const fogOf = new Map<string, string>();
+    for (const e of g.edges) {
+      const fog = nodes.get(e.to.node);
+      if (fog?.type !== 'scene.fog' || e.to.port !== 'scene') continue;
+      const scene = portKey(e.from.node, e.from.port);
+      const first = fogOf.get(scene);
+      if (first === undefined) fogOf.set(scene, fog.id);
+      else problems.push(`node ${fog.id} (${effectiveDefinition(fog, catalog)?.label ?? fog.type}): its scene (${e.from.node}.${e.from.port}) already has a fog (${first}): ${ONE_FOG}`);
+    }
   }
 
   for (const n of g.nodes) {

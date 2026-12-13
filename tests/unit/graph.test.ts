@@ -380,6 +380,83 @@ describe('one parent per scene object (#136)', () => {
   // Every demo graph holds: "demo graph … is valid against the real catalog" above runs the strict check on each.
 });
 
+describe('one fog per scene (#219)', () => {
+  // The rule reads the core type scene.fog: no field on NodeDefinition (the plugin API exports it).
+  const def = (type: string, label: string, inputs: NodeDefinition['inputs'], outputs: NodeDefinition['outputs'] = {}): NodeDefinition => ({
+    type,
+    label,
+    category: 'scene',
+    provider: 'test',
+    description: '',
+    inputs,
+    outputs,
+    params: {},
+  });
+  const catalog: Record<string, NodeDefinition> = {
+    ...NODE_CATALOG,
+    'test.scene': def('test.scene', 'Scene', {}, { scene: { type: 'scene', label: 'Scene' } }),
+    'scene.fog': def('scene.fog', 'Fog', { scene: { type: 'scene', label: 'Scene' } }),
+  };
+  const check = (doc: GraphDocument, unfinished = false) => () => validateGraph(doc, catalog, {}, { unfinished });
+  const problemsOf = (doc: GraphDocument): string[] => {
+    try {
+      check(doc)();
+    } catch (err) {
+      return (err as GraphValidationError).problems;
+    }
+    return [];
+  };
+
+  it('two fogs on one scene are refused, the message naming both', () => {
+    const doc = graph([['s1', 'test.scene'], ['f1', 'scene.fog'], ['f2', 'scene.fog']], [['s1', 'scene', 'f1', 'scene'], ['s1', 'scene', 'f2', 'scene']]);
+    expect(check(doc)).toThrow(/node f2 \(Fog\): its scene \(s1\.scene\) already has a fog \(f1\): one fog per scene/);
+  });
+
+  it('three fogs give one problem per extra fog', () => {
+    const doc = graph(
+      [['s1', 'test.scene'], ['f1', 'scene.fog'], ['f2', 'scene.fog'], ['f3', 'scene.fog']],
+      [['s1', 'scene', 'f1', 'scene'], ['s1', 'scene', 'f2', 'scene'], ['s1', 'scene', 'f3', 'scene']],
+    );
+    expect(problemsOf(doc)).toEqual([
+        'node f2 (Fog): its scene (s1.scene) already has a fog (f1): one fog per scene',
+        'node f3 (Fog): its scene (s1.scene) already has a fog (f1): one fog per scene',
+      ]);
+  });
+
+  it('one fog on each of two scenes is accepted', () => {
+    const doc = graph([['s1', 'test.scene'], ['s2', 'test.scene'], ['f1', 'scene.fog'], ['f2', 'scene.fog']], [['s1', 'scene', 'f1', 'scene'], ['s2', 'scene', 'f2', 'scene']]);
+    expect(check(doc)).not.toThrow();
+  });
+
+  it('a second fog inside a macro is refused under its flat id', () => {
+    const doc: GraphDocument = {
+      ...graph([['s1', 'test.scene'], ['f1', 'scene.fog'], ['m', 'macro']], [['s1', 'scene', 'f1', 'scene'], ['s1', 'scene', 'm', 'scene']]),
+      macros: {
+        haze: {
+          name: 'Haze',
+          nodes: [{ id: 'f', type: 'scene.fog', params: {} }],
+          edges: [],
+          inputs: { scene: { node: 'f', port: 'scene' } },
+        },
+      },
+    };
+    doc.nodes[2].params = { definition: 'haze' };
+    expect(check(doc)).toThrow(/node m\/f \(Fog\): its scene \(s1\.scene\) already has a fog \(f1\): one fog per scene/);
+  });
+
+  it('a work in progress (an autosave, a file on Import) still opens; Run stays strict', () => {
+    const doc = graph([['s1', 'test.scene'], ['f1', 'scene.fog'], ['f2', 'scene.fog']], [['s1', 'scene', 'f1', 'scene'], ['s1', 'scene', 'f2', 'scene']]);
+    expect(check(doc, true)).not.toThrow();
+    expect(check(doc)).toThrow(GraphValidationError);
+  });
+
+  it('a fog with no scene wired is not a second fog', () => {
+    const doc = graph([['s1', 'test.scene'], ['f1', 'scene.fog'], ['f2', 'scene.fog']], [['s1', 'scene', 'f1', 'scene']]);
+    // f2's required scene input is unconnected: that is the only problem.
+    expect(problemsOf(doc)).toEqual(['node f2 (Fog): required input "Scene" is not connected']);
+  });
+});
+
 describe('catalog and registry (#140)', () => {
   it('hold the same core types, but for macro, which is flattened before it runs and has no factory', async () => {
     const { NODE_REGISTRY } = await import('../../src/runtime/registry');
