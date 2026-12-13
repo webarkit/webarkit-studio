@@ -25,6 +25,8 @@ import { CreateCylinder } from '@babylonjs/core/Meshes/Builders/cylinderBuilder'
 import { CreateLineSystem } from '@babylonjs/core/Meshes/Builders/linesBuilder';
 import type { LinesMesh } from '@babylonjs/core/Meshes/linesMesh';
 import { PBRMaterial } from '@babylonjs/core/Materials/PBR/pbrMaterial';
+// The non-pure module: importing it runs RegisterOpenpbrMaterial() (#219, the OpenPBR fog case).
+import { OpenPBRMaterial } from '@babylonjs/core/Materials/PBR/openpbrMaterial';
 import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
 import { BackgroundMaterial } from '@babylonjs/core/Materials/Background/backgroundMaterial';
 import { Texture } from '@babylonjs/core/Materials/Textures/texture';
@@ -265,7 +267,13 @@ export type AdapterOp =
   | { op: 'setLines'; id: string; spec: LineSpec }
   | { op: 'bounds'; id: string; into: string }
   /** #219: the scene's fog (SceneHandle.setFog; null removes it), then renders until Babylon.js's shaders are ready again. */
-  | { op: 'setFog'; spec: FogSpec | null };
+  | { op: 'setFog'; spec: FogSpec | null }
+  /**
+   * #219: a mesh given a material the harness makes itself, outside the adapter: on Babylon.js an OpenPBRMaterial (glTF's
+   * KHR_materials_openpbr material class) in the adapter's scene, on Three.js a MeshStandardMaterial. Rough, not metallic,
+   * no specular on OpenPBR; `color` in sRGB 0–1.
+   */
+  | { op: 'setOpenPbrMaterial'; mesh: string; color: [number, number, number] };
 
 const DEG = Math.PI / 180;
 
@@ -1245,6 +1253,22 @@ async function open(engine: Engine, size: number, options: OpenOptions = {}): Pr
             // A change of fog mode recompiles Babylon.js's shaders.
             await babylonReady();
             break;
+          case 'setOpenPbrMaterial': {
+            const [r, g, b] = step.color;
+            if (engine === 'three') {
+              const color = new THREE.Color().setRGB(r, g, b, THREE.SRGBColorSpace);
+              (get(step.mesh).native as THREE.Mesh).material = new THREE.MeshStandardMaterial({ color, roughness: 1, metalness: 0 });
+            } else {
+              // In the adapter's scene, so the StudioFog factory sees it when it is created.
+              const m = new OpenPBRMaterial(`openpbr-${step.mesh}`, babylonScene());
+              m.baseColor = new Color3(r, g, b).toLinearSpace(true);
+              m.baseMetalness = 0;
+              m.specularWeight = 0;
+              m.specularRoughness = 1;
+              (get(step.mesh).native as AbstractMesh).material = m;
+            }
+            break;
+          }
           case 'bounds': {
             const box = handle.bounds(get(step.id));
             if (!box) throw new Error(`bounds of "${step.id}": no mesh`);

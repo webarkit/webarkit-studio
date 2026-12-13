@@ -908,7 +908,7 @@ export const CORE_NODES: NodeDefinition[] = [
       'fades the content too. Not fogged: the Shadow Catcher and the helpers. Not reached by the fog: Babylon.js Node ' +
       "Material (its graph decides) and three.js Render Script (its own renderer and scene). A three.js Script's objects " +
       'are fogged as Three.js fogs them, unless its materials set fog: false. glTF models with OpenPBR materials are ' +
-      "fogged on Babylon.js with Babylon.js's own formula, not the translated one, so they get more fog than on Three.js. " +
+      'fogged with the translated formula too. ' +
       "With tone mapping on, coloured objects keep the two renderers' tone-curve difference. One per scene.",
     inputs: {
       scene: { type: 'scene', label: 'Scene' },

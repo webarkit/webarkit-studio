@@ -64,8 +64,8 @@ describe('scene.fog is in the catalog and the registry (#219)', () => {
     expect(def.params.density).toMatchObject({ kind: 'number', default: 0.002, min: 0, max: 1, step: 0.0005 });
   });
 
-  it('says what the fog does not reach (OpenPBR included) and the end rule', () => {
-    expect(def.description).toMatch(/OpenPBR/);
+  it('says what the fog does not reach, that OpenPBR is translated, and the end rule', () => {
+    expect(def.description).toMatch(/OpenPBR materials are fogged with the translated formula/);
     expect(def.description).toMatch(/Shadow Catcher/);
     expect(def.description).toMatch(/start \+ 1 mm/);
     expect(def.description).toMatch(/One per scene/);

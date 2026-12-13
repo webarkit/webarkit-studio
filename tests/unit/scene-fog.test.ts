@@ -8,6 +8,7 @@ import * as THREE from 'three';
 import { Color3 } from '@babylonjs/core/Maths/math.color';
 import { Scene as BabylonScene } from '@babylonjs/core/scene';
 import { PBRMaterial } from '@babylonjs/core/Materials/PBR/pbrMaterial';
+import { OpenPBRMaterial } from '@babylonjs/core/Materials/PBR/openpbrMaterial';
 import { EngineStore } from '@babylonjs/core/Engines/engineStore';
 import type { Material as BabylonMaterial } from '@babylonjs/core/Materials/material';
 import type { Mesh as BabylonMesh } from '@babylonjs/core/Meshes/mesh';
@@ -197,6 +198,22 @@ describe('the StudioFog plugin (Babylon.js)', () => {
     const other = new BabylonScene(native.getEngine());
     const material = new PBRMaterial('not-the-studio', other);
     expect(hasStudioFog(material)).toBe(false);
+    dispose();
+  });
+
+  test('OpenPBR: an OpenPBRMaterial in the adapter scene has it; one in a scene the adapter did not make has none', () => {
+    const { native, dispose } = babylonScene();
+    const own = new OpenPBRMaterial('openpbr-studio', native);
+    expect(own.getClassName()).toBe('OpenPBRMaterial');
+    expect(hasStudioFog(own)).toBe(true);
+    const other = new BabylonScene(native.getEngine());
+    expect(hasStudioFog(new OpenPBRMaterial('openpbr-foreign', other))).toBe(false);
+    dispose();
+  });
+
+  test('OpenPBR: with fogTranslation false, an OpenPBRMaterial in the adapter scene has none', () => {
+    const { native, dispose } = babylonScene({ fogTranslation: false });
+    expect(hasStudioFog(new OpenPBRMaterial('openpbr-off', native))).toBe(false);
     dispose();
   });
 

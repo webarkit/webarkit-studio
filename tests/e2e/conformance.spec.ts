@@ -1882,6 +1882,23 @@ test.describe('conformance: SceneHandle (the adapters as the studio drives them)
         { region: 'bg', is: 'changed', from: 'nofog' },
       ],
     },
+    // An OpenPBRMaterial (KHR_materials_openpbr's class, a PushMaterial, not a PBRBaseMaterial) made by the harness in
+    // the adapter's scene: the StudioFog plugin reaches it by class name. Three.js draws a MeshStandardMaterial. Black,
+    // with no light: the pixel is the fog alone, its amount and its colour.
+    ...(
+      [
+        ['black in white linear 100–1000', WHITE_LINEAR_SPEC],
+        ['black in white exp2 0.002', WHITE_EXP2_SPEC],
+        ['black in #3060c0 linear 100–1000', COLOURED_FOG_SPEC],
+      ] as const
+    ).map(
+      ([what, spec]): Case => ({
+        name: `fog (setFog) on an OpenPBR plane (Babylon.js OpenPBRMaterial, Three.js MeshStandardMaterial), ${what} at 500 mm: the same on both (#219)`,
+        ops: fogged([...fogPlane(500, [0, 0, 0]), { op: 'setOpenPbrMaterial', mesh: 'fp', color: [0, 0, 0] }], spec),
+        regions: { c: FOG_C },
+        rules: fogRules(['c']),
+      }),
+    ),
     {
       // #215 never measured a lit, coloured PBR material in fog: a rough red-brown plane under a directional light,
       // in #3060c0 fog at 500 mm. The frame without fog is the lighting's own control (`same` there first).
@@ -3137,6 +3154,18 @@ test.describe('conformance: fog, what the StudioFog plugin reaches (#219)', () =
     expect(r.babylonOff.probe.length).toBeGreaterThan(0);
     for (const p of r.babylonOff.probe) expect(p).toMatchObject({ plugin: false, babylonMix: 1, pluginMarker: false, pluginMix: false });
     expectTranslated('glTF unlit', { three: { c: r.three.c }, babylon: { c: r.babylon.c }, babylonOff: { c: r.babylonOff.c } });
+  });
+
+  test('fog through the adapter: a black OpenPBR plane (an OpenPBRMaterial the harness makes in the adapter’s scene; Three.js MeshStandardMaterial) in white linear fog at 500 mm', async ({ page }) => {
+    const ops: AdapterOp[] = [...fogPlaneOps(500, WHITE_LINEAR, '#000000'), { op: 'setOpenPbrMaterial', mesh: 'fp', color: [0, 0, 0] }];
+    const r = await probeRuns(page, ops);
+    console.log(`fogT OpenPBR probe: ${JSON.stringify(r.babylon.probe)}; without the plugin: ${JSON.stringify(r.babylonOff.probe)}`);
+    expect(r.babylon.probe.length).toBeGreaterThan(0);
+    for (const p of r.babylon.probe) expect(p, 'the plugin reached the OpenPBRMaterial').toMatchObject({ className: 'OpenPBRMaterial', plugin: true, babylonMix: 0, pluginMarker: true, pluginMix: true });
+    // The probe's control: without the plugin it finds Babylon.js's own mix, once.
+    expect(r.babylonOff.probe.length).toBeGreaterThan(0);
+    for (const p of r.babylonOff.probe) expect(p).toMatchObject({ className: 'OpenPBRMaterial', plugin: false, babylonMix: 1, pluginMarker: false, pluginMix: false });
+    expectTranslated('OpenPBR', { three: { c: r.three.c }, babylon: { c: r.babylon.c }, babylonOff: { c: r.babylonOff.c } });
   });
 
   test('fog: the plugin’s regex key replaces Babylon.js’s mix in the compiled shader of a PBRMaterial the harness makes in the adapter’s scene', async ({ page }) => {

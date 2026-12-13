@@ -745,8 +745,8 @@ remove.
 - **Not reached:** a Babylon.js Node Material (its graph decides) and three.js Render Script (its own renderer and
   scene). A three.js Script's objects live in the studio's Three.js scene, so they are fogged as Three.js fogs them,
   unless the script's materials set `fog: false` (or the script sets its own scene fog).
-- **A glTF model with OpenPBR materials** is fogged on Babylon.js with Babylon.js's own formula, not the translated one,
-  so it gets more fog than on Three.js.
+- **A glTF model with OpenPBR materials** is translated too: Babylon.js's `OpenPBRMaterial` gets the same fog as a PBR
+  material.
 - **One per scene:** a second one on the same scene makes Run refuse the graph.
 - **An `end` at or below `start`** is moved to `start` + 1 mm, and the node says so.
 

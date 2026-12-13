@@ -21,7 +21,9 @@ const BABYLON_FOG_FRAGMENT = 'node_modules/@babylonjs/core/Shaders/ShadersInclud
 const BABYLON_HELPERS = 'node_modules/@babylonjs/core/Shaders/ShadersInclude/helperFunctions.js';
 const BABYLON_MATERIAL_HELPER = 'node_modules/@babylonjs/core/Materials/materialHelper.functions.js';
 const BABYLON_PBR_MATERIAL = 'node_modules/@babylonjs/core/Materials/PBR/pbrBaseMaterial.pure.js';
-const BABYLON_COLOR = 'node_modules/@babylonjs/core/Shaders/color.fragment.js';
+const BABYLON_OPENPBR = 'node_modules/@babylonjs/core/Shaders/openpbr.fragment.js';
+const BABYLON_OPENPBR_MATERIAL = 'node_modules/@babylonjs/core/Materials/PBR/openpbrMaterial.pure.js';
+const BABYLON_COLOR ='node_modules/@babylonjs/core/Shaders/color.fragment.js';
 
 describe('fog conformance: the formulas in the shader sources', () => {
   test('Three.js: linear is smoothstep(near, far, depth), exp2 is 1 − exp(−ρ²d²)', () => {
@@ -156,6 +158,37 @@ describe("fog conformance: the StudioFog plugin's hooks in the shader sources (#
     const processing = src.indexOf('#include<pbrBlockImageProcessing>');
     expect(processing).toBeGreaterThan(-1);
     expect(src.indexOf('#define CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR')).toBeGreaterThan(processing);
+  });
+
+  // OpenPBRMaterial is a PushMaterial, not a PBRBaseMaterial: the plugin reaches it by class name. Its fragment shader
+  // has the same three lines as PBR's, on the same variable, so the same key and mix apply.
+  test('OpenPBR: openpbr.fragment includes the fog as #include<fogFragment>(color,finalColor), the key matches it', () => {
+    const src = read(BABYLON_OPENPBR);
+    expect(src).toContain('#include<fogFragment>(color,finalColor)\n');
+    // finalColor is declared before the include, as the plugin's mix reads it.
+    expect(src.indexOf('vec4 finalColor=')).toBeGreaterThan(-1);
+    expect(src.indexOf('vec4 finalColor=')).toBeLessThan(src.indexOf('#include<fogFragment>(color,finalColor)'));
+    const matches = [...expanded().matchAll(new RegExp(STUDIO_FOG_MIX_KEY.slice(1), 'g'))];
+    expect(matches).toHaveLength(1);
+    expect(matches[0][1]).toBe('finalColor');
+  });
+
+  test('OpenPBR: openpbr.fragment has CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR after #include<pbrBlockImageProcessing>, after the fog', () => {
+    const src = read(BABYLON_OPENPBR);
+    const fog = src.indexOf('#include<fogFragment>(color,finalColor)');
+    const processing = src.indexOf('#include<pbrBlockImageProcessing>');
+    expect(fog).toBeGreaterThan(-1);
+    expect(processing).toBeGreaterThan(fog);
+    expect(src.indexOf('#define CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR')).toBeGreaterThan(processing);
+  });
+
+  test("OpenPBR: the material passes the plugins' code as processCodeAfterIncludes and binds the fog in linear, as PBR", () => {
+    const src = read(BABYLON_OPENPBR_MATERIAL);
+    expect(src).toContain('processCodeAfterIncludes: this._eventInfo.customCode,');
+    expect(src).toContain('BindFogParameters(scene, mesh, this._activeEffect, true);');
+    expect(src).toContain('getClassName() {\n                return "OpenPBRMaterial";');
+    // It does not define PBR: its own fog factor is not decoded, which the plugin keeps for FOGMODE_EXP only.
+    expect(src).not.toMatch(/this\.PBR\s*=\s*true/);
   });
 });
 

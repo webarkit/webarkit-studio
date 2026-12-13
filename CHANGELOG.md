@@ -22,7 +22,7 @@ The project is in its prototype stage: versions follow SemVer, and 0.x releases 
   gives the camera's vertical field of view in degrees. Graphs saved before open with the override off and draw as before.
   The source code export writes the override's planes.
 - Fog (#219): `scene.fog` fades a scene's content toward the fog's colour with the distance from the camera, linear or exp2,
-  the same picture on Three.js and Babylon.js with tone mapping off. One per scene; the Shadow Catcher and the helpers are not fogged. A new Fog demo
+  the same picture on Three.js and Babylon.js with tone mapping off, glTF models with OpenPBR materials included. One per scene; the Shadow Catcher and the helpers are not fogged. A new Fog demo
   shows a sphere that turns whiter as the camera moves away. The source code export writes it (a fog with an input wired is
   refused by name).
 

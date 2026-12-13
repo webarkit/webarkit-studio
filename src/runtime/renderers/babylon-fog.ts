@@ -32,9 +32,13 @@
  * - setting scene.fogMode marks every material dirty (a recompile); start, end, density and colour are uniforms
  *   (scene.pure.js:490–496).
  *
- * Not reached: a material that is not a PBRBaseMaterial (Node Material; glTF's OpenPBRMaterial, which does fog, with Babylon.js's own
- * formula), and any material of a
- * scene the adapter did not make (a user's own Babylon.js code, another engine's scene).
+ * OpenPBRMaterial (glTF's KHR_materials_openpbr) is reached too, by its class name: a PushMaterial, not a PBRBaseMaterial,
+ * whose shader has the same three lines (Shaders/openpbr.fragment.js:290–292), which passes the plugins' code as
+ * processCodeAfterIncludes and binds the fog with linearSpace true (Materials/PBR/openpbrMaterial.pure.js:2696). It does
+ * not define PBR, so its own fog factor is not decoded: that changes only the mix kept for FOGMODE_EXP.
+ *
+ * Not reached: any other material (Node Material: its graph decides), and any material of a scene the adapter did not
+ * make (a user's own Babylon.js code, another engine's scene).
  */
 import { MaterialPluginBase } from '@babylonjs/core/Materials/materialPluginBase';
 import { RegisterMaterialPlugin } from '@babylonjs/core/Materials/materialPluginManager';
@@ -89,8 +93,14 @@ export function translateFog(scene: Scene): void {
   TRANSLATED.add(scene);
 }
 
+/**
+ * The materials the plugin translates: PBR, and OpenPBR (glTF's KHR_materials_openpbr), a PushMaterial with the same
+ * fog include, image processing and hook. OpenPBR by class name: importing its class would put it in the adapter's bundle.
+ */
+const translatable = (material: Material): boolean => material instanceof PBRBaseMaterial || material.getClassName() === 'OpenPBRMaterial';
+
 const factory = (material: Material): StudioFogPlugin | null =>
-  material instanceof PBRBaseMaterial && TRANSLATED.has(material.getScene()) ? new StudioFogPlugin(material) : null;
+  translatable(material) && TRANSLATED.has(material.getScene()) ? new StudioFogPlugin(material) : null;
 
 /**
  * Registers the plugin for every material created from now on; the factory attaches it only to a PBR material of a
