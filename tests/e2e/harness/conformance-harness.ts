@@ -521,15 +521,19 @@ async function open(engine: Engine, size: number, options: OpenOptions = {}): Pr
   const geometries = new Map<string, GeometryObject>();
   const materials = new Map<string, MaterialObject>();
   const adapterTextures = new Map<string, TextureObject>();
-  /** Renders until Babylon.js's shaders are ready; throws after 2 s, so a blank frame is never measured. */
+  /**
+   * Renders until Babylon.js's shaders are ready; throws after 10 s, so a blank frame is never measured. The wait ends as
+   * soon as the scene is ready: the bound only matters for a slow first compile (#219: OpenPBRMaterial's, cold, in a full
+   * run, took more than 2 s).
+   */
   async function babylonReady() {
     if (engine !== 'babylon') return;
     const scene = babylonScene();
-    for (let i = 0; i < 200 && !scene.isReady(); i++) {
+    for (let i = 0; i < 1000 && !scene.isReady(); i++) {
       handle.render(projection);
       await new Promise((r) => setTimeout(r, 10));
     }
-    if (!scene.isReady()) throw new Error('the Babylon.js scene is not ready after 2 s');
+    if (!scene.isReady()) throw new Error('the Babylon.js scene is not ready after 10 s');
   }
   const probe: SceneObject = handle.createGroup();
   handle.addRoot(probe);
