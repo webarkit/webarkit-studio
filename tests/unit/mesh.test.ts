@@ -170,8 +170,7 @@ describe('geometry.* nodes', () => {
     // geometry.custom (#220) is not a shape of GEOMETRY_TYPES: its spec comes from data, and it has its own factory.
     expect([...Object.keys(GEOMETRY_TYPES), 'geometry.custom'].sort()).toEqual(catalog);
     expect(Object.keys(NODE_REGISTRY).filter((t) => t.startsWith('geometry.')).sort()).toEqual(catalog);
-    // Its emitter is #220's Task 5: until then the export refuses it by name.
-    expect(Object.keys(THREE_EMITTERS).filter((t) => t.startsWith('geometry.')).sort()).toEqual(Object.keys(GEOMETRY_TYPES).sort());
+    expect(Object.keys(THREE_EMITTERS).filter((t) => t.startsWith('geometry.')).sort()).toEqual(catalog);
   });
 
   it('every param of every geometry node is live, and each node has its own factory', () => {
