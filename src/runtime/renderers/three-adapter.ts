@@ -39,6 +39,7 @@ import type { LineSpec } from '../../core/helpers';
 import { boxInFrame, type MeshBox } from '../../core/bounds';
 import { readContextInfo } from './renderer-info';
 import { environmentRotation, normalizeEnvironment, ONE_ENVIRONMENT, type EnvironmentSpec } from '../../core/environment';
+import { normalizeFog } from '../../core/fog';
 import { disposeObject3D } from './three-dispose';
 import { applyArProjection } from './three-ar';
 import { threeShape } from './three-shapes';
@@ -688,8 +689,11 @@ function createThreeScene(
     createShadowCatcher(given) {
       const spec = normalizeShadowCatcher(given);
       // ShadowMaterial draws only the shadows falling on it, `opacity` dark; it is transparent, so it blends over the
-      // camera as a half-transparent mesh does.
-      const mesh = new THREE.Mesh(threeGeometry({ shape: 'plane', width: spec.width, depth: spec.depth }), new THREE.ShadowMaterial({ opacity: spec.opacity }));
+      // camera as a half-transparent mesh does. Never fogged (#219): ShadowMaterial's fog is true by default.
+      const mesh = new THREE.Mesh(
+        threeGeometry({ shape: 'plane', width: spec.width, depth: spec.depth }),
+        new THREE.ShadowMaterial({ opacity: spec.opacity, fog: false }),
+      );
       // The scene's teardown frees them, even for a catcher never added; release takes them out of the set first.
       disposables.add(mesh.geometry);
       disposables.add(mesh.material as THREE.Material);
@@ -752,6 +756,25 @@ function createThreeScene(
         disposables.add(texture);
       }
       if (state.texture) writeEnvironment(state.texture, state.spec);
+    },
+    setFog(given) {
+      if (!given) {
+        scene.fog = null;
+        return;
+      }
+      const { spec } = normalizeFog(given);
+      // The colour as a hex string: THREE.Color reads it as sRGB (#215's harness, Δ 0 measured). A mode change builds the
+      // other class; otherwise the fields change in place, uniforms with no recompile.
+      if (spec.mode === 'exp2') {
+        if (scene.fog instanceof THREE.FogExp2) {
+          scene.fog.color.set(spec.color);
+          scene.fog.density = spec.density;
+        } else scene.fog = new THREE.FogExp2(spec.color, spec.density);
+      } else if (scene.fog instanceof THREE.Fog) {
+        scene.fog.color.set(spec.color);
+        scene.fog.near = spec.start;
+        scene.fog.far = spec.end;
+      } else scene.fog = new THREE.Fog(spec.color, spec.start, spec.end);
     },
     setShadowCatcher(o, given) {
       const spec = normalizeShadowCatcher(given);
