@@ -134,6 +134,7 @@ graph as it would look on a found marker, seen from a camera that orbits the mar
   planes of the tracker's Settings. It applies no lost delay, no pose filter and none of the other tracking
   settings: lost fires as soon as Found is off. An AR Camera with its override on draws with its own
   planes, but the orbit's distance limits still follow the tracker's, so content beyond its far plane is clipped.
+- **Fog** (`scene.fog`) uses the view depth of the camera that draws, so orbiting away fades the content toward the fog's colour.
 - **One marker at a time:** markers have no positions relative to each other, so the view shows only the
   chosen one.
 - **Lights left on the scene root follow the camera**, as in AR, where the root is camera space (see
@@ -733,6 +734,19 @@ frame. Intensities and colours use the Three.js scale: the Babylon.js adapter
 renders on `PBRMaterial`, as Three.js on `MeshStandardMaterial`, and maps
 them so the same graph looks alike on both.
 
+### Fog
+
+`scene.fog` gives a scene one fog, linear (`start`, `end`) or exp2 (`density`), in millimetres of view depth. With tone
+mapping off (the studio's default) the two renderers draw the same picture (Babylon.js's fog is translated to Three.js's formulas by the
+adapter). With ACES on, a coloured object keeps the two renderers' tone-curve difference (#137), which the fog does not
+remove.
+- **It fades toward the fog's colour**, not toward the camera video, which is under the canvas.
+- **Not fogged:** the Shadow Catcher and the helpers.
+- **Not reached:** a Babylon.js Node Material (its graph decides), a glTF model with OpenPBR materials (drawn with no
+  fog on Babylon.js and with fog on Three.js), and three.js Script / Render Script (the script decides).
+- **One per scene:** a second one on the same scene makes Run refuse the graph.
+- **An `end` at or below `start`** is moved to `start` + 1 mm, and the node says so.
+
 ### Execution model
 
 - `init(inputs)` runs once per node in topological order; inputs are the
@@ -822,6 +836,7 @@ Planned split once the format stabilises (npm workspaces):
 | `scene.gltf` | ✅ ⚡ | scene, position?, rotation? → sceneObject (glTF / GLB model, URL or upload; scale, rotation, position; autoplay of its first clip; casts and receives shadows; connected position and rotation override the params) |
 | `scene.shadowCatcher` | ✅ ⚡ | scene, markerInfo? → sceneObject (a plane on the marker showing only the shadows cast on it; width, depth, opacity; the marker's size when markerInfo is wired) |
 | `scene.environment` | ✅ ⚡ | scene → sceneObject (image-based lighting and reflections, never drawn; neutral (a soft room made offline) or an uploaded `.hdr`; intensity and rotation; camera space, or following the marker when wired into a Marker Anchor; one per scene) |
+| `scene.fog` | ✅ ⚡ | scene, color?, start?, end?, density? → — (the fog of the scene: linear or exp2, in the fog's colour; one per scene; not on the Shadow Catcher or the helpers) |
 | `scene.anchor` | ✅ | scene, pose, found?, markerInfo?, children[]? → sceneObject |
 | `scene.group` | ✅ ⚡ | scene, children[]?, position?, rotation?, scale? → sceneObject (moves, turns, scales and hides its children together; position mm, rotation degrees X then Y then Z, scale per axis; connected inputs override the params; an object has one parent) |
 | `output.arView` | ✅ | scene, camera, video, objects[]? → |
