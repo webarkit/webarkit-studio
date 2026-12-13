@@ -179,6 +179,28 @@ describe('script.lite (#35)', () => {
       expect((given.node.update!({ z: 10 }, frame()) as { shape: Mesh }).shape.normals).toEqual([1, 0, 0, 1, 0, 0, 1, 0, 0]);
     });
 
+    it('the normals’ provenance follows each output, also one equal to the last: given ones kept, computed ones recomputed', () => {
+      // mode 0: no normals (the core computes [0, 0, 1]); mode 1: the same normals, given; mode 2: the positions moved in place.
+      const { node } = make(
+        head('in mode number d=0', 'in z number d=0', 'out shape meshData') +
+          'const flat = [0, 0, 0, 10, 0, 0, 0, 10, 0]; if (mode === 0) shape = { positions: flat }; else if (mode === 1) shape = { positions: flat, normals: [0, 0, 1, 0, 0, 1, 0, 0, 1] }; else shape.positions[2] = z;',
+      );
+      const flatNormals = [0, 0, 1, 0, 0, 1, 0, 0, 1];
+      expect((node.init!({ mode: 0, z: 0 }) as { shape: Mesh }).shape.normals).toEqual(flatNormals);
+      // The same value, its normals now given: nothing to send, but the next copy keeps them.
+      expect(node.update!({ mode: 1, z: 0 }, frame())).toBeUndefined();
+      const keptGiven = (node.update!({ mode: 2, z: 10 }, frame()) as { shape: Mesh }).shape;
+      expect(keptGiven.positions[2]).toBe(10);
+      expect(keptGiven.normals).toEqual(flatNormals);
+      // Back to given on the flat triangle (a change), then the same value computed: the next copy leaves them out.
+      expect((node.update!({ mode: 1, z: 10 }, frame()) as { shape: Mesh }).shape.positions[2]).toBe(0);
+      expect(node.update!({ mode: 0, z: 10 }, frame())).toBeUndefined();
+      const recomputed = (node.update!({ mode: 2, z: 20 }, frame()) as { shape: Mesh }).shape;
+      expect(recomputed.positions[2]).toBe(20);
+      expect(recomputed.normals.slice(0, 3)).not.toEqual([0, 0, 1]);
+      expect(Math.hypot(...recomputed.normals.slice(0, 3))).toBeCloseTo(1);
+    });
+
     it('an invalid one is reported with the problem and not sent; a hostile one never throws', () => {
       const { node, reports } = make(head('in bad boolean', 'out shape meshData') + 'shape = bad ? { positions: [0, 0, 0, 1] } : { positions: [0, 0, 0, 10, 0, 0, 0, 10, 0] };');
       expect(node.init!({ bad: true })).toEqual({});

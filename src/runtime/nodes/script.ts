@@ -273,7 +273,6 @@ export const scriptLite: NodeFactory = (params, ctx) => {
         }
         if (raw === undefined) continue; // never assigned
         let value: unknown;
-        let normals = false;
         if (o.socket === 'meshData') {
           // The core's reader (#220): new arrays, or the problem; it never throws.
           const read = readMeshData(raw);
@@ -282,8 +281,9 @@ export const scriptLite: NodeFactory = (params, ctx) => {
             continue;
           }
           value = read.data;
-          // The core says whether the script gave its normals: only those come back in its copy.
-          normals = read.normalsGiven;
+          // The core says whether the script gave its normals: only those come back in its copy. Recorded for every
+          // accepted output, also one equal to the last (#220): the same normals given, or no longer given, change its copy.
+          givenNormals[o.name] = read.normalsGiven;
         } else {
           value = outputValue(o.socket, raw);
           if (value === undefined) {
@@ -293,7 +293,6 @@ export const scriptLite: NodeFactory = (params, ctx) => {
         }
         if (Object.hasOwn(last, o.name) && same(value, last[o.name])) continue;
         last[o.name] = value;
-        givenNormals[o.name] = normals;
         changed[o.name] = value;
       }
       status(wrong);
