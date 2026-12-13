@@ -17,6 +17,7 @@ import type { GeometrySpec } from '../../core/geometry';
 import type { MaterialSpec, TextureSpec } from '../../core/material';
 import type { LightSpec, ShadowCatcherSpec } from '../../core/light';
 import type { EnvironmentSpec } from '../../core/environment';
+import type { FogSpec } from '../../core/fog';
 import type { LineSpec } from '../../core/helpers';
 import type { Box } from '../../core/bounds';
 import { transformMatrix } from '../../core/math';
@@ -261,6 +262,14 @@ export interface SceneHandle {
   createEnvironment(spec: EnvironmentSpec, hdr?: ArrayBuffer): Promise<SceneObject>;
   /** Changes the environment in place: its intensity and rotation, and its source (an `hdr` source needs the file). */
   setEnvironment(environment: SceneObject, spec: EnvironmentSpec, hdr?: ArrayBuffer): Promise<void>;
+  /**
+   * The scene's fog (#219; src/core/fog.ts, already normalised by normalizeFog(), which the adapter applies again): linear
+   * is smoothstep(start, end, viewDepth), exp2 1 − exp(−(density·viewDepth)²), on the view depth of the camera that
+   * draws, mixed toward the colour (sRGB) after tone mapping and the encode, the same on both engines (on Babylon.js,
+   * through the StudioFog plugin on the adapter's PBR materials: babylon-fog.ts). Null removes it. The shadow catcher
+   * and lines (createLines) are never fogged.
+   */
+  setFog(spec: FogSpec | null): void;
   /** Adding an object, here or to the root, leaves it visible or not, as setVisible() last set it. */
   addChild(parent: SceneObject, child: SceneObject): void;
   /** Adds a top-level object (anchor, light…) to the rendered scene. */

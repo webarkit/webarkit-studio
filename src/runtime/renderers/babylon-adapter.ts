@@ -102,6 +102,8 @@ import {
   type SceneObject,
 } from './adapter';
 import { readContextInfo, type RendererFrameStats } from './renderer-info';
+import { registerStudioFog, translateFog } from './babylon-fog';
+import { normalizeFog } from '../../core/fog';
 
 /**
  * Light intensities are authored on the Three.js scale (the graph is engine-agnostic). On PBRMaterial, Babylon.js's
@@ -290,6 +292,12 @@ export interface BabylonRendererOptions {
   toneMappingEnabled?: boolean;
   toneMappingType?: string;
   exposure?: number;
+  /**
+   * #219: false leaves the adapter's scenes out of the StudioFog plugin (babylon-fog.ts), so Babylon.js draws its own
+   * fog. It exists for the conformance tests only, to show the picture without the translation: never read from a node
+   * param, never in the catalog. Default true.
+   */
+  fogTranslation?: boolean;
 }
 
 /** The node's tone mapping type names, Babylon.js's constants (imageProcessingConfiguration.pure.js). */
@@ -353,11 +361,15 @@ export function createBabylonAdapter(opts: BabylonRendererOptions): RendererAdap
   setOption('exposure', opts.exposure ?? 1);
   // The engine's own context (a NullEngine in Node tests has none).
   const info = readContextInfo((engine as { _gl?: WebGL2RenderingContext })._gl);
+  // On every adapter, before any scene: Babylon.js drops every plugin when its last engine is disposed (a graph restart),
+  // and registering again under the same name only replaces the factory (babylon-fog.ts).
+  registerStudioFog();
+  const fogTranslation = opts.fogTranslation !== false;
 
   const adapter: RendererAdapter = {
     kind: 'Babylon.js',
     canvas,
-    createScene: (options) => createBabylonScene(adapter, engine, options.defaultLights, shared),
+    createScene: (options) => createBabylonScene(adapter, engine, options.defaultLights, shared, fogTranslation),
     setSize: (w, h) => engine.setSize(w, h),
     get maxPixelRatio() {
       return maxPixelRatio;
@@ -383,8 +395,10 @@ export interface BabylonSceneHandle extends SceneHandle {
   loadNodeMaterial(json: unknown, name: string): Promise<{ material: MaterialObject; blocks: number }>;
 }
 
-function createBabylonScene(adapter: RendererAdapter, engine: Engine, defaultLights: boolean, shared: BabylonShared): BabylonSceneHandle {
+function createBabylonScene(adapter: RendererAdapter, engine: Engine, defaultLights: boolean, shared: BabylonShared, fogTranslation: boolean): BabylonSceneHandle {
   const scene = new Scene(engine);
+  // Before anything is made in it: its PBR materials get the StudioFog plugin as they are created (#219).
+  if (fogTranslation) translateFog(scene);
   scene.useRightHandedSystem = true;
   scene.clearColor = new Color4(0, 0, 0, 0);
   shared.imaging(scene);
@@ -972,6 +986,8 @@ function createBabylonScene(adapter: RendererAdapter, engine: Engine, defaultLig
       blendLikeThree(material);
       mesh.material = material;
       mesh.receiveShadows = true;
+      // Never fogged (#219): BackgroundMaterial keeps Babylon.js's own fog, and BindFogParameters skips this mesh.
+      mesh.applyFog = false;
       catchers.set(mesh, catcherSize(spec));
       return wrap(mesh);
     },
@@ -1028,6 +1044,20 @@ function createBabylonScene(adapter: RendererAdapter, engine: Engine, defaultLig
         state.shown = want;
       }
       if (state.texture) writeEnvironment(state.texture, state.spec);
+    },
+    setFog(given) {
+      if (!given) {
+        scene.fogMode = Scene.FOGMODE_NONE;
+        return;
+      }
+      const { spec } = normalizeFog(given);
+      // Setting fogMode marks the materials dirty only when it changes; the rest are uniforms. The colour in sRGB, as
+      // given: PBR binds it decoded to linear itself (BindFogParameters(…, true)), and the plugin encodes it again.
+      scene.fogMode = spec.mode === 'exp2' ? Scene.FOGMODE_EXP2 : Scene.FOGMODE_LINEAR;
+      scene.fogColor = Color3.FromHexString(spec.color);
+      scene.fogStart = spec.start;
+      scene.fogEnd = spec.end;
+      scene.fogDensity = spec.density;
     },
     setShadowCatcher(o, given) {
       const spec = normalizeShadowCatcher(given);
