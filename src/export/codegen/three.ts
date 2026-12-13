@@ -248,6 +248,9 @@ export function threeGeometryCode(spec: GeometrySpec): { code: string; note?: st
         code: `new THREE.CapsuleGeometry(${d(s.radius)}, ${d(s.height - 2 * s.radius)}, ${s.detail / 4}, ${s.detail}).rotateX(Math.PI / 2)`,
         note: 'along Z: the middle section is the height less the caps',
       };
+    case 'custom':
+      // Not reached yet: only the GEOMETRY_TYPES emitters call this, and geometry.custom gets its own (#220, Task 5).
+      throw new Error('custom geometry: not supported here yet');
   }
 }
 

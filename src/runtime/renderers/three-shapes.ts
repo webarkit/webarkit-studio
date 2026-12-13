@@ -39,5 +39,8 @@ export function threeShape(given: GeometrySpec, G: ThreeShapeClasses): THREE.Buf
       return new G.TorusKnotGeometry(spec.radius, spec.tube, spec.detail, TORUS_KNOT_TUBE_SEGMENTS, spec.p, spec.q);
     case 'capsule':
       return new G.CapsuleGeometry(spec.radius, spec.height - 2 * spec.radius, spec.detail / 4, spec.detail).rotateX(Math.PI / 2);
+    case 'custom':
+      // Not reached yet: no node makes a custom spec until geometry.custom (#220, Task 4); the adapters build it in Task 2.
+      throw new Error('custom geometry: not supported here yet');
   }
 }
