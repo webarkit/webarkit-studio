@@ -425,7 +425,8 @@ position = [0, 0, 40 + height * Math.sin(t * Math.PI)];
   - `run on-change`: run only when an input or a param changed (the default, `run every-frame`, runs every frame).
 
   Sockets are values only: `number`, `boolean`, `vector2`, `vector3`,
-  `quaternion`, `color`, `matrix4`, `event`. A script never touches a renderer,
+  `quaternion`, `color`, `matrix4`, `event`, and `meshData` as an output only
+  (see [Custom geometry](#custom-geometry)). A script never touches a renderer,
   so it runs the same on both. A mistake in the header shows on the node with
   its line, and the node then has no ports.
 - **Params:** an `in` of a `number`, `boolean`, `vector3` or `color` also gets a
@@ -750,6 +751,40 @@ remove.
 - **One per scene:** a second one on the same scene makes Run refuse the graph.
 - **An `end` at or below `start`** is moved to `start` + 1 mm, and the node says so.
 
+### Custom geometry
+
+`geometry.custom` draws one triangle mesh given as data: a `meshData` value on its input, or its `json` param (live),
+the same on Three.js and Babylon.js. The "Custom Geometry" demo draws a ribbon a script computes, in vertex colours.
+A `meshData` value is plain data, in millimetres in the marker's frame:
+
+```js
+{
+  positions: [x, y, z, …], // required: 3 per vertex, at least 3 vertices
+  indices: [a, b, c, …],   // optional: 3 per triangle, each 0 to the vertex count − 1
+  normals: [x, y, z, …],   // optional: 3 per vertex, used as given
+  uvs: [u, v, …],          // optional: 2 per vertex
+  colors: [r, g, b, …],    // optional: 3 (RGB) or 4 (RGBA) per vertex
+}
+```
+
+- **Lengths:** every element is a finite number. Without `indices`, each 3 vertices are a triangle, so the vertex
+  count is a multiple of 3. A triangle is front-facing when it is counter-clockwise seen from its front.
+- **Colours are linear 0–1**, unlike the studio's other colours (sRGB); values outside are clamped. They multiply the
+  mesh's colour (white shows them as they are), and RGBA blends.
+- **At most** 100 000 vertices and 300 000 indices.
+- **Missing normals** are computed by the core (area-weighted, as Three.js's `computeVertexNormals`; flat per face
+  without `indices`), so both renderers shade the same.
+- **It rests on the marker by its bounds**, as the other shapes do: with Mesh's *Rest* on, its lowest vertex is at z 0.
+- **A valid value on the input wins** over `json`, which the editor then shows disabled.
+- **An invalid value** is reported on the node and in the log: an invalid input hands back to `json`, and when that is
+  invalid too the last good shape is kept (an empty geometry if there was none). Run refuses a graph whose `json` is
+  invalid while the input is unwired, naming the node and the problem.
+- **From a script:** a Script's header declares `out shape meshData` (an output only) and its code assigns the object
+  to `shape`. A large value costs: each time the script runs, its output is validated, compared with the last and
+  copied. Use `run on-change`, or compute it once (the demo's script has no inputs and runs on change: once).
+- **The source code export** writes the `json` shape as a `BufferGeometry`, with the core's normals, and refuses a
+  Custom Geometry whose input is wired.
+
 ### Execution model
 
 - `init(inputs)` runs once per node in topological order; inputs are the
@@ -834,6 +869,7 @@ Planned split once the format stabilises (npm workspaces):
 | `geometry.torus` | ✅ ⚡ | scene → geometry (radius, tube, detail; the ring in XY) |
 | `geometry.torusKnot` | ✅ ⚡ | scene → geometry (radius, tube, p, q, detail) |
 | `geometry.capsule` | ✅ ⚡ | scene → geometry (radius, total height, detail; along Z) |
+| `geometry.custom` | ✅ ⚡ | scene, meshData? → geometry (a triangle mesh from a meshData value or the `json` param; vertex colours; see [Custom geometry](#custom-geometry)) |
 | `three.script` | ✅ ⚡ | scene, the inputs its script's header declares → sceneObject (a three.js script builds a group on the marker; Three.js only; asks before running a script from someone else; see "three.js Script") |
 | `three.renderScript` | ✅ ⚡ | video, pose, found, projection, markerInfo, the inputs its script's header declares → — (a three.js script with its own renderer, scene and camera over the video; asks before running a script from someone else; see "three.js Render Script") |
 | `scene.gltf` | ✅ ⚡ | scene, position?, rotation? → sceneObject (glTF / GLB model, URL or upload; scale, rotation, position; autoplay of its first clip; casts and receives shadows; connected position and rotation override the params) |
@@ -1041,7 +1077,7 @@ The source of truth for the roadmap is
 - [ ] A scene view with a preview camera, scene helpers
 - [x] Near / far on AR Camera ([#218](https://github.com/webarkit/webarkit-studio/issues/218))
 - [x] Fog ([#219](https://github.com/webarkit/webarkit-studio/issues/219))
-- [ ] Custom geometry ([#220](https://github.com/webarkit/webarkit-studio/issues/220))
+- [x] Custom geometry ([#220](https://github.com/webarkit/webarkit-studio/issues/220))
 - [ ] NFT dataset generation from an uploaded image
 - [ ] Compatible sockets highlighted while wiring
 

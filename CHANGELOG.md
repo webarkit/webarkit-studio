@@ -25,6 +25,11 @@ The project is in its prototype stage: versions follow SemVer, and 0.x releases 
   the same picture on Three.js and Babylon.js with tone mapping off, glTF models with OpenPBR materials included. One per scene; the Shadow Catcher and the helpers are not fogged. A new Fog demo
   shows a sphere that turns whiter as the camera moves away. The source code export writes it (a fog with an input wired is
   refused by name).
+- Custom geometry (#220): `geometry.custom` draws a triangle mesh from a `meshData` value (positions, and optional indices,
+  normals, uvs and RGB or RGBA vertex colours, linear 0–1) on its input, or from its live `json` param, the same on
+  Three.js and Babylon.js; missing normals are computed, the mesh rests on the marker by its bounds, and an invalid value
+  is reported on the node. A Script may output one (`out shape meshData`). The source code export writes the `json`
+  shape (a wired input is refused by name). A new Custom Geometry demo draws a ribbon a script computes, in vertex colours.
 
 ## [0.4.2] - 2026-12-03
 
