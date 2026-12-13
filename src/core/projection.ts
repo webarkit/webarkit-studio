@@ -29,10 +29,38 @@ const DEFAULT_ASPECT = 1;
  */
 export function withPlanes(projection: ArrayLike<number>, near: number, far: number): number[] {
   const out = Array.from({ length: 16 }, (_, i) => projection[i]);
-  if (!Number.isFinite(near) || !Number.isFinite(far) || near <= 0 || far <= near) return out;
-  out[10] = -(far + near) / (far - near);
-  out[14] = (-2 * far * near) / (far - near);
+  const terms = planeTerms(near, far);
+  if (!terms) return out;
+  out[10] = terms.p10;
+  out[14] = terms.p14;
   return out;
+}
+
+/**
+ * A near / far param as a plane: the number itself, or `NaN` (refused by `planeTerms`) for anything else. A graph's
+ * JSON may hold any value there, and `Number()` throws on an object whose `toString` and `valueOf` are not callable.
+ */
+export const planeValue = (value: unknown): number => (typeof value === 'number' ? value : Number.NaN);
+
+/** How a refused near / far is named: a number or a string as written, anything else by its type, never `String()`. */
+export function planeText(value: unknown): string {
+  if (typeof value === 'number' || typeof value === 'string') return String(value);
+  if (value === null) return 'null';
+  if (value === undefined) return 'nothing';
+  if (Array.isArray(value)) return 'an array';
+  if (typeof value === 'object') return 'an object';
+  return `a ${typeof value}`;
+}
+
+/**
+ * The one rule for a pair of planes: P[10] and P[14] for them, or `null` when the pair is not usable (either not
+ * finite, `near <= 0`, `far <= near`, or a term that overflows to a non-finite number).
+ */
+export function planeTerms(near: number, far: number): { p10: number; p14: number } | null {
+  if (!Number.isFinite(near) || !Number.isFinite(far) || near <= 0 || far <= near) return null;
+  const p10 = -(far + near) / (far - near);
+  const p14 = (-2 * far * near) / (far - near);
+  return Number.isFinite(p10) && Number.isFinite(p14) ? { p10, p14 } : null;
 }
 
 /**
@@ -51,4 +79,15 @@ export function perspective({ fovY, aspect, near, far }: PerspectiveOptions): nu
     0, 0, 0, 0,
   ];
   return withPlanes(p, near, far);
+}
+
+/**
+ * The vertical field of view of `projection`, in degrees: `2 * atan(1 / P[5])`, from its y scale (the planes do
+ * not touch it). `null` when there is no projection, or P[5] is missing, not finite or not > 0.
+ */
+export function fovY(projection: ArrayLike<number> | null | undefined): number | null {
+  if (!projection || projection.length < 6) return null;
+  const s = projection[5];
+  if (!Number.isFinite(s) || s <= 0) return null;
+  return (2 * Math.atan(1 / s) * 180) / Math.PI;
 }

@@ -17,6 +17,10 @@ The project is in its prototype stage: versions follow SemVer, and 0.x releases 
   marker, a Found switch fires its found and lost events by hand, and Reset view goes back to the first view. The frame is
   4:3, as the AR view's camera frame. For plugin authors, `simulatedTrackers` gives a controller node a simulated tracker
   for the scene view; a node with a required `video` input and none is refused there (`@webarkit/studio-plugin-api` 1.12.0).
+- AR Camera's near / far (#218): with Override planes on, its own near and far planes replace the tracker's in the projection
+  it gives the renderer, live; an invalid pair is ignored and named on the node. A new `fov` output, also shown on the node,
+  gives the camera's vertical field of view in degrees. Graphs saved before open with the override off and draw as before.
+  The source code export writes the override's planes.
 
 ## [0.4.2] - 2026-12-03
 

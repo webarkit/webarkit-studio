@@ -11,6 +11,7 @@ import { materialSpec, textureSpec, type MaterialSide, type MaterialSpec, type T
 import { rgbaToHex } from '../../core/color';
 import { DIRECTIONAL_SHADOW_NEAR, directionalShadowFar, engineIntensity, lightSpec, normalizeLight, shadowCatcherSpec, SHADOW_EXTENT, SPOT_SHADOW_FAR, SPOT_SHADOW_NEAR, type NormalLight } from '../../core/light';
 import { environmentSpec } from '../../core/environment';
+import { planeTerms, planeText, planeValue } from '../../core/projection';
 import { exposureOf, pixelRatioCap } from '../../core/renderer';
 import type { CodeEmitContext, CodeEmitter } from './types';
 import { commentText, templateText } from './text';
@@ -173,14 +174,29 @@ const scene: CodeEmitter = (ctx) => {
 const arCamera: CodeEmitter = (ctx) => {
   const c = ctx.name();
   const projection = required(ctx, 'projection');
+  // The planes of #218, as the studio reads them: a pair is valid when both are finite, near above 0 and below far.
+  let planes = '';
+  if (ctx.params.override === true) {
+    // Only numbers are planes, as in the studio (`planeValue`); anything else is a refused pair.
+    const near = planeValue(ctx.params.near);
+    const far = planeValue(ctx.params.far);
+    const terms = planeTerms(near, far);
+    if (terms) {
+      const { p10, p14 } = terms;
+      planes = `\n// Its own near / far planes (override): ${near} / ${far} mm.\n${c}.projectionMatrix.elements[10] = ${p10};\n${c}.projectionMatrix.elements[14] = ${p14};`;
+    } else {
+      planes = `\n// near ${commentText(planeText(ctx.params.near))} / far ${commentText(planeText(ctx.params.far))} ignored (near must be above 0 and below far): the tracker's planes are kept.`;
+    }
+  }
   return {
     imports: [THREE_IMPORT],
     setup: `// At the origin, looking down -Z, with the tracker's projection: the camera the marker poses are relative to.
 const ${c} = new THREE.Camera();
 ${c}.matrixAutoUpdate = false;
-${c}.projectionMatrix.fromArray(${projection});
+${c}.projectionMatrix.fromArray(${projection});${planes}
 ${c}.projectionMatrixInverse.copy(${c}.projectionMatrix).invert();`,
-    outputs: { camera: c },
+    // The vertical field of view, in degrees, from the projection's y scale (the planes do not touch it).
+    outputs: { camera: c, fov: `((s) => (Number.isFinite(s) && s > 0 ? (2 * Math.atan(1 / s) * 180) / Math.PI : null))(${c}.projectionMatrix.elements[5])` },
   };
 };
 

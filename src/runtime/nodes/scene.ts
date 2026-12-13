@@ -9,6 +9,7 @@ import { materialSpec, textureSpec, type MaterialSpec } from '../../core/materia
 import { lightSpec, shadowCatcherSpec } from '../../core/light';
 import { environmentSpec, ONE_ENVIRONMENT } from '../../core/environment';
 import { markerOffset, nonZeroScale } from '../../core/math';
+import { fovY, planeTerms, planeText, planeValue, withPlanes } from '../../core/projection';
 import { transformMatrix, type MaterialSetup, type TextureSource } from '../renderers/adapter';
 import { LOAD_HINT, sourceUrl } from './sources';
 import type {
@@ -36,20 +37,93 @@ export const sceneNode: NodeFactory = (params) => ({
   },
 });
 
-/** scene.arCamera — passes the tracker projection on as a renderer-agnostic camera. */
-export const arCamera: NodeFactory = () => {
+/**
+ * scene.arCamera — passes the tracker projection on as a renderer-agnostic camera (#218). With `override` on, its
+ * near / far replace the tracker's (`withPlanes`). An invalid pair is ignored: the last valid one stays (the
+ * tracker's planes if there never was one), with the reason shown on the node and logged once. `fov` is the
+ * vertical field of view of the projection given out, never set. A new camera and a new `fov` come out only when
+ * something changed, never per frame.
+ */
+export const arCamera: NodeFactory = (params, ctx) => {
   let camera: CameraValue = { projection: null };
+  let input: ProjectionValue = null;
+  let inputChanged = true;
+  let applied: { near: number; far: number } | null = null; // the pair in the projection given out
+  let lastValid: { near: number; far: number } | null = null;
+  let fov: number | null = null;
+  let shown = '';
+  let logged = '';
+  let first = true;
+
+  /** Works out everything from the input and the params; returns what changed. */
+  const refresh = (): PortValues | void => {
+    try {
+      const on = params.override === true;
+      // near / far are read only with the override on, and only numbers are planes (`planeValue`).
+      const near = on ? planeValue(params.near) : Number.NaN;
+      const far = on ? planeValue(params.far) : Number.NaN;
+      const valid = on && planeTerms(near, far) !== null;
+      const pair = on ? (valid ? { near, far } : lastValid) : null;
+      // The pair that reaches the projection given out: none for an input that is not a projection.
+      const given = pair && input && input.length >= 16 ? pair : null;
+      // The last valid pair is the last one applied: kept through a projection outage, set only when a pair reaches a
+      // full projection, and cleared with the override off (the tracker's planes are the ones applied then).
+      if (!on) lastValid = null;
+      else if (given) lastValid = given;
+      const out: PortValues = {};
+      if (first || inputChanged || given?.near !== applied?.near || given?.far !== applied?.far) {
+        camera = { projection: given && input ? withPlanes(input, given.near, given.far) : input };
+        out.camera = camera;
+      }
+      first = false;
+      inputChanged = false;
+      applied = given;
+      const f = fovY(camera.projection);
+      if (f !== fov) {
+        fov = f; // null once the projection given out has no field of view any more
+        out.fov = f;
+      }
+      // The text on the node, and the rejection (once in the log).
+      const rejection =
+        on && !valid
+          ? `near ${planeText(params.near)} / far ${planeText(params.far)} ignored (near must be above 0 and below far): keeping ` +
+            (lastValid ? `near ${lastValid.near} / far ${lastValid.far}` : "the tracker's planes")
+          : '';
+      const lines: string[] = [];
+      if (f !== null) lines.push(`fov ${f.toFixed(1)}°` + (given ? ` · near / far ${given.near} / ${given.far}` : ''));
+      if (rejection) lines.push(rejection);
+      const text = lines.join('\n');
+      if (text !== shown) {
+        shown = text;
+        ctx.report(text);
+      }
+      if (rejection !== logged) {
+        logged = rejection;
+        if (rejection) ctx.log(`${ctx.nodeId}: ${rejection}`);
+      }
+      return Object.keys(out).length > 0 ? out : undefined;
+    } catch (e) {
+      ctx.log(`${ctx.nodeId}: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+  const read = (inputs: PortValues) => {
+    const projection = (inputs.projection as ProjectionValue | undefined) ?? null;
+    if (projection !== input) {
+      input = projection;
+      inputChanged = true;
+    }
+  };
   return {
     init(inputs) {
-      camera = { projection: (inputs.projection as ProjectionValue | undefined) ?? null };
-      return { camera };
+      read(inputs);
+      return { ...refresh(), camera };
     },
     update(inputs) {
-      const projection = (inputs.projection as ProjectionValue | undefined) ?? null;
-      if (projection !== camera.projection) {
-        camera = { projection };
-        return { camera };
-      }
+      read(inputs);
+      return refresh();
+    },
+    onParamChange() {
+      return refresh();
     },
   };
 };
