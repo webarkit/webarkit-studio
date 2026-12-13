@@ -397,3 +397,54 @@ describe('source code export, AR Camera near / far (#218)', () => {
     for (const s of [0, -1, Number.NaN, Number.POSITIVE_INFINITY, undefined]) expect(at(s as number)).toBeNull();
   });
 });
+
+describe('source code export, scene.fog (#219)', () => {
+  /** pinball-three with a fog on its scene. */
+  const withFog = (params: Record<string, unknown>, extraEdges: GraphDocument['edges'] = []) => {
+    const doc = graph('pinball-three');
+    doc.nodes.push({ id: 'fog', type: 'scene.fog', position: { x: 0, y: 0 }, params } as never);
+    doc.edges.push({ id: 'fog_scene', from: { node: 'scene', port: 'scene' }, to: { node: 'fog', port: 'scene' } }, ...extraEdges);
+    return doc;
+  };
+  const main = (doc: GraphDocument) => lf(generateSource(doc, 'three', codeEmittersFor('three')).files['src/main.js']);
+
+  it('linear: scene.fog = new THREE.Fog(colour, start, end), with the colour a literal', () => {
+    const code = main(withFog({ mode: 'linear', color: '#3060c0', start: 150, end: 900 }));
+    expect(() => parse(code, { ecmaVersion: 'latest', sourceType: 'module' })).not.toThrow();
+    expect(code).toContain('// fog (scene.fog)');
+    expect(code).toContain('scene.fog = new THREE.Fog("#3060c0", 150, 900);');
+  });
+
+  it('exp2: new THREE.FogExp2(colour, density)', () => {
+    const code = main(withFog({ mode: 'exp2', color: '#ffffff', density: 0.004 }));
+    expect(code).toContain('scene.fog = new THREE.FogExp2("#ffffff", 0.004);');
+    expect(code).not.toContain('new THREE.Fog(');
+  });
+
+  it('writes the normalised values: end at or below start becomes start + 1, a negative start 0', () => {
+    expect(main(withFog({ start: 300, end: 200 }))).toContain('new THREE.Fog("#ffffff", 300, 301);');
+    expect(main(withFog({ start: -5, end: 50 }))).toContain('new THREE.Fog("#ffffff", 0, 50);');
+  });
+
+  it('a param that is not what it should be gives the defaults, never a throw', () => {
+    const code = main(withFog({ mode: '__proto__', color: 'nope', start: 'x', end: NaN, density: {} }));
+    expect(code).toContain('scene.fog = new THREE.Fog("#ffffff", 100, 1000);');
+  });
+
+  it('graph text reaches the code only through literal(): a colour that is text is never written as it is', () => {
+    const code = main(withFog({ color: '"; throw 1; //\u2028' }));
+    expect(code).not.toContain('throw 1');
+    expect(() => parse(code, { ecmaVersion: 'latest', sourceType: 'module' })).not.toThrow();
+  });
+
+  it('refuses by name a fog with an input wired, which the export does not write yet', () => {
+    const doc = withFog({}, [{ id: 'fog_start', from: { node: 'arcamera', port: 'fov' }, to: { node: 'fog', port: 'start' } }]);
+    expect(() => generateSource(doc, 'three', codeEmittersFor('three'))).toThrow(/fog.*start input is wired/s);
+  });
+
+  it('a graph without a fog is the golden file, byte for byte', () => {
+    const golden = lf(readFileSync('tests/unit/golden/pinball-three.main.js', 'utf8'));
+    expect(main(graph('pinball-three'))).toBe(golden);
+    expect(golden).not.toContain('fog');
+  });
+});

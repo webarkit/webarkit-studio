@@ -97,6 +97,16 @@ describe('normalizeFog (#219)', () => {
     expect(s.end).toBe(50);
   });
 
+  it('a colour that is not a #rrggbb string (a spec built by hand) gives white, and says so', () => {
+    for (const color of ['red', '#fff', '#12345678', '', 7, null, undefined, { toString: 1 }, ['#ffffff']]) {
+      const r = normalizeFog(spec({ color: color as never }));
+      expect(r.spec.color, JSON.stringify(color)).toBe('#ffffff');
+      expect(r.changed.join('; '), JSON.stringify(color)).toMatch(/color/);
+    }
+    const ok = normalizeFog(spec({ color: '#3060C0' }));
+    expect(ok).toEqual({ spec: spec({ color: '#3060C0' }), changed: [] });
+  });
+
   it('a non-finite number (a spec built by hand) gives the default', () => {
     const r = normalizeFog(spec({ start: NaN, end: Infinity, density: NaN }));
     expect(r.spec).toMatchObject({ start: 100, end: 1000, density: 0.002 });

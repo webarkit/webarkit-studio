@@ -52,7 +52,12 @@ describe('node search', () => {
   });
 
   it('matches the type namespace', () => {
-    expect(types('three').sort()).toEqual(['three.renderScript', 'three.renderer', 'three.script']);
+    // A description may mention "three" (scene.fog's does); the namespace and label matches rank above it.
+    const all = defs.map((d) => d.type).filter((t) => t.startsWith('three.')).sort();
+    expect(all.length).toBeGreaterThanOrEqual(3);
+    const result = types('three');
+    expect(result.slice(0, all.length).sort()).toEqual(all);
+    for (const t of all) expect(result, t).toContain(t);
   });
 
   it('requires every word to match: category plus label', () => {

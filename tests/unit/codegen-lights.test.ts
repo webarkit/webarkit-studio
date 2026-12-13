@@ -131,7 +131,7 @@ describe('the exported project with shadows (#134)', () => {
     const model = generateSource(JSON.parse(readFileSync('public/graphs/pinball-shadow.json', 'utf8')) as GraphDocument, 'three', codeEmittersFor('three')).files['src/main.js'];
     expect(() => parse(model, { ecmaVersion: 'latest', sourceType: 'module' })).not.toThrow();
     expect(model).toContain('model.traverse((part) => {\n  if (!part.isMesh) return;\n  part.castShadow = true;\n  part.receiveShadow = false;\n});');
-    expect(main).toMatch(/const catcher = new THREE\.Mesh\(new THREE\.PlaneGeometry\(300, 300\), new THREE\.ShadowMaterial\(\{ opacity: 0\.4 \}\)\);/);
+    expect(main).toMatch(/const catcher = new THREE\.Mesh\(new THREE\.PlaneGeometry\(300, 300\), new THREE\.ShadowMaterial\(\{ opacity: 0\.4, fog: false \}\)\);/);
     expect(main).toContain('const { widthMM, heightMM } = select_pinball?.info;');
     expect(main).toContain('catcher.geometry.dispose();\n    catcher.geometry = new THREE.PlaneGeometry(fit(widthMM), fit(heightMM));');
   });

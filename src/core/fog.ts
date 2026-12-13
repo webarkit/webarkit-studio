@@ -46,7 +46,7 @@ export function fogSpec(params: Record<string, unknown>, inputs: Record<string, 
 }
 
 /**
- * The spec both engines are given: start, end and density at 0 or above, and `end > start`. GLSL's smoothstep is undefined
+ * The spec both engines are given: a `#rrggbb` colour (white otherwise), start, end and density at 0 or above, and `end > start`. GLSL's smoothstep is undefined
  * when its edges are equal or reversed, so end ≤ start gives end = start + 1 (mm), a defined, near-hard edge. `changed`
  * names each adjustment, for the node's report.
  */
@@ -67,7 +67,13 @@ export function normalizeFog(spec: FogSpec): { spec: FogSpec; changed: string[] 
     end = start + 1;
     changed.push(`end must be above start: end set to ${end}`);
   }
-  return { spec: { mode: fogMode(spec.mode), color: spec.color, start, end, density }, changed };
+  // A spec built by hand may hold anything as its colour; the adapters and the export write it as it is.
+  let color = spec.color;
+  if (typeof color !== 'string' || !HEX.test(color)) {
+    color = FOG_DEFAULTS.color;
+    changed.push(`color is not #rrggbb: ${FOG_DEFAULTS.color} used`);
+  }
+  return { spec: { mode: fogMode(spec.mode), color, start, end, density }, changed };
 }
 
 /** What the node reports it used: `linear 100–1000 mm` or `exp2 0.002 /mm`. */

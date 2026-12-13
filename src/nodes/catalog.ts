@@ -897,6 +897,34 @@ export const CORE_NODES: NodeDefinition[] = [
     },
   },
   {
+    type: 'scene.fog',
+    label: 'Fog',
+    category: 'scene',
+    provider: 'core',
+    description:
+      "Fades the scene's content toward the fog's colour with the distance from the camera that draws, not toward the " +
+      'camera video, which is under the canvas. Linear follows smoothstep(start, end, depth) on the view depth; Exp2 is ' +
+      '1 - exp(-(density x depth)^2). An end at or below the start is moved to start + 1 mm. In Scene view, orbiting away ' +
+      'fades the content too. Not fogged: the Shadow Catcher and the helpers. Not reached by the fog: Babylon.js Node ' +
+      'Material (its graph decides), three.js Script and three.js Render Script (the script decides), and glTF models ' +
+      'with OpenPBR materials, which are drawn without fog on Babylon.js and with fog on Three.js. With tone mapping on, coloured objects keep the two renderers\' tone-curve difference. One per scene.',
+    inputs: {
+      scene: { type: 'scene', label: 'Scene' },
+      color: { type: 'color', label: 'Color', optional: true },
+      start: { type: 'number', label: 'Start (mm)', optional: true },
+      end: { type: 'number', label: 'End (mm)', optional: true },
+      density: { type: 'number', label: 'Density (1/mm)', optional: true },
+    },
+    outputs: {},
+    params: {
+      mode: { kind: 'select', label: 'Mode', default: 'linear', options: { Linear: 'linear', Exp2: 'exp2' }, live: true },
+      color: { kind: 'color', label: 'Color', default: '#ffffff', live: true },
+      start: { kind: 'number', label: 'Start (mm)', default: 100, min: 0, max: 100000, step: 10, live: true },
+      end: { kind: 'number', label: 'End (mm)', default: 1000, min: 0, max: 100000, step: 10, live: true },
+      density: { kind: 'number', label: 'Density (1/mm)', default: 0.002, min: 0, max: 1, step: 0.0005, live: true },
+    },
+  },
+  {
     type: 'scene.anchor',
     label: 'Marker Anchor',
     category: 'scene',

@@ -11,6 +11,7 @@ import { materialSpec, textureSpec, type MaterialSide, type MaterialSpec, type T
 import { rgbaToHex } from '../../core/color';
 import { DIRECTIONAL_SHADOW_NEAR, directionalShadowFar, engineIntensity, lightSpec, normalizeLight, shadowCatcherSpec, SHADOW_EXTENT, SPOT_SHADOW_FAR, SPOT_SHADOW_NEAR, type NormalLight } from '../../core/light';
 import { environmentSpec } from '../../core/environment';
+import { fogSpec, normalizeFog } from '../../core/fog';
 import { planeTerms, planeText, planeValue } from '../../core/projection';
 import { exposureOf, pixelRatioCap } from '../../core/renderer';
 import type { CodeEmitContext, CodeEmitter } from './types';
@@ -398,11 +399,28 @@ if (${info}) {
     : '';
   return {
     imports: [THREE_IMPORT],
-    setup: `// Shows only the shadows cast on it.
-const ${c} = new THREE.Mesh(new THREE.PlaneGeometry(${decimal(spec.width)}, ${decimal(spec.depth)}), new THREE.ShadowMaterial({ opacity: ${decimal(spec.opacity)} }));
+    setup: `// Shows only the shadows cast on it; never fogged.
+const ${c} = new THREE.Mesh(new THREE.PlaneGeometry(${decimal(spec.width)}, ${decimal(spec.depth)}), new THREE.ShadowMaterial({ opacity: ${decimal(spec.opacity)}, fog: false }));
 ${c}.receiveShadow = true;${sized}`,
     outputs: { object: c },
     locals: ['fit', 'widthMM', 'heightMM'],
+  };
+};
+
+/**
+ * scene.fog (#219): the scene's fog, from the same normalised spec the studio's adapters are given. The inputs that drive
+ * its params are refused when wired, as the other nodes' are (paramsOnly): the first version writes the params only.
+ */
+const fog: CodeEmitter = (ctx) => {
+  const { literal, params } = ctx;
+  const s = required(ctx, 'scene');
+  paramsOnly(ctx, 'color', 'start', 'end', 'density');
+  const { spec } = normalizeFog(fogSpec(params));
+  const fogged = spec.mode === 'exp2' ? `new THREE.FogExp2(${literal(spec.color)}, ${decimal(spec.density)})` : `new THREE.Fog(${literal(spec.color)}, ${decimal(spec.start)}, ${decimal(spec.end)})`;
+  return {
+    imports: [THREE_IMPORT],
+    setup: `// Fades the content toward its colour with the view depth; the shadow catcher and lines are not fogged. One per scene.\n${s}.fog = ${fogged};`,
+    outputs: {},
   };
 };
 
@@ -682,6 +700,7 @@ export const THREE_EMITTERS: Record<string, CodeEmitter> = {
   'scene.gltf': gltf,
   'scene.shadowCatcher': shadowCatcher,
   'scene.environment': environment,
+  'scene.fog': fog,
   'scene.group': group,
   'scene.anchor': anchor,
   'output.arView': arView,

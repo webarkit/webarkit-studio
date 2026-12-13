@@ -8,6 +8,7 @@ import { geometryBounds, geometrySpec, restLift, type GeometryShape } from '../.
 import { materialSpec, textureSpec, type MaterialSpec } from '../../core/material';
 import { lightSpec, shadowCatcherSpec } from '../../core/light';
 import { environmentSpec, ONE_ENVIRONMENT } from '../../core/environment';
+import { fogSpec, fogText, normalizeFog, type FogSpec } from '../../core/fog';
 import { markerOffset, nonZeroScale } from '../../core/math';
 import { fovY, planeTerms, planeText, planeValue, withPlanes } from '../../core/projection';
 import { transformMatrix, type MaterialSetup, type TextureSource } from '../renderers/adapter';
@@ -517,6 +518,67 @@ export const environment: NodeFactory = (params, ctx) => {
     },
     dispose() {
       disposed = true;
+    },
+  };
+};
+
+/**
+ * scene.fog — the fog of its scene (#219). Every param is live, and the inputs `color`, `start`, `end` and `density`
+ * override the param of the same name while they hold a valid value. The scene is given the normalised spec (an end at
+ * or below the start moved to start + 1 mm), only when it differs from the one it has; the node reports the fog it uses
+ * and what it changed (logged once per change). Dispose takes the fog away.
+ */
+export const fog: NodeFactory = (params, ctx) => {
+  let scene: SceneValue | null = null;
+  let inputs: PortValues = {};
+  let disposed = false;
+  let applied: FogSpec | null = null;
+  let shown = '';
+  let logged = '';
+  const apply = () => {
+    if (disposed || !scene) return;
+    try {
+      const { spec, changed } = normalizeFog(fogSpec(params, inputs));
+      const text = [fogText(spec), ...changed].join('\n');
+      if (text !== shown) {
+        shown = text;
+        ctx.report(text);
+      }
+      const notes = changed.join('; ');
+      if (notes !== logged) {
+        logged = notes;
+        if (notes) ctx.log(`${ctx.nodeId}: ${notes}`);
+      }
+      if (applied && JSON.stringify(applied) === JSON.stringify(spec)) return;
+      scene.setFog(spec);
+      applied = spec;
+    } catch (e) {
+      ctx.log(`${ctx.nodeId}: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+  return {
+    init(given) {
+      // A Stop before this ran: nothing is set (AGENTS.md, "An async init checks …").
+      if (disposed) return;
+      scene = given.scene as SceneValue;
+      inputs = given;
+      apply();
+    },
+    update(given) {
+      inputs = given;
+      apply();
+    },
+    onParamChange() {
+      apply();
+    },
+    dispose() {
+      disposed = true;
+      try {
+        if (scene && applied) scene.setFog(null);
+      } catch (e) {
+        ctx.log(`${ctx.nodeId}: ${e instanceof Error ? e.message : String(e)}`);
+      }
+      applied = null;
     },
   };
 };
