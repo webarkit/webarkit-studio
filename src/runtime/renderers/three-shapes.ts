@@ -7,6 +7,10 @@
  * Three.js builds the sphere, cylinder and capsule along +Y: they are turned +90° about X onto +Z. A box's height is the
  * core's Z; the plane, torus and torus knot already lie in XY. The capsule's middle section is the total height less
  * its two caps.
+ *
+ * A custom spec (#220) is data, not a generator's output: its positions, normals, uvs, colours and indices go into a
+ * BufferGeometry as given, in marker space, with no axis turn. Its colours are RGB or RGBA (itemSize from their length),
+ * and no vertices give an empty geometry. The Babylon.js adapter converts it as it converts the shapes.
  */
 import type * as THREE from 'three';
 import { normalizeGeometry, TORUS_KNOT_TUBE_SEGMENTS, type GeometrySpec } from '../../core/geometry';
@@ -20,6 +24,9 @@ export interface ThreeShapeClasses {
   TorusGeometry: typeof THREE.TorusGeometry;
   TorusKnotGeometry: typeof THREE.TorusKnotGeometry;
   CapsuleGeometry: typeof THREE.CapsuleGeometry;
+  /** For custom data (#220). */
+  BufferGeometry: typeof THREE.BufferGeometry;
+  Float32BufferAttribute: typeof THREE.Float32BufferAttribute;
 }
 
 export function threeShape(given: GeometrySpec, G: ThreeShapeClasses): THREE.BufferGeometry {
@@ -39,8 +46,15 @@ export function threeShape(given: GeometrySpec, G: ThreeShapeClasses): THREE.Buf
       return new G.TorusKnotGeometry(spec.radius, spec.tube, spec.detail, TORUS_KNOT_TUBE_SEGMENTS, spec.p, spec.q);
     case 'capsule':
       return new G.CapsuleGeometry(spec.radius, spec.height - 2 * spec.radius, spec.detail / 4, spec.detail).rotateX(Math.PI / 2);
-    case 'custom':
-      // Not reached yet: no node makes a custom spec until geometry.custom (#220, Task 4); the adapters build it in Task 2.
-      throw new Error('custom geometry: not supported here yet');
+    case 'custom': {
+      const geometry = new G.BufferGeometry();
+      const vertices = spec.positions.length / 3;
+      geometry.setAttribute('position', new G.Float32BufferAttribute(spec.positions, 3));
+      geometry.setAttribute('normal', new G.Float32BufferAttribute(spec.normals, 3));
+      if (spec.uvs) geometry.setAttribute('uv', new G.Float32BufferAttribute(spec.uvs, 2));
+      if (spec.colors) geometry.setAttribute('color', new G.Float32BufferAttribute(spec.colors, vertices > 0 && spec.colors.length === 4 * vertices ? 4 : 3));
+      if (spec.indices) geometry.setIndex(spec.indices);
+      return geometry;
+    }
   }
 }

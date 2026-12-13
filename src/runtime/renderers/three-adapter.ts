@@ -409,6 +409,54 @@ function createThreeScene(
     if (shaderChanged) material.needsUpdate = true;
     return material;
   };
+  /** The setup each createMaterial material was last written with: its per-mesh copies are written with it (#220). */
+  const setups = new WeakMap<ThreeMaterialState, MaterialSetup>();
+  /**
+   * Vertex colours and their alpha (#220, plan §5) are the material's flags in Three.js (vertexColors, transparent), so
+   * each mesh of createMesh gets them from the geometry it draws: its own material is flagged, and a shared createMaterial
+   * material is replaced, on a mesh whose geometry has colours, by a copy of its own, written with the shared one's setup
+   * on every setMaterial. A mesh without colours keeps the shared material itself (the core shapes, as before). A copy is
+   * disposed when the mesh leaves the shared material, loses its colours or is released.
+   */
+  const copies = new Map<THREE.Mesh, THREE.MeshStandardMaterial | THREE.MeshBasicMaterial>();
+  const dropCopy = (mesh: THREE.Mesh) => {
+    const copy = copies.get(mesh);
+    if (!copy) return;
+    copies.delete(mesh);
+    if (mesh.material === copy) mesh.material = meshMaterial.get(mesh)?.material ?? ownMaterial.get(mesh) ?? mesh.material;
+    disposables.delete(copy);
+    copy.dispose(); // its map is the texture node's: a material's dispose() leaves its textures alone
+  };
+  /** Colours read when the geometry has them; RGBA blends, as an opacity below 1 does (and so writes no depth). */
+  const flagMaterial = (material: THREE.MeshStandardMaterial | THREE.MeshBasicMaterial, colors: boolean, alpha: boolean) => {
+    const transparent = material.opacity < 1 || alpha;
+    if (material.vertexColors !== colors || material.transparent !== transparent) material.needsUpdate = true;
+    material.vertexColors = colors;
+    material.transparent = transparent;
+    material.depthWrite = !transparent;
+  };
+  /** The flags of a createMesh mesh from its geometry, at createMesh, setGeometry, setMeshMaterial, setMaterial, setColor. */
+  const applyVertexFlags = (mesh: THREE.Mesh) => {
+    const own = ownMaterial.get(mesh);
+    if (!own) return; // a model's mesh is left as its loader made it
+    const color = mesh.geometry.getAttribute('color');
+    const colors = !!color;
+    const alpha = colors && color.itemSize === 4;
+    flagMaterial(own, colors, alpha);
+    const shared = meshMaterial.get(mesh);
+    if (!shared || !colors) {
+      dropCopy(mesh);
+      if (shared) mesh.material = shared.material;
+      return;
+    }
+    let copy = copies.get(mesh);
+    if (!copy) {
+      copy = writeMaterial(null, setups.get(shared)!);
+      copies.set(mesh, copy);
+    }
+    mesh.material = copy;
+    flagMaterial(copy, colors, alpha);
+  };
   const modelClips = new WeakMap<THREE.Object3D, ModelClips>();
   const mixers = new Set<THREE.AnimationMixer>();
   /** Mixers with a clip started since the last render: it starts at its beginning, not with the time before it existed. */
@@ -435,7 +483,10 @@ function createThreeScene(
       state.geometry = threeGeometry(spec);
       disposables.add(state.geometry);
       sharedGeometries.add(state.geometry);
-      for (const mesh of state.meshes) mesh.geometry = state.geometry;
+      for (const mesh of state.meshes) {
+        mesh.geometry = state.geometry;
+        applyVertexFlags(mesh); // custom data may gain or lose its colours (#220)
+      }
       disposables.delete(old);
       old.dispose();
     },
@@ -447,15 +498,26 @@ function createThreeScene(
       state.meshes.add(mesh);
       meshGeometry.set(mesh, state);
       ownMaterial.set(mesh, material);
+      applyVertexFlags(mesh);
       return wrap(mesh);
     },
     createMaterial(setup) {
       const state: ThreeMaterialState = { material: null as never, meshes: new Set() };
       state.material = writeMaterial(null, setup);
+      setups.set(state, setup);
       return { scene: handle, native: state, kind: 'material' };
     },
     setMaterial(m, setup) {
-      writeMaterial(materialState(m), setup);
+      const state = materialState(m);
+      setups.set(state, setup);
+      writeMaterial(state, setup);
+      // Each copy written with the same setup (an unlit change swaps its class too, and disposes the old copy), its
+      // flags then set again: the shared material's change reaches the coloured meshes (#220).
+      for (const mesh of state.meshes) {
+        const copy = copies.get(mesh);
+        if (copy) copies.set(mesh, writeMaterial({ material: copy, meshes: new Set([mesh]) }, setup));
+        applyVertexFlags(mesh);
+      }
     },
     async createTexture(source: TextureSource, spec) {
       // Images with mipmaps and trilinear filtering, a video without (it changes every frame), as on Babylon.js.
@@ -481,6 +543,7 @@ function createThreeScene(
     setMeshMaterial(o, m) {
       const mesh = obj(o) as THREE.Mesh;
       const next = m ? materialState(m) : null;
+      dropCopy(mesh); // a copy is of the material the mesh leaves
       meshMaterial.get(mesh)?.meshes.delete(mesh);
       meshMaterial.delete(mesh);
       if (next) {
@@ -490,6 +553,7 @@ function createThreeScene(
       } else {
         mesh.material = ownMaterial.get(mesh) ?? mesh.material;
       }
+      applyVertexFlags(mesh);
     },
     async loadModel(spec: ModelSpec) {
       // Loaded on demand: graphs without glTF models do not download the loader.
@@ -621,6 +685,8 @@ function createThreeScene(
         // other meshes and the scene's teardown.
         const shared = meshMaterial.get(x);
         if (shared) {
+          // Its copy (#220) is disposed here, without the shared map: disposeObject3D frees the textures it meets.
+          dropCopy(x as THREE.Mesh);
           shared.meshes.delete(x as THREE.Mesh);
           meshMaterial.delete(x);
           (x as THREE.Mesh).material = ownMaterial.get(x) ?? (x as THREE.Mesh).material;
@@ -831,6 +897,8 @@ function createThreeScene(
       material.transparent = transparent;
       material.opacity = a;
       material.depthWrite = !transparent;
+      // RGBA vertex colours keep it blended at alpha 1 (#220).
+      if (ownMaterial.get(n) === material) applyVertexFlags(n as THREE.Mesh);
     },
     setIntensity(o, i) {
       const light = obj(o) as THREE.Light;
