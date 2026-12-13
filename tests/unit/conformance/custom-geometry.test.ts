@@ -213,7 +213,7 @@ describe('custom geometry conformance, normals and colours (#215)', () => {
 });
 
 /**
- * The reuse precondition of #220 (Task 2, plan test 9): custom data goes through the same conversion as the core shapes,
+ * The reuse precondition of #220: custom data goes through the same conversion as the core shapes,
  * babylonVertexDataFrom (babylon-adapter.ts), from a Three.js BufferGeometry holding it. Positions, normals, uvs and
  * colours reach Babylon.js as given (colours with their own stride, RGB not padded); each triangle's last two corners
  * are swapped, as for the shapes; an unindexed geometry gets 0..n−1, swapped the same way. No uvs and no colours: none.

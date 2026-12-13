@@ -28,6 +28,8 @@ export const customGeometry: NodeFactory = (params, ctx) => {
   let input: unknown = undefined;
   /** A valid input is in force: the json param is set aside. */
   let inputInForce = false;
+  /** Why the wired input's value was refused, while it still is: a live json edit reports it too. Null when valid or unwired. */
+  let inputProblem: string | null = null;
   /** The json text drawn now, when the param is what is drawn: an unchanged one is not rebuilt. */
   let drawnJson: unknown = undefined;
   let reported: string | null = null;
@@ -103,7 +105,7 @@ export const customGeometry: NodeFactory = (params, ctx) => {
       input = inputs.meshData;
       const make = (spec: CustomSpec): GeometryValue => ({ handle: sceneValue.createGeometry(spec), spec, bounds: geometryBounds(spec) });
       const failure = (err: unknown) => (err instanceof Error ? err.message : 'the geometry could not be made');
-      let inputProblem: string | null = null;
+      inputProblem = null;
       // The input first, while it carries a mesh the scene accepts.
       if (input !== undefined) {
         const read = readMeshData(input);
@@ -144,14 +146,17 @@ export const customGeometry: NodeFactory = (params, ctx) => {
       if (next === undefined) {
         // No value on the input any more: the param applies again.
         inputInForce = false;
+        inputProblem = null;
         return drawJson();
       }
       const read = readMeshData(next);
       // A wired value that is not a mesh: the json param applies again, or the last good geometry stays if it is invalid too.
       if ('problem' in read) {
         inputInForce = false;
-        return drawJson(read.problem);
+        inputProblem = read.problem;
+        return drawJson(inputProblem);
       }
+      inputProblem = null;
       report(drawn(read.data));
       const out = rebuild(customSpec(read.data));
       if (out) {
@@ -162,13 +167,14 @@ export const customGeometry: NodeFactory = (params, ctx) => {
     },
     onParamChange(key) {
       if (key !== 'json' || !scene || !value || inputInForce) return;
-      return drawJson();
+      return drawJson(inputProblem);
     },
     dispose() {
       scene = null;
       value = null;
       input = undefined;
       inputInForce = false;
+      inputProblem = null;
       drawnJson = undefined;
     },
   };

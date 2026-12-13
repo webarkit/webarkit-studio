@@ -369,8 +369,13 @@ function createThreeScene(
   const meshMaterial = new WeakMap<THREE.Object3D, ThreeMaterialState>();
   const materialState = (m: MaterialObject) => (assertOwned(handle, m), m.native as ThreeMaterialState);
   const textureOf = (t: TextureObject) => (assertOwned(handle, t), t.native as THREE.Texture);
-  /** The engine material of a setup: the class it needs (unlit or not), its values written in. */
-  const writeMaterial = (state: ThreeMaterialState | null, setup: MaterialSetup) => {
+  /** A mesh whose geometry has RGBA vertex colours: its material blends whatever the opacity (#220). */
+  const rgbaColors = (mesh: THREE.Mesh) => mesh.geometry.getAttribute('color')?.itemSize === 4;
+  /**
+   * The engine material of a setup: the class it needs (unlit or not), its values written in. `alpha`: the mesh it is a
+   * copy for has RGBA colours, so it blends at opacity 1 too; set here at once, so transparent never flips and back.
+   */
+  const writeMaterial = (state: ThreeMaterialState | null, setup: MaterialSetup, alpha = false) => {
     const spec = normalizeMaterial(setup);
     const map = setup.map ? textureOf(setup.map) : null;
     let material = state?.material;
@@ -394,7 +399,7 @@ function createThreeScene(
       material.emissiveIntensity = spec.emissiveIntensity;
     }
     const side = SIDES[spec.side];
-    const transparent = spec.opacity < 1;
+    const transparent = spec.opacity < 1 || alpha;
     // The map, the side and transparency change the shader: only they recompile it. The map by its identity, not only
     // whether there is one: the program decodes a video texture's sRGB itself (decodeVideoTexture, WebGLPrograms.js,
     // three 0.186.1), and the renderer's own checks never look at the map, so an image swapped for a video would keep
@@ -412,7 +417,7 @@ function createThreeScene(
   /** The setup each createMaterial material was last written with: its per-mesh copies are written with it (#220). */
   const setups = new WeakMap<ThreeMaterialState, MaterialSetup>();
   /**
-   * Vertex colours and their alpha (#220, plan §5) are the material's flags in Three.js (vertexColors, transparent), so
+   * Vertex colours and their alpha (#220; docs/proposals/phase5-equivalence.md, item 4) are the material's flags in Three.js (vertexColors, transparent), so
    * each mesh of createMesh gets them from the geometry it draws: its own material is flagged, and a shared createMaterial
    * material is replaced, on a mesh whose geometry has colours, by a copy of its own, written with the shared one's setup
    * on every setMaterial. A mesh without colours keeps the shared material itself (the core shapes, as before). A copy is
@@ -451,7 +456,7 @@ function createThreeScene(
     }
     let copy = copies.get(mesh);
     if (!copy) {
-      copy = writeMaterial(null, setups.get(shared)!);
+      copy = writeMaterial(null, setups.get(shared)!, alpha);
       copies.set(mesh, copy);
     }
     mesh.material = copy;
@@ -515,7 +520,7 @@ function createThreeScene(
       // flags then set again: the shared material's change reaches the coloured meshes (#220).
       for (const mesh of state.meshes) {
         const copy = copies.get(mesh);
-        if (copy) copies.set(mesh, writeMaterial({ material: copy, meshes: new Set([mesh]) }, setup));
+        if (copy) copies.set(mesh, writeMaterial({ material: copy, meshes: new Set([mesh]) }, setup, rgbaColors(mesh)));
         applyVertexFlags(mesh);
       }
     },
@@ -892,13 +897,15 @@ function createThreeScene(
       const material = ownMaterial.get(n) ?? ((n as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined);
       if (!material?.color) return;
       material.color.setRGB(r, g, b, THREE.SRGBColorSpace);
-      const transparent = a < 1;
+      const own = ownMaterial.get(n) === material;
+      // RGBA vertex colours keep it blended at alpha 1 (#220): decided here once, so a colour set every frame never
+      // flips transparent off and back on, which would recompile the program every frame.
+      const transparent = a < 1 || (own && rgbaColors(n as THREE.Mesh));
       if (material.transparent !== transparent) material.needsUpdate = true;
       material.transparent = transparent;
       material.opacity = a;
       material.depthWrite = !transparent;
-      // RGBA vertex colours keep it blended at alpha 1 (#220).
-      if (ownMaterial.get(n) === material) applyVertexFlags(n as THREE.Mesh);
+      if (own) applyVertexFlags(n as THREE.Mesh);
     },
     setIntensity(o, i) {
       const light = obj(o) as THREE.Light;

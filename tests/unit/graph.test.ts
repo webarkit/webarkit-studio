@@ -247,7 +247,8 @@ describe('resolveParams', () => {
 
 describe('validateGraph: geometry.custom json (#220)', () => {
   const TRIANGLE_JSON = JSON.stringify({ positions: [0, 0, 0, 10, 0, 0, 0, 10, 0] });
-  // geometry.custom enters the catalog with its factory (Task 4): the rule is keyed on its type, so a stub stands in.
+  // geometry.custom is in NODE_CATALOG (#220), but its required scene input would need a scene node in every case: the
+  // rule is keyed on its type, so this stub without that input stands in, beside test.mesh, a meshData source.
   const catalog: Record<string, NodeDefinition> = {
     ...TEST_CATALOG,
     'test.mesh': { ...TEST_CATALOG['test.source'], type: 'test.mesh', params: {}, outputs: { shape: { type: 'meshData', label: 'Shape' } } },

@@ -61,6 +61,22 @@ describe('readMeshData: what it refuses, naming the field', () => {
     expect(problem({ positions: TRIANGLE, colors: 'red' })).toBe('colors: must be an array, not text');
   });
 
+  it('refuses a typed array, naming it (plain arrays only), without reading its own constructor', () => {
+    expect(problem({ positions: new Float32Array(TRIANGLE) })).toBe('positions: must be a plain array, not a Float32Array');
+    expect(problem({ positions: TRIANGLE, indices: new Uint16Array([0, 1, 2]) })).toBe('indices: must be a plain array, not a Uint16Array');
+    expect(problem({ positions: TRIANGLE, colors: new Int8Array(9) })).toBe('colors: must be a plain array, not an Int8Array');
+    expect(problem({ positions: TRIANGLE, uvs: new DataView(new ArrayBuffer(8)) })).toBe('uvs: must be a plain array, not a DataView');
+    // A constructor that throws, or lies, is never read: the name is the array's own kind.
+    const hostile = new Float64Array(TRIANGLE);
+    Object.defineProperty(hostile, 'constructor', {
+      get() {
+        throw new Error('read');
+      },
+    });
+    Object.defineProperty(hostile, Symbol.toStringTag, { value: 'Array' });
+    expect(problem({ positions: hostile })).toBe('positions: must be a plain array, not a Float64Array');
+  });
+
   it('refuses an element that is not a finite number, without calling Number() or String() on it', () => {
     const at = (i: number, v: unknown) => TRIANGLE.map((x, j) => (j === i ? v : x));
     expect(problem({ positions: at(0, { toString: 1 }) })).toBe('positions[0]: an object is not a finite number');

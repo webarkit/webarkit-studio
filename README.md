@@ -755,7 +755,8 @@ remove.
 
 `geometry.custom` draws one triangle mesh given as data: a `meshData` value on its input, or its `json` param (live),
 the same on Three.js and Babylon.js. The "Custom Geometry" demo draws a ribbon a script computes, in vertex colours.
-A `meshData` value is plain data, in millimetres in the marker's frame:
+A `meshData` value is plain data, in millimetres in the marker's frame, its fields plain arrays (a typed array such as
+a `Float32Array` is refused):
 
 ```js
 {
@@ -781,7 +782,10 @@ A `meshData` value is plain data, in millimetres in the marker's frame:
   invalid while the input is unwired, naming the node and the problem.
 - **From a script:** a Script's header declares `out shape meshData` (an output only) and its code assigns the object
   to `shape`. A large value costs: each time the script runs, its output is validated, compared with the last and
-  copied. Use `run on-change`, or compute it once (the demo's script has no inputs and runs on change: once).
+  copied. Use `run on-change`, or compute it once (the demo's script has no inputs and runs on change: once). An
+  invalid output is reported on the Script node and not sent, so Custom Geometry keeps the script's last valid shape.
+- **A large `json`** is saved in the graph, as every param is: a graph too large for the browser's storage is not
+  autosaved (save it to a file).
 - **The source code export** writes the `json` shape as a `BufferGeometry`, with the core's normals, and refuses a
   Custom Geometry whose input is wired.
 

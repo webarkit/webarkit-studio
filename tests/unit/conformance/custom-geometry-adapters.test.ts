@@ -2,7 +2,7 @@
  * Custom geometry (#220) through both real adapters: a custom spec's vertex data reaches each engine as given (Three.js
  * its attributes, Babylon.js its vertex buffers, each triangle's last two corners swapped as for the core shapes), an
  * empty geometry is made and replaced live without a throw, and a change that drops the colours or the uvs drops them
- * from the engine too. Then the flags per mesh (plan §5): a mesh's colours switch vertex colours on, RGBA turns blending on,
+ * from the engine too. Then the flags per mesh (#220): a mesh's colours switch vertex colours on, RGBA turns blending on,
  * on its own material and on a per-mesh copy of a shared createMaterial material, kept in step with the shared one and
  * disposed with the mesh (counted). Runs in Node, as geometry-release.test.ts does: a WebGLRenderer that draws nothing, Babylon's
  * NullEngine, a minimal document.
@@ -242,7 +242,7 @@ function liveMaterials(engine: Engine, mesh: SceneObject, tracked: Set<THREE.Mat
   return tracked.size;
 }
 
-describe.each(['three', 'babylon'] as const)('%s: vertex colours and alpha per mesh (#220, plan §5)', (engine) => {
+describe.each(['three', 'babylon'] as const)('%s: vertex colours and alpha per mesh (#220)', (engine) => {
   let adapter: RendererAdapter;
   let scene: SceneHandle;
   /** Three.js materials the test's meshes drew with and not yet disposed (their dispose event). */
@@ -414,6 +414,45 @@ describe('three: a change of the flags recompiles the material (#220)', () => {
         expect(material).toMatchObject(flags);
         expect(material.version, `version after ${JSON.stringify(flags)}`).toBeGreaterThan(before);
       }
+    } finally {
+      adapter.dispose();
+    }
+  });
+
+  // A colour animated every frame must not recompile the program every frame: on RGBA colours, setColor at alpha 1 and
+  // the vertex flags agree on transparent, so neither flips it.
+  test('setColor at alpha 1 on an RGBA custom mesh, twice with different RGB: the second leaves the version as it was', () => {
+    const adapter = ADAPTERS.three();
+    const scene = adapter.createScene({ defaultLights: false });
+    try {
+      const mesh = scene.createMesh(scene.createGeometry(RGBA_TRIANGLE));
+      scene.addRoot(mesh);
+      const material = (mesh.native as THREE.Mesh).material as THREE.MeshStandardMaterial;
+      scene.setColor(mesh, [1, 0, 0, 1]);
+      const before = material.version;
+      scene.setColor(mesh, [0, 1, 0, 1]);
+      expect(material.transparent).toBe(true);
+      expect(material.version).toBe(before);
+    } finally {
+      adapter.dispose();
+    }
+  });
+
+  test("setMaterial with a new colour on a shared material: an RGBA mesh's copy keeps its version", () => {
+    const adapter = ADAPTERS.three();
+    const scene = adapter.createScene({ defaultLights: false });
+    try {
+      const shared = scene.createMaterial(setup());
+      const mesh = scene.createMesh(scene.createGeometry(RGBA_TRIANGLE));
+      scene.addRoot(mesh);
+      scene.setMeshMaterial(mesh, shared);
+      scene.setMaterial(shared, setup({ color: [1, 0, 0] }));
+      const copy = (mesh.native as THREE.Mesh).material as THREE.MeshStandardMaterial;
+      const before = copy.version;
+      scene.setMaterial(shared, setup({ color: [0, 1, 0] }));
+      expect((mesh.native as THREE.Mesh).material).toBe(copy);
+      expect(copy.transparent).toBe(true);
+      expect(copy.version).toBe(before);
     } finally {
       adapter.dispose();
     }

@@ -204,6 +204,33 @@ describe('geometry.custom (#220): the runtime node', () => {
     expect(reports.at(-1)).toBe('3 vertices, 1 triangles');
   });
 
+  it("a live json edit while the wired input is invalid keeps the input's problem in the report, until the input is valid or gone", () => {
+    const { scene } = fakeScene();
+    const { node, p, reports } = make({ json: JSON.stringify(TRIANGLE) });
+    // At init, then after a valid input: both ways in to an invalid input are kept.
+    for (const start of ['init', 'update'] as const) {
+      if (start === 'init') node.init!({ scene, meshData: { positions: [] } });
+      else {
+        p.json = JSON.stringify(TRIANGLE);
+        node.onParamChange!('json', p.json);
+        node.update!({ scene, meshData: TALL }, frame);
+        node.update!({ scene, meshData: { positions: [1] } }, frame);
+      }
+      expect(reports.at(-1)).toMatch(/^✗ input "meshData": .*; drawing the json param/);
+      p.json = JSON.stringify(TALL);
+      expect(node.onParamChange!('json', p.json)).toBeDefined();
+      expect(reports.at(-1), `after a json edit (${start})`).toMatch(/^✗ input "meshData": .*; drawing the json param/);
+      p.json = '{';
+      expect(node.onParamChange!('json', p.json)).toBeUndefined();
+      expect(reports.at(-1), `after an invalid json edit (${start})`).toMatch(/^✗ input "meshData": .*; param "json": /);
+    }
+    // Unwired: the param alone, with no input problem left.
+    node.update!({ scene }, frame);
+    p.json = JSON.stringify(TRIANGLE);
+    node.onParamChange!('json', p.json);
+    expect(reports.at(-1)).toBe('3 vertices, 1 triangles');
+  });
+
   it('a scene that refuses a valid input at init falls back to the json param before the empty geometry', () => {
     const { scene, created } = fakeScene();
     const refusing = {

@@ -1,5 +1,5 @@
 /**
- * The regression guard of #220 (Task 2, plan test 10): babylonVertexData() split into babylonVertexDataFrom(), which
+ * The regression guard of #220: babylonVertexData() split into babylonVertexDataFrom(), which
  * custom geometry goes through too, must give every core shape and the shadow catcher's plane exactly what it gave
  * before the split. The fixture was recorded from dev (01fe17c) before the change, by babylon-vertex-data-digest.ts.
  */

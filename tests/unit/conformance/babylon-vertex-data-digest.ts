@@ -1,5 +1,5 @@
 /**
- * The regression guard of #220 (Task 2): what babylonVertexData() gives for every core shape at its catalog defaults and
+ * The regression guard of #220: what babylonVertexData() gives for every core shape at its catalog defaults and
  * for the plane the shadow catcher builds, as a digest per array (its type, length and the SHA-256 of its bytes), so the
  * fixture (fixtures/babylon-vertex-data.json, recorded on dev before babylonVertexDataFrom was split out of it) is small
  * and still exact: a single bit of a single vertex changed changes the digest.

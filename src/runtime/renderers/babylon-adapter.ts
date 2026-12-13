@@ -676,7 +676,7 @@ function createBabylonScene(adapter: RendererAdapter, engine: Engine, defaultLig
   /** The createMaterial material each mesh was given (setMeshMaterial), while it draws with a copy of it or with it. */
   const sharedOf = new WeakMap<AbstractMesh, PBRMaterial>();
   /**
-   * Vertex alpha (#220, plan §5): Babylon.js reads RGB vertex colours by itself (useVertexColors, true by default), but
+   * Vertex alpha (#220; docs/proposals/phase5-equivalence.md, item 4): Babylon.js reads RGB vertex colours by itself (useVertexColors, true by default), but
    * blends RGBA only with mesh.hasVertexAlpha and a material whose transparencyMode blends, and writeMaterial sets that
    * mode per material on every setMaterial. So, as on Three.js, each mesh of createMesh gets its flags from its geometry:
    * hasVertexAlpha, and PBRMATERIAL_ALPHABLEND on its own material (null otherwise: no mode, as threeLikePbr makes it, so

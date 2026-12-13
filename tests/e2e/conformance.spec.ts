@@ -1963,7 +1963,7 @@ test.describe('conformance: SceneHandle (the adapters as the studio drives them)
       rules: fogRules(['tl', 'tr', 'bl', 'br']),
     },
     {
-      // #220, plan §5: a coloured mesh under a shared scene.material draws with a copy of its own, flagged (Three.js
+      // #220: a coloured mesh under a shared scene.material draws with a copy of its own, flagged (Three.js
       // vertexColors and transparent; Babylon.js hasVertexAlpha and ALPHABLEND), which writeMaterial would reset on a
       // setMaterial. A box beside it is the opaque control.
       name: 'custom geometry, RGBA alpha 0.5 under a shared scene.material at opacity 1, then a live setMaterial: still blended, the same on both (#220)',
@@ -1989,7 +1989,7 @@ test.describe('conformance: SceneHandle (the adapters as the studio drives them)
       ],
     },
     {
-      // #220, plan §5: one shared scene.material on a coloured custom mesh and a box. The box keeps the shared material
+      // #220: one shared scene.material on a coloured custom mesh and a box. The box keeps the shared material
       // itself, unflagged: it draws as it did before the custom mesh existed; a setMaterial reaches both.
       name: 'custom geometry, one shared scene.material on an RGB custom mesh and a box: the box unchanged by it, both follow a setMaterial, the same on both (#220)',
       ops: [

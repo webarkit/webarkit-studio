@@ -9,6 +9,7 @@ import type { GraphDocument } from '../../src/core/graph';
 import { codeEmittersFor, generateSource } from '../../src/export/codegen';
 import { THREE_EMITTERS, threeGeometryCode } from '../../src/export/codegen/three';
 import { geometryBounds, type GeometrySpec } from '../../src/core/geometry';
+import { meshNormals } from '../../src/core/mesh-data';
 
 const SHAPES: GeometrySpec[] = [
   { shape: 'box', width: 30, depth: 20, height: 10 },
@@ -53,7 +54,7 @@ describe('threeGeometryCode: the exported geometry has the core bounds', () => {
   });
 });
 
-// geometry.custom (#220, Task 5): the mesh data of the json param, written as a BufferGeometry.
+// geometry.custom (#220): the mesh data of the json param, written as a BufferGeometry.
 describe('the exported geometry.custom', () => {
   const TRI = { positions: [0, 0, 0, 10, 0, 5, 0, 10, 20.123456789] };
   const QUAD = { positions: [-20, -20, 0, 20, -20, 0, 20, 20, 8, -20, 20, 0], indices: [0, 1, 2, 0, 2, 3] };
@@ -80,7 +81,8 @@ describe('the exported geometry.custom', () => {
     parses(code);
     const g = line(code, 'const prim_pinball_geometry = ');
     expect(g).toContain("setAttribute('position', new THREE.Float32BufferAttribute([0,0,0,10,0,5,0,10,20.123456789], 3))");
-    expect(g).toContain("setAttribute('normal', new THREE.Float32BufferAttribute(");
+    // The core's normals, written as numbers that read back the same.
+    expect(g).toContain(`setAttribute('normal', new THREE.Float32BufferAttribute([${meshNormals(TRI.positions).join(',')}], 3))`);
     expect(g).not.toContain('setIndex');
     expect(g).not.toContain("'uv'");
     expect(g).not.toContain("'color'");
@@ -134,15 +136,21 @@ describe('the exported geometry.custom', () => {
     expect(geometry.boundingBox!.max.z).toBe(geometryBounds(spec).max[2]);
   });
 
-  it('a wired meshData input is refused, naming the node', () => {
-    // No source node with an emitter gives a meshData value, so the emitter is given a wired input directly: generateSource() names the node.
+  it("the emitter refuses a wired meshData input", () => {
+    // No node with an emitter gives a meshData value (only a script does, which has none), so no graph reaches this
+    // through generateSource(): the emitter is given a wired input directly.
     const emit = THREE_EMITTERS['geometry.custom'];
     const ctx = { node: { id: 'g' }, params: { json: JSON.stringify(QUAD) }, inputs: { scene: 's', meshData: 'md' }, from: () => undefined, fromEach: () => [], name: () => 'g', literal: JSON.stringify };
     expect(() => emit(ctx as never)).toThrow('its meshData input is wired');
+  });
+
+  it('a script feeding the meshData input: the export refuses it, naming the script node', () => {
+    const demo = JSON.parse(readFileSync('public/graphs/pinball-custom.json', 'utf8')) as GraphDocument;
+    const script = demo.nodes.find((n) => n.type === 'script.lite')!;
     const doc = custom(QUAD);
-    doc.nodes.push({ id: 'md', type: 'math.number', params: {}, position: { x: 0, y: 0 } });
-    doc.edges.push({ id: 'em3', from: { node: 'md', port: 'value' }, to: { node: 'prim_pinball_geometry', port: 'meshData' } });
-    expect(() => main(doc)).toThrow(/md \(math.number\)/);
+    doc.nodes.push({ ...script, id: 'ribbon' });
+    doc.edges.push({ id: 'em3', from: { node: 'ribbon', port: 'shape' }, to: { node: 'prim_pinball_geometry', port: 'meshData' } });
+    expect(() => main(doc)).toThrow(/- ribbon \(script\.lite\): no three source code for this node yet/);
   });
 
   it('a malformed json is refused, naming the node and the problem', () => {

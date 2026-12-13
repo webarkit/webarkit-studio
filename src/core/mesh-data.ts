@@ -59,6 +59,19 @@ function describe(v: unknown): string {
   }
 }
 
+/**
+ * The intrinsic getter of a typed array's kind (%TypedArray%.prototype[Symbol.toStringTag]): it reads the array's own
+ * internal slot, so a `constructor` or a Symbol.toStringTag the value itself defines is never called; undefined for a
+ * DataView, the one other view.
+ */
+const typedArrayKind = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Int8Array.prototype), Symbol.toStringTag)!.get!;
+
+/** A view (typed array or DataView) by its kind, for the message refusing it: fields are plain arrays only. */
+function viewName(v: ArrayBufferView): string {
+  const kind = (typedArrayKind.call(v) as string | undefined) ?? 'DataView';
+  return `${kind.startsWith('I') ? 'an' : 'a'} ${kind}`; // an Int8Array, a Uint8Array
+}
+
 /** An element in a message: a number or a boolean as written, text quoted (shortened), anything else by its kind. */
 function element(v: unknown): string {
   if (typeof v === 'number' || typeof v === 'boolean') return `${v}`;
@@ -79,6 +92,8 @@ function numbers(
   if (!Object.hasOwn(source, key)) return {};
   const value: unknown = (source as Record<string, unknown>)[key];
   if (value === undefined) return {};
+  // A typed array is named (ArrayBuffer.isView reads no property of the value): plain arrays only.
+  if (ArrayBuffer.isView(value)) return { problem: `${key}: must be a plain array, not ${viewName(value)}` };
   if (!Array.isArray(value)) return { problem: `${key}: must be an array, not ${describe(value)}` };
   if (value.length > max) return { problem: `${key}: ${tooLong(value.length)}` };
   const out = new Array<number>(value.length);

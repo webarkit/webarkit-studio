@@ -1077,12 +1077,12 @@ export const CORE_NODES: NodeDefinition[] = [
     provider: 'core',
     description:
       'A triangle mesh given as data, in mm in marker space: a meshData value on its input, or the JSON param. ' +
-      'The value is an object: positions (x, y, z per vertex, at least 3 vertices), optional indices (3 per triangle, ' +
+      'The value is an object of plain arrays (not typed arrays): positions (x, y, z per vertex, at least 3 vertices), optional indices (3 per triangle, ' +
       'each 0 to the vertex count − 1; without them, each 3 vertices are a triangle), normals (3 per vertex, computed ' +
       'when absent), uvs (2 per vertex) and colors (RGB or RGBA per vertex, linear 0–1 unlike the studio\'s other ' +
       `colours, clamped). At most ${MAX_MESH_VERTICES} vertices and ${MAX_MESH_INDICES} indices. A valid value on the input ` +
-      'wins over the param. An invalid value is reported on the node and the last good shape kept (none yet: an empty ' +
-      'geometry). A mesh made from it rests on the marker by its bounds, as with the other shapes.',
+      'wins over the param. An invalid value is reported on the node: an invalid input lets the param apply, and when ' +
+      'both are invalid the last good shape is kept (none yet: an empty geometry). A mesh made from it rests on the marker by its bounds, as with the other shapes.',
     inputs: {
       scene: { type: 'scene', label: 'Scene' },
       meshData: { type: 'meshData', label: 'Mesh Data', optional: true, overrides: ['json'] },
