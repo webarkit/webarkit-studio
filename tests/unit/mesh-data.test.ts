@@ -1,9 +1,9 @@
 // The core's meshData value (#220): readMeshData() refuses what is not one triangle mesh of finite numbers, with a
 // message naming the field, and never throws; on success it gives new arrays, clamps colours and computes missing
 // normals as Three.js's computeVertexNormals does (area-weighted), so both engines draw the same normals.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
-import { MAX_MESH_INDICES, MAX_MESH_VERTICES, meshDataFromJson, meshNormals, readMeshData, type MeshData } from '../../src/core/mesh-data';
+import { MAX_MESH_INDICES, MAX_MESH_JSON_LENGTH, MAX_MESH_VERTICES, meshDataFromJson, meshNormals, readMeshData, type MeshData } from '../../src/core/mesh-data';
 
 const TRIANGLE = [0, 0, 0, 10, 0, 0, 0, 10, 0];
 /** #215's fan (tests/unit/conformance/custom-geometry.test.ts): three triangles of unequal area sharing vertex 0. */
@@ -151,6 +151,15 @@ describe('readMeshData: what it gives', () => {
     }
   });
 
+  it('says whether the normals were given (#220): script.lite keeps only those in its copy', () => {
+    const given = readMeshData({ positions: TRIANGLE, normals: [1, 0, 0, 1, 0, 0, 1, 0, 0] });
+    const computed = readMeshData({ positions: TRIANGLE });
+    const undef = readMeshData({ positions: TRIANGLE, normals: undefined });
+    expect('data' in given && given.normalsGiven).toBe(true);
+    expect('data' in computed && computed.normalsGiven).toBe(false);
+    expect('data' in undef && undef.normalsGiven).toBe(false);
+  });
+
   it('keeps given normals as they are', () => {
     const normals = [0, 1, 0, 0, 2, 0, 1, 0, 0];
     expect(data({ positions: TRIANGLE, normals }).normals).toEqual(normals);
@@ -201,5 +210,20 @@ describe('meshDataFromJson', () => {
     expect(p(null)).toBe('must be text, not null');
     expect(p('[1]')).toBe('must be an object, not an array');
     expect(p('{"positions": "x"}')).toBe('positions: must be an array, not text');
+  });
+
+  it('refuses a text over 16 MiB (counted in characters) without parsing it', () => {
+    const spy = vi.spyOn(JSON, 'parse');
+    try {
+      const r = meshDataFromJson(' '.repeat(MAX_MESH_JSON_LENGTH + 1));
+      expect(r).toEqual({ problem: `text of ${MAX_MESH_JSON_LENGTH + 1} characters is more than the cap of 16 MiB (${MAX_MESH_JSON_LENGTH} characters)` });
+      expect(spy).not.toHaveBeenCalled();
+      // At the cap it is parsed (and here refused as JSON, being blanks only).
+      expect(meshDataFromJson(' '.repeat(MAX_MESH_JSON_LENGTH))).toEqual({ problem: 'not valid JSON' });
+      expect(spy).toHaveBeenCalledTimes(1);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(MAX_MESH_JSON_LENGTH).toBe(16 * 1024 * 1024);
   });
 });

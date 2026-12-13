@@ -8,13 +8,15 @@
  *   an object kept between runs. It sets its outputs by assigning to them; an output it does not assign keeps
  *   its last value, and an event output fires when it is given a value.
  * - Every frame, or with `run on-change` only when an input or a param changed.
- * - Outputs are checked against their socket and returned only when they change, each array a new one.
+ * - Outputs are checked against their socket and returned only when they change, each array a new one. A meshData
+ *   output (#220) is read by the core's readMeshData(): new arrays, normals computed where none are given.
  * - Errors never stop the graph: one is shown on the node with its line, and the outputs keep their last
  *   values. A compile error in a live edit keeps the last valid script. An infinite loop cannot be stopped:
  *   it freezes the page, as any script in the page would.
  */
 import { clampRgba, hexToRgba, isRgba } from '../../core/color';
 import type { ParamValue } from '../../core/graph';
+import { readMeshData, type MeshData } from '../../core/mesh-data';
 import { IDENTITY_MATRIX, scriptHeaderOf, scriptTextOf, type ScriptHeader, type ScriptSocket } from '../../core/script';
 import { eventWatcher, fired, NOT_FIRED } from '../events';
 import type { EventValue, NodeFactory, PortValues } from '../types';
@@ -29,8 +31,11 @@ const finiteArray = (value: unknown, length: number): number[] | null => {
   return out.every(Number.isFinite) ? out : null;
 };
 
-/** The value an output must have for its socket, or undefined when it is not one (an event is handled apart). */
-function outputValue(socket: ScriptSocket, value: unknown): unknown {
+/**
+ * The value an output must have for its socket, or undefined when it is not one (an event is handled apart). A meshData
+ * output is read apart too (readMeshData), as its message carries the problem.
+ */
+function outputValue(socket: Exclude<ScriptSocket, 'meshData'>, value: unknown): unknown {
   switch (socket) {
     case 'number':
       return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
@@ -45,8 +50,38 @@ function outputValue(socket: ScriptSocket, value: unknown): unknown {
   }
 }
 
-const same = (a: unknown, b: unknown) =>
+const sameArray = (a: unknown, b: unknown) =>
   Array.isArray(a) && Array.isArray(b) ? a.length === b.length && a.every((v, i) => Object.is(v, b[i])) : Object.is(a, b);
+
+/** The fields of a meshData value, compared one by one. */
+const MESH_FIELDS = ['positions', 'indices', 'normals', 'uvs', 'colors'] as const;
+
+/**
+ * An output value is the same as the last one sent: arrays element by element, a meshData field by field (#220). A
+ * value of another kind (after a live header change) is simply not the same.
+ */
+const same = (a: unknown, b: unknown) => {
+  if (isMesh(a) && isMesh(b)) return MESH_FIELDS.every((k) => sameArray(a[k], b[k]));
+  return sameArray(a, b);
+};
+const isMesh = (v: unknown): v is MeshData => typeof v === 'object' && v !== null && !Array.isArray(v) && Object.hasOwn(v, 'positions');
+
+/**
+ * The copy of a last output the script gets back as its variable: an array copied, a meshData with each of its arrays
+ * copied, so a script that changes it in place makes a new value and never touches what a reader holds. Normals the
+ * core computed are left out (`givenNormals` false): a script that moves its positions in place gets them computed
+ * again, never the old ones passed off as its own.
+ */
+function scriptCopy(v: unknown, givenNormals: boolean): unknown {
+  if (Array.isArray(v)) return [...v];
+  if (!isMesh(v)) return v;
+  const copy: MeshData = { positions: [...v.positions] };
+  if (v.indices) copy.indices = [...v.indices];
+  if (v.normals && givenNormals) copy.normals = [...v.normals];
+  if (v.uvs) copy.uvs = [...v.uvs];
+  if (v.colors) copy.colors = [...v.colors];
+  return copy;
+}
 
 /** "message" with its line in the script, when the engine reports one (V8 does, for code in new Function). */
 function describeError(err: unknown, firstLineOfText: number): string {
@@ -169,6 +204,8 @@ export const scriptLite: NodeFactory = (params, ctx) => {
   let dirty = true;
   /** The last value of each output, as sent. */
   let last: Record<string, unknown> = {};
+  /** The meshData outputs whose last value had normals the script gave (not computed by the core). */
+  const givenNormals: Record<string, boolean> = {};
   let events: Record<string, EventValue> = {};
   let watchers: Record<string, (value: unknown) => boolean> = {};
   let reported = '';
@@ -216,7 +253,7 @@ export const scriptLite: NodeFactory = (params, ctx) => {
     const { header, firstLine } = compiled;
     try {
       // Copies of the last outputs: an output changed in place is then a new value, and never the array a reader holds.
-      const previous = Object.fromEntries(Object.entries(last).map(([k, v]) => [k, Array.isArray(v) ? [...v] : v]));
+      const previous = Object.fromEntries(Object.entries(last).map(([k, v]) => [k, scriptCopy(v, givenNormals[k] === true)]));
       const ran = compiled.run(seconds, delta, state, previous, DONE, ...values(header));
       // A script that returned early, with anything: no outputs this run.
       if (!Array.isArray(ran) || ran[0] !== DONE) {
@@ -235,13 +272,28 @@ export const scriptLite: NodeFactory = (params, ctx) => {
           continue;
         }
         if (raw === undefined) continue; // never assigned
-        const value = outputValue(o.socket, raw);
-        if (value === undefined) {
-          wrong ||= `✗ output "${o.name}" is not ${/^[aeiou]/.test(o.socket) ? 'an' : 'a'} ${o.socket}`;
-          continue;
+        let value: unknown;
+        let normals = false;
+        if (o.socket === 'meshData') {
+          // The core's reader (#220): new arrays, or the problem; it never throws.
+          const read = readMeshData(raw);
+          if ('problem' in read) {
+            wrong ||= `✗ output "${o.name}" is not a meshData: ${read.problem}`;
+            continue;
+          }
+          value = read.data;
+          // The core says whether the script gave its normals: only those come back in its copy.
+          normals = read.normalsGiven;
+        } else {
+          value = outputValue(o.socket, raw);
+          if (value === undefined) {
+            wrong ||= `✗ output "${o.name}" is not ${/^[aeiou]/.test(o.socket) ? 'an' : 'a'} ${o.socket}`;
+            continue;
+          }
         }
         if (Object.hasOwn(last, o.name) && same(value, last[o.name])) continue;
         last[o.name] = value;
+        givenNormals[o.name] = normals;
         changed[o.name] = value;
       }
       status(wrong);

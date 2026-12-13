@@ -294,6 +294,35 @@ describe('validateGraph: geometry.custom json (#220)', () => {
   it('skips the check for an unfinished graph', () => {
     expect(found(custom('not json'), true)).toEqual([]);
   });
+
+  it('with the real catalog: a fresh node (default json) on a scene validates; a malformed json is refused unwired, accepted wired', () => {
+    const doc = (json?: string, wired = false): GraphDocument => {
+      const d = graph(
+        [['r', 'three.renderer'], ['s', 'scene.scene'], ['k', 'script.lite'], ['c', 'geometry.custom'], ['m', 'scene.mesh']],
+        [
+          ['r', 'renderer', 's', 'renderer'],
+          ['s', 'scene', 'c', 'scene'],
+          ['s', 'scene', 'm', 'scene'],
+          ['c', 'geometry', 'm', 'geometry'],
+          ...(wired ? [['k', 'shape', 'c', 'meshData'] as [string, string, string, string]] : []),
+        ],
+      );
+      d.nodes[2].params = { script: '/*\nout shape meshData\n*/\n' };
+      if (json !== undefined) d.nodes[3].params = { json };
+      return d;
+    };
+    const real = (d: GraphDocument) => {
+      try {
+        validateGraph(d);
+        return [];
+      } catch (err) {
+        return (err as GraphValidationError).problems;
+      }
+    };
+    expect(real(doc())).toEqual([]);
+    expect(real(doc('{"positions": [0, 0, 0, 1]}'))).toEqual(['node c (Custom Geometry): param "json": positions: length 4 is not a multiple of 3']);
+    expect(real(doc('{"positions": [0, 0, 0, 1]}', true))).toEqual([]);
+  });
 });
 
 describe('socketsCompatible', () => {

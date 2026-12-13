@@ -93,7 +93,7 @@ describe('script.lite (#35)', () => {
   it('a header error is shown on the node with its line, and the node gives nothing', () => {
     const { node, reports } = make(head('in x numbr') + 'y = 1;');
     expect(node.init!({})).toEqual({});
-    expect(reports.at(-1)).toBe('✗ line 2: unknown socket "numbr" (a script takes boolean, color, event, matrix4, number, quaternion, vector2, vector3)');
+    expect(reports.at(-1)).toBe('✗ line 2: unknown socket "numbr" (a script takes boolean, color, event, matrix4, meshData, number, quaternion, vector2, vector3; meshData as out only)');
   });
 
   it('a syntax error at the start is shown on the node, and the graph keeps running', () => {
@@ -130,6 +130,65 @@ describe('script.lite (#35)', () => {
     expect(node.init!({ x: 1 })).toEqual({ c: [1, 0.5, 0, 1], v: [1, 1], on: true });
     expect(node.update!({ x: 0 }, frame())).toEqual({ on: false });
     expect(reports.at(-1)).toBe('✗ output "v" is not a vector2');
+  });
+
+  describe('a meshData output (#220)', () => {
+    type Mesh = { positions: number[]; normals: number[]; indices?: number[]; colors?: number[] };
+    it('is sent as new arrays, read by the core: normals computed, colours clamped', () => {
+      const { node } = make(head('out shape meshData') + 'state.s ??= { positions: [0, 0, 0, 10, 0, 0, 0, 10, 0], colors: [2, 0, 0, 0, 1, 0, 0, 0, -1] }; shape = state.s;');
+      const out = node.init!({}) as { shape: Mesh };
+      expect(out.shape.positions).toEqual([0, 0, 0, 10, 0, 0, 0, 10, 0]);
+      expect(out.shape.normals).toEqual([0, 0, 1, 0, 0, 1, 0, 0, 1]);
+      expect(out.shape.colors).toEqual([1, 0, 0, 0, 1, 0, 0, 0, 0]);
+      // Not the script's own object or arrays (the script hands them out through a global, for the test only).
+      const g = globalThis as { __meshDataTest?: { positions: number[] } };
+      try {
+        const again = make(head('out shape meshData') + 'shape = globalThis.__meshDataTest = { positions: [0, 0, 0, 10, 0, 0, 0, 10, 0], extra: 1 };');
+        const sent = (again.node.init!({}) as { shape: Mesh }).shape;
+        expect(sent).not.toBe(g.__meshDataTest);
+        expect(sent.positions).not.toBe(g.__meshDataTest!.positions);
+        expect(sent).not.toHaveProperty('extra');
+      } finally {
+        delete g.__meshDataTest;
+      }
+    });
+
+    it('an unchanged one is not sent again; one changed in place by the script is', () => {
+      const { node } = make(head('in z number d=0', 'out shape meshData') + 'state.s ??= { positions: [0, 0, 0, 10, 0, 0, 0, 10, 0] }; state.s.positions[2] = z; shape = state.s;');
+      const first = (node.init!({}) as { shape: Mesh }).shape;
+      expect(node.update!({}, frame())).toBeUndefined();
+      const next = (node.update!({ z: 5 }, frame()) as { shape: Mesh }).shape;
+      expect(next.positions[2]).toBe(5);
+      expect(next).not.toBe(first);
+      expect(first.positions[2]).toBe(0);
+      expect(node.update!({ z: 5 }, frame())).toBeUndefined();
+    });
+
+    it('the script gets a copy of its last output, without the normals the core computed for it', () => {
+      const { node } = make(head('in z number d=0', 'out shape meshData') + 'if (shape === undefined) shape = { positions: [0, 0, 0, 10, 0, 0, 0, 10, 0] }; else shape.positions[2] = z;');
+      const first = (node.init!({}) as { shape: Mesh }).shape;
+      const next = (node.update!({ z: 10 }, frame()) as { shape: Mesh }).shape;
+      // The sent value is untouched; the new one has normals of its new positions, not the flat triangle's.
+      expect(first.positions[2]).toBe(0);
+      expect(next.positions[2]).toBe(10);
+      expect(next.normals.slice(0, 3)).not.toEqual([0, 0, 1]);
+      expect(Math.hypot(...next.normals.slice(0, 3))).toBeCloseTo(1);
+      // Normals the script gave are its own: kept in its copy.
+      const given = make(head('in z number d=0', 'out shape meshData') + 'if (shape === undefined) shape = { positions: [0, 0, 0, 10, 0, 0, 0, 10, 0], normals: [1, 0, 0, 1, 0, 0, 1, 0, 0] }; else shape.positions[2] = z;');
+      given.node.init!({});
+      expect((given.node.update!({ z: 10 }, frame()) as { shape: Mesh }).shape.normals).toEqual([1, 0, 0, 1, 0, 0, 1, 0, 0]);
+    });
+
+    it('an invalid one is reported with the problem and not sent; a hostile one never throws', () => {
+      const { node, reports } = make(head('in bad boolean', 'out shape meshData') + 'shape = bad ? { positions: [0, 0, 0, 1] } : { positions: [0, 0, 0, 10, 0, 0, 0, 10, 0] };');
+      expect(node.init!({ bad: true })).toEqual({});
+      expect(reports.at(-1)).toBe('✗ output "shape" is not a meshData: positions: length 4 is not a multiple of 3');
+      expect(node.update!({ bad: false }, frame())).toHaveProperty('shape');
+      expect(reports.at(-1)).toBe('');
+      const hostile = make(head('out shape meshData') + 'const r = Proxy.revocable({}, {}); r.revoke(); shape = r.proxy;');
+      expect(() => hostile.node.init!({})).not.toThrow();
+      expect(hostile.reports.at(-1)).toBe('✗ output "shape" is not a meshData: could not be read');
+    });
   });
 
   it('event inputs read true on the frame they fire; assigning to an event output fires it', () => {

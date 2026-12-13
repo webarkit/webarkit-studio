@@ -24,12 +24,18 @@ export interface MeshData {
 
 /** What readMeshData() gives: normals always present. */
 export type ReadMeshData = MeshData & { normals: number[] };
-export type MeshDataResult = { data: ReadMeshData } | { problem: string };
+/** `normalsGiven`: the value carried its own normals (false when the core computed them). */
+export type MeshDataResult = { data: ReadMeshData; normalsGiven: boolean } | { problem: string };
 
 /** At most this many vertices: the cap keeps a JSON param or a script from stalling the page. Raising it is no format change. */
 export const MAX_MESH_VERTICES = 100000;
 /** At most this many indices (100 000 triangles). */
 export const MAX_MESH_INDICES = 300000;
+/**
+ * The longest JSON text meshDataFromJson() parses: 16 MiB, counted in characters (UTF-16 code units, a string's length).
+ * A longer text is refused before JSON.parse runs, so a huge param never stalls the page.
+ */
+export const MAX_MESH_JSON_LENGTH = 16 * 1024 * 1024;
 
 /** A short name for a value in a message, never through String() or JSON.stringify() of an object (which may throw). */
 function describe(v: unknown): string {
@@ -144,12 +150,15 @@ function read(value: unknown): MeshDataResult {
   if (indices) data.indices = indices;
   if (uv.values) data.uvs = uv.values;
   if (c.values) data.colors = c.values.map((v) => Math.min(1, Math.max(0, v)));
-  return { data };
+  return { data, normalsGiven: nm.values !== undefined };
 }
 
 /** Reads a JSON text (geometry.custom's `json` param) into a MeshData, or gives a message. Never throws. */
 export function meshDataFromJson(text: unknown): MeshDataResult {
   if (typeof text !== 'string') return { problem: `must be text, not ${describe(text)}` };
+  if (text.length > MAX_MESH_JSON_LENGTH) {
+    return { problem: `text of ${text.length} characters is more than the cap of 16 MiB (${MAX_MESH_JSON_LENGTH} characters)` };
+  }
   let value: unknown;
   try {
     value = JSON.parse(text);
