@@ -4,7 +4,8 @@
  * (src/runtime/renderers/three-adapter.ts) and the scene nodes (src/runtime/nodes/scene.ts). Units: millimetres,
  * the marker on the XY plane, +Z up; rotations in degrees, applied X, then Y, then Z (Euler 'XYZ').
  */
-import { GEOMETRY_TYPES, geometryBounds, geometrySpec, normalizeGeometry, restLift, TORUS_KNOT_TUBE_SEGMENTS, type GeometryShape, type GeometrySpec } from '../../core/geometry';
+import { meshDataFromJson } from '../../core/mesh-data';
+import { GEOMETRY_TYPES, customSpec, geometryBounds, geometrySpec, normalizeGeometry, restLift, TORUS_KNOT_TUBE_SEGMENTS, type GeometryShape, type GeometrySpec } from '../../core/geometry';
 import { nonZeroScale } from '../../core/math';
 import { MAX_SIZE, MIN_SIZE } from '../../core/geometry';
 import { materialSpec, textureSpec, type MaterialSide, type MaterialSpec, type TextureWrap } from '../../core/material';
@@ -227,7 +228,7 @@ const decimal = (v: number) => String(Math.round(v * 1e6) / 1e6 + 0);
  * src/runtime/renderers/three-adapter.ts), in marker space. tests/unit/codegen-geometry.test.ts evaluates each one
  * against three and compares its bounds with the core's.
  */
-export function threeGeometryCode(spec: GeometrySpec): { code: string; note?: string } {
+export function threeGeometryCode(spec: GeometrySpec, literal: (value: unknown) => string = JSON.stringify): { code: string; note?: string } {
   const s = normalizeGeometry(spec);
   const d = decimal;
   switch (s.shape) {
@@ -248,6 +249,16 @@ export function threeGeometryCode(spec: GeometrySpec): { code: string; note?: st
         code: `new THREE.CapsuleGeometry(${d(s.radius)}, ${d(s.height - 2 * s.radius)}, ${s.detail / 4}, ${s.detail}).rotateX(Math.PI / 2)`,
         note: 'along Z: the middle section is the height less the caps',
       };
+    case 'custom': {
+      // One expression (setAttribute and setIndex give the geometry back). Numbers are written with literal(): round-trip, never decimal()'s six decimals.
+      const attribute = (name: string, values: number[], size: number) => `.setAttribute('${name}', new THREE.Float32BufferAttribute(${literal(values)}, ${size}))`;
+      const n = s.positions.length / 3;
+      const colors = s.colors ? attribute('color', s.colors, s.colors.length / n) : '';
+      return {
+        code: `new THREE.BufferGeometry()${attribute('position', s.positions, 3)}${attribute('normal', s.normals, 3)}${s.uvs ? attribute('uv', s.uvs, 2) : ''}${colors}${s.indices ? `.setIndex(${literal(s.indices)})` : ''}`,
+        note: 'the core\'s normals; colours are linear',
+      };
+    }
   }
 }
 
@@ -266,6 +277,28 @@ const geometry =
       outputs: { geometry: g, bottom: String(bounds.min[2]), top: String(bounds.max[2]) },
     };
   };
+
+/**
+ * geometry.custom (#220): the mesh data of the `json` param as a BufferGeometry, with the core's normals (given, or computed
+ * by the core as the studio does). A wired meshData input is a runtime value: refused by name. `colors` tells the mesh after
+ * it that the geometry has vertex colours ('rgb' or 'rgba'), whose material flags it writes (see `mesh`).
+ */
+const customGeometry: CodeEmitter = (ctx) => {
+  required(ctx, 'scene');
+  if ('meshData' in ctx.inputs) throw new Error('its meshData input is wired, and the source code export writes the json param only for now');
+  const read = meshDataFromJson(ctx.params.json);
+  if ('problem' in read) throw new Error(`its json param is not valid mesh data: ${read.problem}`);
+  const spec = customSpec(read.data);
+  const bounds = geometryBounds(spec);
+  const g = ctx.name();
+  const { code, note } = threeGeometryCode(spec, ctx.literal);
+  const colors = spec.colors ? (spec.colors.length === 4 * (spec.positions.length / 3) ? 'rgba' : 'rgb') : undefined;
+  return {
+    imports: [THREE_IMPORT],
+    setup: `const ${g} = ${code};${note ? ` // ${note}` : ''}`,
+    outputs: { geometry: g, bottom: String(bounds.min[2]), top: String(bounds.max[2]), ...(colors ? { colors } : {}) },
+  };
+};
 
 const SIDES: Record<MaterialSide, string> = { front: 'THREE.FrontSide', back: 'THREE.BackSide', double: 'THREE.DoubleSide' };
 const WRAPS: Record<TextureWrap, string> = { clamp: 'THREE.ClampToEdgeWrapping', repeat: 'THREE.RepeatWrapping', mirror: 'THREE.MirroredRepeatWrapping' };
@@ -329,10 +362,17 @@ const mesh: CodeEmitter = (ctx) => {
   // As scene.mesh rests (restLift): the geometry's bottom, scaled along Z, before the rotation.
   const lift = params.rest ? restLift({ min: [0, 0, Number(from.bottom)], max: [0, 0, Number(from.top)] }, scale[2]) : 0;
   const [x, y, z] = vec3(params.position);
+  // Vertex colours (#220): the material's flags in Three.js, as the studio's adapter sets them per mesh. RGBA blends, with no depth writes.
+  const vertex = from.colors === 'rgb' || from.colors === 'rgba' ? from.colors : null;
+  const flags = vertex ? `vertexColors: true${vertex === 'rgba' ? ', transparent: true, depthWrite: false' : ''}` : '';
+  const own = `new THREE.MeshStandardMaterial({ color: ${literal(String(params.color))}, metalness: 0, roughness: 1${flags ? `, ${flags}` : ''} })`;
+  // A shared scene.material is not changed (a box may use it too): this mesh takes a copy, with the flags, as the adapter does.
+  const material = withMaterial ? (vertex ? `${withMaterial}.clone()` : withMaterial) : own;
+  const shared = withMaterial && vertex ? `\n${m}.material.vertexColors = true;${vertex === 'rgba' ? `\n${m}.material.transparent = true;\n${m}.material.depthWrite = false;` : ''} // this mesh's copy of the material, for its vertex colours` : '';
   const scaled = scale.some((v) => v !== 1) ? `\n${m}.scale.set(${scale.map(decimal).join(', ')});` : '';
   return {
     imports: [THREE_IMPORT],
-    setup: `const ${m} = new THREE.Mesh(${g}, ${withMaterial ?? `new THREE.MeshStandardMaterial({ color: ${literal(String(params.color))}, metalness: 0, roughness: 1 })`});
+    setup: `const ${m} = new THREE.Mesh(${g}, ${material});${shared}
 ${m}.position.set(${x}, ${y}, ${decimal(z + lift)});${lift ? ` // resting on the marker: lifted by ${decimal(lift)} mm, its geometry's bottom` : ''}
 ${m}.rotation.set(${degrees(vec3(params.rotation))}, 'XYZ');${scaled}${shadowCode(m, params)}`,
     frame: params.spin ? `${m}.rotation.z += delta * 0.0005; // spins about its own Z axis` : undefined,
@@ -700,6 +740,7 @@ export const THREE_EMITTERS: Record<string, CodeEmitter> = {
   'scene.texture': texture,
   // One per shape of the core's GEOMETRY_TYPES (#132).
   ...Object.fromEntries(Object.entries(GEOMETRY_TYPES).map(([type, shape]) => [type, geometry(shape)])),
+  'geometry.custom': customGeometry,
   'scene.gltf': gltf,
   'scene.shadowCatcher': shadowCatcher,
   'scene.environment': environment,

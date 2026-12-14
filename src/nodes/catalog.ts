@@ -12,6 +12,7 @@
  * (@webarkit/nft-tracker, @webarkit/cv-backend-*).
  */
 import type { SocketType } from '../core/sockets';
+import { MAX_MESH_INDICES, MAX_MESH_VERTICES } from '../core/mesh-data';
 
 export interface PortSpec {
   type: SocketType;
@@ -1067,6 +1068,34 @@ export const CORE_NODES: NodeDefinition[] = [
       radius: { kind: 'number', label: 'Radius (mm)', default: 15, min: 0, max: 1000, step: 1, live: true },
       height: { kind: 'number', label: 'Height (Z, total, mm)', default: 60, min: 0, max: 1000, step: 1, live: true },
       detail: { kind: 'number', label: 'Detail', default: 16, min: 4, max: 256, step: 4, live: true },
+    },
+  },
+  {
+    type: 'geometry.custom',
+    label: 'Custom Geometry',
+    category: 'geometry',
+    provider: 'core',
+    description:
+      'A triangle mesh given as data, in mm in marker space: a meshData value on its input, or the JSON param. ' +
+      'The value is an object of plain arrays (not typed arrays): positions (x, y, z per vertex, at least 3 vertices), optional indices (3 per triangle, ' +
+      'each 0 to the vertex count − 1; without them, each 3 vertices are a triangle), normals (3 per vertex, computed ' +
+      'when absent), uvs (2 per vertex) and colors (RGB or RGBA per vertex, linear 0–1 unlike the studio\'s other ' +
+      `colours, clamped). At most ${MAX_MESH_VERTICES} vertices and ${MAX_MESH_INDICES} indices. A valid value on the input ` +
+      'wins over the param. An invalid value is reported on the node: an invalid input lets the param apply, and when ' +
+      'both are invalid the last good shape is kept (none yet: an empty geometry). A mesh made from it rests on the marker by its bounds, as with the other shapes.',
+    inputs: {
+      scene: { type: 'scene', label: 'Scene' },
+      meshData: { type: 'meshData', label: 'Mesh Data', optional: true, overrides: ['json'] },
+    },
+    outputs: { geometry: { type: 'geometry', label: 'Geometry' } },
+    params: {
+      // A 40 mm square on the marker plane, facing +Z: two triangles, counter-clockwise seen from above.
+      json: {
+        kind: 'string',
+        label: 'JSON',
+        default: '{"positions":[-20,-20,0,20,-20,0,20,20,0,-20,20,0],"indices":[0,1,2,0,2,3]}',
+        live: true,
+      },
     },
   },
 

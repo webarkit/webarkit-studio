@@ -230,11 +230,11 @@ export type AdapterOp =
   /**
    * #133: a material and a texture (each its own id space), a live change of each, and a mesh given a material (null:
    * its own again). A texture shows one of the page's sources: `quadrants`, `alphaQuadrants` (the same, its right half
-   * at alpha 0.5), or `video`. `map` names a texture.
+   * at alpha 0.5), `cutout` (white, its centre half transparent, #220), or `video`. `map` names a texture.
    */
   | { op: 'createMaterial'; id: string; spec: MaterialSpec; map?: string | null }
   | { op: 'setMaterial'; id: string; spec: MaterialSpec; map?: string | null }
-  | { op: 'createTexture'; id: string; source: 'quadrants' | 'alphaQuadrants' | 'video'; spec: TextureSpec }
+  | { op: 'createTexture'; id: string; source: 'quadrants' | 'alphaQuadrants' | 'cutout' | 'video'; spec: TextureSpec }
   | { op: 'setTexture'; id: string; spec: TextureSpec }
   | { op: 'setMeshMaterial'; mesh: string; material: string | null }
   /** #134: a light's live change, a mesh's or model's shadow casting, and the shadow catcher (an object, made and changed). */
@@ -348,6 +348,17 @@ function alphaQuadrantCanvas(): HTMLCanvasElement {
   const right = g.getImageData(32, 0, 32, 64);
   for (let i = 3; i < right.data.length; i += 4) right.data[i] = 128;
   g.putImageData(right, 32, 0);
+  return c;
+}
+
+/** White, with its centre half (16..48 both ways) cut out: alpha 0 (#220). */
+function cutoutCanvas(): HTMLCanvasElement {
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#ffffff';
+  g.fillRect(0, 0, 64, 64);
+  g.clearRect(16, 16, 32, 32);
   return c;
 }
 
@@ -491,6 +502,7 @@ export interface OpenOptions {
 async function open(engine: Engine, size: number, options: OpenOptions = {}): Promise<Harness> {
   textures.set('quadrants', { canvas: quadrantCanvas() });
   textures.set('alphaQuadrants', { canvas: alphaQuadrantCanvas() });
+  textures.set('cutout', { canvas: cutoutCanvas() });
   textures.set('video', { video: await videoOf('#c08040') });
 
   const projection = options.projection ?? PROJECTION;

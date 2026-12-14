@@ -245,7 +245,100 @@ describe('resolveParams', () => {
   });
 });
 
+describe('validateGraph: geometry.custom json (#220)', () => {
+  const TRIANGLE_JSON = JSON.stringify({ positions: [0, 0, 0, 10, 0, 0, 0, 10, 0] });
+  // geometry.custom is in NODE_CATALOG (#220), but its required scene input would need a scene node in every case: the
+  // rule is keyed on its type, so this stub without that input stands in, beside test.mesh, a meshData source.
+  const catalog: Record<string, NodeDefinition> = {
+    ...TEST_CATALOG,
+    'test.mesh': { ...TEST_CATALOG['test.source'], type: 'test.mesh', params: {}, outputs: { shape: { type: 'meshData', label: 'Shape' } } },
+    'geometry.custom': {
+      type: 'geometry.custom',
+      label: 'Custom Geometry',
+      category: 'scene',
+      provider: 'core',
+      description: '',
+      inputs: { meshData: { type: 'meshData', label: 'Mesh Data', optional: true } },
+      outputs: { geometry: { type: 'geometry', label: 'Geometry' } },
+      params: { json: { kind: 'string', label: 'JSON', default: TRIANGLE_JSON } },
+    },
+  };
+  const found = (doc: GraphDocument, unfinished = false) => {
+    try {
+      validateGraph(doc, catalog, undefined, { unfinished });
+      return [];
+    } catch (err) {
+      return (err as GraphValidationError).problems;
+    }
+  };
+  const custom = (json?: ParamValue, wired = false) => {
+    const doc = wired ? graph([['m', 'test.mesh'], ['c', 'geometry.custom']], [['m', 'shape', 'c', 'meshData']]) : graph([['c', 'geometry.custom']], []);
+    if (json !== undefined) doc.nodes[doc.nodes.length - 1].params = { json };
+    return doc;
+  };
+
+  it('refuses a malformed json when the meshData input is not wired, naming the node, the param and the problem', () => {
+    expect(found(custom('{"positions": [0, 0, 0, 1]}'))).toEqual(['node c (Custom Geometry): param "json": positions: length 4 is not a multiple of 3']);
+    expect(found(custom('{"positions": [0, 0,'))).toEqual([expect.stringMatching(/^node c \(Custom Geometry\): param "json": not valid JSON/)]);
+    expect(found(custom(12))).toEqual(['node c (Custom Geometry): param "json": must be text, not a number']);
+  });
+
+  it('accepts a valid json, and reads the default when the param is absent', () => {
+    expect(found(custom(TRIANGLE_JSON))).toEqual([]);
+    expect(found(custom())).toEqual([]);
+  });
+
+  it('accepts a malformed json while the meshData input is wired: the input wins', () => {
+    expect(found(custom('not json', true))).toEqual([]);
+  });
+
+  it('skips the check for an unfinished graph', () => {
+    expect(found(custom('not json'), true)).toEqual([]);
+  });
+
+  it('with the real catalog: a fresh node (default json) on a scene validates; a malformed json is refused unwired, accepted wired', () => {
+    const doc = (json?: string, wired = false): GraphDocument => {
+      const d = graph(
+        [['r', 'three.renderer'], ['s', 'scene.scene'], ['k', 'script.lite'], ['c', 'geometry.custom'], ['m', 'scene.mesh']],
+        [
+          ['r', 'renderer', 's', 'renderer'],
+          ['s', 'scene', 'c', 'scene'],
+          ['s', 'scene', 'm', 'scene'],
+          ['c', 'geometry', 'm', 'geometry'],
+          ...(wired ? [['k', 'shape', 'c', 'meshData'] as [string, string, string, string]] : []),
+        ],
+      );
+      d.nodes[2].params = { script: '/*\nout shape meshData\n*/\n' };
+      if (json !== undefined) d.nodes[3].params = { json };
+      return d;
+    };
+    const real = (d: GraphDocument) => {
+      try {
+        validateGraph(d);
+        return [];
+      } catch (err) {
+        return (err as GraphValidationError).problems;
+      }
+    };
+    expect(real(doc())).toEqual([]);
+    expect(real(doc('{"positions": [0, 0, 0, 1]}'))).toEqual(['node c (Custom Geometry): param "json": positions: length 4 is not a multiple of 3']);
+    expect(real(doc('{"positions": [0, 0, 0, 1]}', true))).toEqual([]);
+  });
+});
+
 describe('socketsCompatible', () => {
+  it('has meshData (#220), which connects to meshData and to "any" only', () => {
+    expect(isSocketType('meshData')).toBe(true);
+    expect(CORE_SOCKET_TYPES.meshData).toMatchObject({ label: 'Mesh Data' });
+    const others = Object.entries(CORE_SOCKET_TYPES).filter(([t]) => t !== 'meshData');
+    expect(others.map(([, s]) => s.color)).not.toContain(CORE_SOCKET_TYPES.meshData.color);
+    for (const [t] of others) {
+      expect(socketsCompatible('meshData', t as keyof typeof CORE_SOCKET_TYPES), `meshData → ${t}`).toBe(t === 'any');
+      expect(socketsCompatible(t as keyof typeof CORE_SOCKET_TYPES, 'meshData'), `${t} → meshData`).toBe(false);
+    }
+    expect(socketsCompatible('meshData', 'meshData')).toBe(true);
+  });
+
   it('matches equal types and anything into "any"', () => {
     expect(socketsCompatible('pose', 'pose')).toBe(true);
     expect(socketsCompatible('pose', 'any')).toBe(true);

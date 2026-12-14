@@ -4,10 +4,10 @@
  * NullEngine scene. Which side shows is checked in the browser (tests/e2e/conformance.spec.ts, "facing").
  *
  * #215 (Phase 5, for geometry.custom from a meshData value, #220) adds what each engine computes for normals (a fan of
- * triangles of unequal area sharing a vertex, and an unindexed pair) and what RGBA vertex colours need on each. The
- * Babylon.js adapter's conversion of Three.js data, babylonVertexData (babylon-adapter.ts), takes a core shape's
- * GeometrySpec, not a BufferGeometry, and its copy and corner swap are inline: there is no exported step a custom
- * geometry could go through yet, so nothing of it is tested here (the swap itself is in geometry-uvs.test.ts).
+ * triangles of unequal area sharing a vertex, and an unindexed pair) and what RGBA vertex colours need on each. #220
+ * splits the Babylon.js adapter's conversion of Three.js data into babylonVertexDataFrom (babylon-adapter.ts), which
+ * takes a BufferGeometry: the last describe runs custom data through it (babylon-vertex-data.test.ts checks the core
+ * shapes still give what they gave before the split).
  */
 import { afterEach, describe, expect, test } from 'vitest';
 import * as THREE from 'three';
@@ -19,6 +19,7 @@ import { VertexBuffer } from '@babylonjs/core/Buffers/buffer';
 import { PBRMaterial } from '@babylonjs/core/Materials/PBR/pbrMaterial';
 import { PrepareDefinesForAttributes } from '@babylonjs/core/Materials/materialHelper.functions';
 import { Constants } from '@babylonjs/core/Engines/constants';
+import { babylonVertexDataFrom } from '../../../src/runtime/renderers/babylon-adapter';
 
 /** One triangle in the XY plane, counter-clockwise seen from +Z, as a marker-space custom shape would be. */
 const POSITIONS = [0, 0, 0, 10, 0, 0, 0, 10, 0];
@@ -208,5 +209,74 @@ describe('custom geometry conformance, normals and colours (#215)', () => {
     expect(pbr.needAlphaBlendingForMesh(mesh)).toBe(false);
     pbr.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
     expect(pbr.needAlphaBlendingForMesh(mesh)).toBe(true);
+  });
+});
+
+/**
+ * The reuse precondition of #220: custom data goes through the same conversion as the core shapes,
+ * babylonVertexDataFrom (babylon-adapter.ts), from a Three.js BufferGeometry holding it. Positions, normals, uvs and
+ * colours reach Babylon.js as given (colours with their own stride, RGB not padded); each triangle's last two corners
+ * are swapped, as for the shapes; an unindexed geometry gets 0..n−1, swapped the same way. No uvs and no colours: none.
+ */
+interface CustomCase {
+  name: string;
+  positions: number[];
+  normals: number[];
+  indices?: number[];
+  uvs?: number[];
+  colors?: { values: number[]; itemSize: 3 | 4 };
+}
+const PRECONDITION_CASES: CustomCase[] = [
+  {
+    name: "#215's fan, indexed, RGB colours",
+    positions: FAN_POSITIONS,
+    normals: [0.2, 0.05, 0.98, 0, 0, 1, 0.3, 0.3, 0.9, 0.7, 0, 0.7, 0.57, 0.57, 0.57],
+    indices: FAN_INDICES,
+    colors: { values: [1, 0, 0, 0, 1, 0, 0, 0, 1, 0.5, 0.25, 0.75, 1, 1, 1], itemSize: 3 },
+  },
+  {
+    name: 'an unindexed triangle, RGBA colours',
+    positions: POSITIONS,
+    normals: [0, 0, 1, 0, 0, 1, 0, 0, 1],
+    colors: { values: [1, 0, 0, 0.5, 0, 1, 0, 0.25, 0, 0, 1, 1], itemSize: 4 },
+  },
+  {
+    name: 'a quad with uvs, indexed',
+    positions: [0, 0, 0, 10, 0, 0, 10, 10, 0, 0, 10, 0],
+    normals: [0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1],
+    indices: [0, 1, 2, 0, 2, 3],
+    uvs: [0, 0, 1, 0, 1, 1, 0, 1],
+  },
+  {
+    name: 'two unindexed triangles, no uvs and no colours',
+    positions: [...POSITIONS, 0, 0, 0, 0, 10, 0, -10, 0, 10],
+    normals: [0, 0, 1, 0, 0, 1, 0, 0, 1, ...[0, 1, 2].flatMap(() => unit([1, 0, 1]))],
+  },
+];
+const float32 = (values: number[]) => Array.from(new Float32Array(values));
+
+describe('custom geometry through the adapter\'s conversion, babylonVertexDataFrom (#220, the reuse precondition)', () => {
+  test.each(PRECONDITION_CASES)('$name: the data as given, each triangle reversed', (c) => {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(c.positions, 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(c.normals, 3));
+    if (c.uvs) g.setAttribute('uv', new THREE.Float32BufferAttribute(c.uvs, 2));
+    if (c.colors) g.setAttribute('color', new THREE.Float32BufferAttribute(c.colors.values, c.colors.itemSize));
+    if (c.indices) g.setIndex(c.indices);
+
+    const data = babylonVertexDataFrom(g);
+    expect(Array.from(data.positions!)).toEqual(float32(c.positions));
+    expect(Array.from(data.normals!)).toEqual(float32(c.normals));
+    if (c.uvs) expect(Array.from(data.uvs!)).toEqual(float32(c.uvs));
+    else expect(data.uvs ?? null).toBeNull();
+    if (c.colors) expect(Array.from(data.colors!)).toEqual(float32(c.colors.values));
+    else expect(data.colors ?? null).toBeNull();
+    const n = c.positions.length / 3;
+    expect(Array.from(data.indices!)).toEqual(reversed(c.indices ?? Array.from({ length: n }, (_, i) => i)));
+
+    // Applied to a mesh, the colours keep their stride: RGB stays 3, RGBA 4.
+    const mesh = babylonMesh(data);
+    if (c.colors) expect(mesh.getVertexBuffer(VertexBuffer.ColorKind)!.getSize()).toBe(c.colors.itemSize);
+    else expect(mesh.isVerticesDataPresent(VertexBuffer.ColorKind)).toBe(false);
   });
 });

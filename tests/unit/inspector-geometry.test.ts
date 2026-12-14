@@ -53,3 +53,19 @@ describe.each(Object.entries(ADAPTERS))('%s: the Inspector shows a geometry by i
     }
   });
 });
+
+describe('the Inspector shows a meshData value (#220) by its counts, never its numbers', () => {
+  const T = [0, 0, 0, 10, 0, 0, 0, 10, 0];
+  test('vertices and triangles, then colours and uvs as it has them; no JSON of the arrays', () => {
+    const spy = vi.spyOn(JSON, 'stringify');
+    try {
+      expect(formatValue({ positions: T, normals: [0, 0, 1, 0, 0, 1, 0, 0, 1] })).toBe('meshData 3 vertices, 1 triangles');
+      expect(formatValue({ positions: [...T, ...T], indices: [0, 1, 2], normals: Array(18).fill(0) })).toBe('meshData 6 vertices, 1 triangles');
+      expect(formatValue({ positions: T, normals: Array(9).fill(0), colors: Array(9).fill(1), uvs: Array(6).fill(0) })).toBe('meshData 3 vertices, 1 triangles, colours RGB, uvs');
+      expect(formatValue({ positions: T, normals: Array(9).fill(0), colors: Array(12).fill(1) })).toBe('meshData 3 vertices, 1 triangles, colours RGBA');
+      expect(spy).not.toHaveBeenCalled();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});

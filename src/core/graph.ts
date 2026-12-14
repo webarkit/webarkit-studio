@@ -11,6 +11,7 @@ import { engineProblems, ownPort } from './engine';
 import { ONE_FOG } from './fog';
 import { socketsCompatible } from './sockets';
 import { checkMacros, flattenGraph, type MacroDefinitions } from './macros';
+import { meshDataFromJson } from './mesh-data';
 
 export const GRAPH_FORMAT = 'webarkit-studio/graph';
 /** Format id used by the prototype when it was called WebAR-Studio; still accepted on load. */
@@ -253,6 +254,13 @@ export function validateGraph(
     // A script's text is run (#35): never anything but text, whose String() would be read differently by each part.
     if (isScriptType(n.type, catalog) && n.params && Object.hasOwn(n.params, 'script') && typeof n.params.script !== 'string') {
       problems.push(`node ${n.id} (${def.label}): param "script" must be text`);
+    }
+    // geometry.custom (#220): with its meshData input unwired, the json param is what it draws, so Run refuses one that is
+    // not a mesh. Keyed on the core type, as the one-fog rule is. A work in progress may hold it, and a wired input wins.
+    if (!unfinished && n.type === 'geometry.custom' && !inputUse.has(portKey(n.id, 'meshData'))) {
+      const json = n.params && Object.hasOwn(n.params, 'json') ? n.params.json : Object.hasOwn(def.params, 'json') ? def.params.json.default : undefined;
+      const read = meshDataFromJson(json);
+      if ('problem' in read) problems.push(`node ${n.id} (${def.label}): param "json": ${read.problem}`);
     }
     for (const [key, spec] of Object.entries(def.params)) {
       // A select holds one of its options' values; anything else was never valid, only unchecked (#110).

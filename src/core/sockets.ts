@@ -28,6 +28,11 @@ export const CORE_SOCKET_TYPES = {
   geometry: { label: 'Geometry', color: '#a5d6a7' },
   material: { label: 'Material', color: '#ce93d8' },
   texture: { label: 'Texture', color: '#ffcc80' },
+  /**
+   * One triangle mesh as plain data, no engine (#220, src/core/mesh-data.ts): positions, and optional indices, normals,
+   * uvs and colours, in marker space (mm). A studio internal for now, as the renderer and scene values are.
+   */
+  meshData: { label: 'Mesh Data', color: '#f9a825' },
   boolean: { label: 'Boolean', color: '#fff176' },
   number: { label: 'Number', color: '#a1887f' },
   /** x, y: a point or direction on the marker's plane (mm). */

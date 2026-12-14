@@ -27,4 +27,5 @@ export const DEMOS: readonly Demo[] = [
   { id: 'pinball-render-script', title: 'Render script', description: 'one three.js script renders it all' },
   { id: 'pinball-helpers', title: 'Helpers', description: 'the marker outline, its axes and a bounds box' },
   { id: 'pinball-fog', title: 'Fog', description: 'a sphere that turns whiter as the camera moves away' },
+  { id: 'pinball-custom', title: 'Custom Geometry', description: 'a ribbon computed by a script, drawn with vertex colours' },
 ];

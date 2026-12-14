@@ -51,6 +51,9 @@ import { PlaneGeometry } from 'three/src/geometries/PlaneGeometry.js';
 import { TorusGeometry } from 'three/src/geometries/TorusGeometry.js';
 import { TorusKnotGeometry } from 'three/src/geometries/TorusKnotGeometry.js';
 import { CapsuleGeometry } from 'three/src/geometries/CapsuleGeometry.js';
+// For custom data (#220): the classes those generators are built on, so the chunk carries nothing more.
+import { BufferGeometry } from 'three/src/core/BufferGeometry.js';
+import { Float32BufferAttribute } from 'three/src/core/BufferAttribute.js';
 import type { GeometrySpec } from '../../core/geometry';
 import { threeShape } from './three-shapes';
 import { normalizeMaterial, normalizeTexture, type TextureSpec, type TextureWrap } from '../../core/material';
@@ -171,7 +174,7 @@ function threeLikePbr(name: string, scene: Scene): PBRMaterial {
 /** Three.js's HemisphereLight ground colour in the Three.js adapter. */
 const HEMISPHERE_GROUND = '#444444';
 
-const GENERATORS = { BoxGeometry, SphereGeometry, CylinderGeometry, PlaneGeometry, TorusGeometry, TorusKnotGeometry, CapsuleGeometry };
+const GENERATORS = { BoxGeometry, SphereGeometry, CylinderGeometry, PlaneGeometry, TorusGeometry, TorusKnotGeometry, CapsuleGeometry, BufferGeometry, Float32BufferAttribute };
 
 /**
  * A core shape as Babylon.js vertex data, in marker space (#162): built with Three.js's generators (three-shapes.ts),
@@ -184,16 +187,29 @@ const GENERATORS = { BoxGeometry, SphereGeometry, CylinderGeometry, PlaneGeometr
  */
 export function babylonVertexData(spec: GeometrySpec): VertexData {
   const geometry = threeShape(spec, GENERATORS);
+  const data = babylonVertexDataFrom(geometry);
+  geometry.dispose();
+  return data;
+}
+
+/**
+ * A Three.js geometry as Babylon.js vertex data (babylonVertexData above): the core shapes, the catcher's plane and custom
+ * data (#220) all go through it. Texture coordinates and vertex colours only when the geometry has them; colours keep
+ * their own stride (RGB stays RGB: Babylon.js infers the stride from the length), and are copied as they are.
+ */
+export function babylonVertexDataFrom(geometry: BufferGeometry): VertexData {
   const data = new VertexData();
   // Typed arrays, copied: Babylon.js takes them as they are (no number[] round trip on every live change).
   data.positions = new Float32Array(geometry.getAttribute('position').array);
   data.normals = new Float32Array(geometry.getAttribute('normal').array);
-  data.uvs = new Float32Array(geometry.getAttribute('uv').array);
+  const uv = geometry.getAttribute('uv');
+  if (uv) data.uvs = new Float32Array(uv.array);
+  const color = geometry.getAttribute('color');
+  if (color) data.colors = new Float32Array(color.array);
   const index = geometry.getIndex();
   const corners = index ? new Uint32Array(index.array) : Uint32Array.from({ length: data.positions.length / 3 }, (_, i) => i);
   for (let t = 0; t + 2 < corners.length; t += 3) [corners[t + 1], corners[t + 2]] = [corners[t + 2], corners[t + 1]];
   data.indices = corners;
-  geometry.dispose();
   return data;
 }
 
@@ -655,6 +671,60 @@ function createBabylonScene(adapter: RendererAdapter, engine: Engine, defaultLig
     material.twoSidedLighting = spec.side === 'double';
     material.alpha = spec.opacity; // below 1, Babylon draws the mesh in its transparent pass
   };
+  /** The setup each createMaterial material was last written with: its per-mesh copies are written with it (#220). */
+  const setups = new WeakMap<PBRMaterial, MaterialSetup>();
+  /** The createMaterial material each mesh was given (setMeshMaterial), while it draws with a copy of it or with it. */
+  const sharedOf = new WeakMap<AbstractMesh, PBRMaterial>();
+  /**
+   * Vertex alpha (#220; docs/proposals/phase5-equivalence.md, item 4): Babylon.js reads RGB vertex colours by itself (useVertexColors, true by default), but
+   * blends RGBA only with mesh.hasVertexAlpha and a material whose transparencyMode blends, and writeMaterial sets that
+   * mode per material on every setMaterial. So, as on Three.js, each mesh of createMesh gets its flags from its geometry:
+   * hasVertexAlpha, and PBRMATERIAL_ALPHABLEND on its own material (null otherwise: no mode, as threeLikePbr makes it, so
+   * setColor's alpha below 1 still blends). A shared createMaterial material is replaced, on a mesh whose geometry has
+   * colours, by a copy of its own written with the shared one's setup on every setMaterial, then ALPHABLEND, and the map's
+   * alpha (useAlphaFromAlbedoTexture), when RGBA;
+   * a mesh without colours keeps the shared material itself. A copy is disposed (never its textures, the texture node's)
+   * when the mesh leaves the shared material, loses its colours or is released.
+   */
+  const copies = new Map<AbstractMesh, PBRMaterial>();
+  const dropCopy = (mesh: AbstractMesh) => {
+    const copy = copies.get(mesh);
+    if (!copy) return;
+    copies.delete(mesh);
+    if (mesh.material === copy) mesh.material = sharedOf.get(mesh) ?? ownMaterial.get(mesh) ?? null;
+    copy.dispose(false, false);
+  };
+  /** The flags of a createMesh mesh from its geometry, at createMesh, setGeometry, setMeshMaterial and setMaterial. */
+  const applyVertexFlags = (mesh: AbstractMesh) => {
+    const own = ownMaterial.get(mesh);
+    if (!own) return; // a model's mesh is left as its loader made it
+    const color = (mesh as Mesh).getVertexBuffer(VertexBuffer.ColorKind);
+    const colors = !!color;
+    const alpha = colors && color.getSize() === 4;
+    mesh.hasVertexAlpha = alpha;
+    own.transparencyMode = alpha ? PBRMaterial.PBRMATERIAL_ALPHABLEND : null;
+    // Blending, Three.js multiplies a map's alpha in (#220): with RGBA vertex colours, as below opacity 1. The mesh's own
+    // material has no map, as no writeMaterial reaches it; set for symmetry with its copy.
+    own.useAlphaFromAlbedoTexture = alpha;
+    const shared = sharedOf.get(mesh);
+    if (!shared || !colors) {
+      dropCopy(mesh);
+      if (shared) mesh.material = shared;
+      return;
+    }
+    let copy = copies.get(mesh);
+    if (!copy) {
+      copy = threeLikePbr(`${mesh.name}-material`, scene);
+      copies.set(mesh, copy);
+    }
+    writeMaterial(copy, setups.get(shared)!);
+    if (alpha) {
+      // Set on the copy only, never on the shared material, which other meshes draw with as it is.
+      copy.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
+      copy.useAlphaFromAlbedoTexture = true;
+    }
+    mesh.material = copy;
+  };
   const transform = (o: SceneObject) => node(o) as TransformNode;
   /** Wired to the scene or to a parent, and made invisible: an object shows when it is the first and not the second. */
   const wired = new WeakSet<BabylonNode>();
@@ -685,7 +755,14 @@ function createBabylonScene(adapter: RendererAdapter, engine: Engine, defaultLig
     setGeometry(g, spec) {
       // Each vertex buffer replaced through setVerticesBuffer, which rebuilds every sharing mesh's bounding info and
       // submeshes (geometry.js): culling follows the new vertices.
-      geometryOf(g).setAllVerticesData(babylonVertexData(spec), true);
+      const geometry = geometryOf(g);
+      const data = babylonVertexData(spec);
+      // setAllVerticesData writes the kinds the data has and leaves the others (mesh.vertexData.js, _applyTo): custom data
+      // (#220) may have no uvs or no colours, so a kind it lacks is removed first, or the last data's would stay drawn.
+      if (!data.uvs) geometry.removeVerticesData(VertexBuffer.UVKind);
+      if (!data.colors) geometry.removeVerticesData(VertexBuffer.ColorKind);
+      geometry.setAllVerticesData(data, true);
+      for (const mesh of geometry.meshes) applyVertexFlags(mesh); // custom data may gain or lose its colours (#220)
     },
     createMesh(g) {
       const geometry = geometryOf(g);
@@ -694,6 +771,7 @@ function createBabylonScene(adapter: RendererAdapter, engine: Engine, defaultLig
       const material = threeLikePbr(`${mesh.name}-material`, scene);
       mesh.material = material;
       ownMaterial.set(mesh, material);
+      applyVertexFlags(mesh);
       return wrap(mesh);
     },
     async loadNodeMaterial(json, name) {
@@ -706,10 +784,15 @@ function createBabylonScene(adapter: RendererAdapter, engine: Engine, defaultLig
     createMaterial(setup) {
       const material = threeLikePbr('material', scene);
       writeMaterial(material, setup);
+      setups.set(material, setup);
       return { scene: handle, native: material, kind: 'material' };
     },
     setMaterial(m, setup) {
-      writeMaterial(materialOf(m), setup);
+      const material = materialOf(m);
+      writeMaterial(material, setup);
+      setups.set(material, setup);
+      // Its copies written again, ALPHABLEND kept where RGBA (#220).
+      for (const mesh of [...copies.keys()]) if (sharedOf.get(mesh) === material) applyVertexFlags(mesh);
     },
     createTexture(source: TextureSource, spec) {
       if (source.kind === 'video') {
@@ -801,7 +884,13 @@ function createBabylonScene(adapter: RendererAdapter, engine: Engine, defaultLig
     },
     setMeshMaterial(o, m) {
       const mesh = node(o) as AbstractMesh;
-      mesh.material = m ? materialOf(m) : (ownMaterial.get(mesh) ?? mesh.material);
+      const material = m ? materialOf(m) : null;
+      dropCopy(mesh); // a copy is of the material the mesh leaves
+      // Only a createMaterial material has a setup to copy; a Node Material (#138) is assigned as it is.
+      if (material && setups.has(material)) sharedOf.set(mesh, material);
+      else sharedOf.delete(mesh);
+      mesh.material = material ?? ownMaterial.get(mesh) ?? mesh.material;
+      applyVertexFlags(mesh);
     },
     async loadModel(spec: ModelSpec) {
       // Registers the glTF 2.0 loader; loaded on demand, so graphs without glTF models do not download it.
@@ -920,6 +1009,9 @@ function createBabylonScene(adapter: RendererAdapter, engine: Engine, defaultLig
         if (geometry && sharedGeometries.has(geometry)) geometry.releaseForMesh(m as Mesh, false);
         // A mesh with a shared material (#133) goes with its own: dispose(false, true) would dispose the shared one and
         // its map, which other meshes still draw with. The scene's teardown frees them.
+        // Its copy (#220) is disposed here, without the shared map.
+        dropCopy(m as AbstractMesh);
+        sharedOf.delete(m as AbstractMesh);
         const own = ownMaterial.get(m);
         if (own) (m as AbstractMesh).material = own;
       }
