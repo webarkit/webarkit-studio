@@ -300,6 +300,12 @@ then on another wires them. A wire dropped on the empty canvas, with a mouse or 
 finger, opens a menu of the nodes it can connect to; picking one adds it there,
 wired.
 
+While a wire is picked, by a drag or by a tap, the sockets it can reach get a ring
+and a larger dot, and the others fade; its own socket turns light. An input that
+takes one wire and has one is reachable too: the drop replaces its wire, and its
+tooltip says so. Escape cancels the wire; a wire detached from an input is then
+removed, and one undo brings it back.
+
 ### GitHub Pages
 
 The GitHub Pages project publishes the app with no credential: the export
@@ -1083,7 +1089,7 @@ The source of truth for the roadmap is
 - [x] Fog ([#219](https://github.com/webarkit/webarkit-studio/issues/219))
 - [x] Custom geometry ([#220](https://github.com/webarkit/webarkit-studio/issues/220))
 - [ ] NFT dataset generation from an uploaded image
-- [ ] Compatible sockets highlighted while wiring
+- [x] Compatible sockets highlighted while wiring ([#222](https://github.com/webarkit/webarkit-studio/issues/222))
 
 **Phase 6 — Interaction (v0.6.0)**
 - [ ] Touch and mouse interaction with meshes and markers, through `@webarkit/ar-interaction` (its own repository) and its studio plugin
