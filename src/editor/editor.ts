@@ -417,6 +417,25 @@ export async function createStudioEditor(container: HTMLElement, events: StudioE
   /** The wire in hand, while its highlight shows (#222): the socket it is drawn from, and the wire it was detached from. */
   let picking: { from: Pick<SocketData, 'nodeId' | 'side' | 'key'>; dragged?: string } | null = null;
 
+  /**
+   * The node the wire in hand is drawn from, from the pick to the drop; null with no wire in hand (#222). `picking` ends
+   * sooner, at an undo. For a wire detached from an input it is the output's node.
+   */
+  let wireFrom: string | null = null;
+  /**
+   * Set by cancelWire() and cleared by that drop's `connectiondrop`, which comes after `connection.drop()` has returned:
+   * a cancelled wire opens no menu. Only set with a wire in hand, or it would stay for the next drop.
+   */
+  let cancelling = false;
+
+  /** Ends the wire in hand, if there is one, with no wire made and no menu: Escape, or its graph or its node going away. */
+  function cancelWire() {
+    if (wireFrom === null) return;
+    wireFrom = null;
+    cancelling = true;
+    connection.drop();
+  }
+
   /** Sets a node's highlight, and draws the node only if that changes it. */
   function markNode(node: StudioNode, wire: Map<string, WireState>, replaces: Set<string>) {
     const same = wire.size === node.wire.size && replaces.size === node.replaces.size
@@ -709,10 +728,9 @@ export async function createStudioEditor(container: HTMLElement, events: StudioE
     }
     if (!mod && !e.shiftKey && e.key === 'Escape') {
       // A wire in hand first, whatever has the focus: a press on a socket leaves it where it was, even in a field (#222).
-      if (wireInHand && !menuOrDialogOpen()) {
+      if (wireFrom !== null && !menuOrDialogOpen()) {
         e.preventDefault();
-        cancelling = true;
-        connection.drop();
+        cancelWire();
         return true;
       }
       if (!editorHasKeys()) return false;
@@ -843,25 +861,16 @@ export async function createStudioEditor(container: HTMLElement, events: StudioE
     return editor.getConnections().find((c) => c.target === nodeId && c.targetInput === input?.dataset.key)?.id;
   }
 
-  /** Whether a wire follows the pointer (#222): from the pick to the drop. `picking` ends sooner, at an undo. */
-  let wireInHand = false;
-  /**
-   * Set by Escape just before it drops the wire, and cleared by that drop's `connectiondrop`, which comes after
-   * `connection.drop()` has returned: a cancelled wire opens no menu. Only set with a wire in hand, or it would stay
-   * for the next drop.
-   */
-  let cancelling = false;
-
   // The plugin emits connectionpick and connectiondrop on its own scope: a pipe on it sees them (the area does not).
   connection.addPipe((context) => {
     if (context.type === 'connectionpick') {
-      wireInHand = true;
+      wireFrom = context.data.socket.nodeId;
       const target = pressTarget;
       detached = !(target instanceof Node && context.data.socket.element.contains(target));
       picking = { from: context.data.socket, dragged: detached ? wireInto(target) : undefined };
       highlightWire();
     } else if (context.type === 'connectiondrop') {
-      wireInHand = false;
+      wireFrom = null;
       const cancelled = cancelling;
       cancelling = false;
       clearHighlight();
@@ -1018,6 +1027,7 @@ export async function createStudioEditor(container: HTMLElement, events: StudioE
       // An undo adds this same node object back: it must not return highlighted.
       context.data.wire = new Map();
       context.data.replaces = new Set();
+      if (context.data.id === wireFrom) cancelWire();
     }
     if (['nodecreated', 'noderemoved', 'connectioncreated', 'connectionremoved'].includes(context.type)) highlightWire();
     // A view being swapped (Enter, Leave, #140) is not an edit: no autosave of half a view, no "wires changed".
@@ -1165,6 +1175,7 @@ export async function createStudioEditor(container: HTMLElement, events: StudioE
 
   /** Shows `nodes` and `wires` in place of what the editor shows, recording nothing and editing nothing. */
   async function swapView(nodes: GraphDocument['nodes'], edges: GraphDocument['edges']) {
+    cancelWire();
     await selector.unselectAll();
     switching = true;
     try {
@@ -1555,6 +1566,8 @@ export async function createStudioEditor(container: HTMLElement, events: StudioE
       inside = null;
       events.onViewChange?.(null);
     }
+    // The new graph may have the same ids and ports: the wire would go on from them.
+    cancelWire();
     await editor.clear();
     // The statuses kept for Enter and Leave belong to the graph replaced: a failed Run keeps its error, and a graph
     // reusing its ids would get it back (Qodo on #175).

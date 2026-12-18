@@ -1,6 +1,7 @@
 /**
  * Which sockets a wire picked at one socket can reach (#222). Pure: the editor highlights from it, and the drop menu
- * (`compatible-nodes.ts`) follows the same `socketsCompatible` rule, which a test pins.
+ * (`compatible-nodes.ts`) follows the same `socketsCompatible` rule, which a test pins. The rule is about one wire: those
+ * of the whole graph (a longer cycle, one parent #136, one engine #138) stay `validateGraph()`'s, at Run.
  */
 import { socketsCompatible, type SocketType } from '../core/sockets';
 
@@ -35,9 +36,12 @@ export function canWire(a: WireEnd, b: WireEnd): boolean {
   return socketsCompatible(output.type, input.type);
 }
 
-/** A socket's key: the side is part of it, since a node may have an input and an output of one name. */
+/**
+ * A socket's key: the side is part of it, since a node may have an input and an output of one name. Ids and port names
+ * are free strings, so a joined text could collide; a JSON array cannot (as `portKey` in `core/graph.ts`).
+ */
 export function wireKey(end: Pick<WireEnd, 'nodeId' | 'side' | 'key'>): string {
-  return [end.nodeId, end.side, end.key].join('\u0000');
+  return JSON.stringify([end.nodeId, end.side, end.key]);
 }
 
 /** The state of every candidate (all sockets of all nodes, both sides) while a wire is picked at `from`. */

@@ -329,7 +329,7 @@ test.describe('compatible sockets stand out while a wire is picked (#222)', () =
     expect(await states(page)).toEqual(FROM_TIME);
   });
 
-  test("the picked socket's node deleted ends the highlight", async ({ page }) => {
+  test("the picked socket's node deleted ends the highlight and the wire: the release on the canvas opens no menu", async ({ page }) => {
     await openGraph(page, HIGHLIGHT);
     const title = await titleOf(page, 'Time');
     await page.mouse.click(title.x, title.y);
@@ -337,7 +337,66 @@ test.describe('compatible sockets stand out while a wire is picked (#222)', () =
     await pick(page, await centre(socket(page, 'Time', 'output', 'seconds')));
     await page.keyboard.press('Delete');
     await expect(titled(page, 'Time')).toHaveCount(0);
-    await expect(marked(page)).toHaveCount(0);
+    await nothingInHand(page, ['a1.value->r1.x'], 'after Delete');
+    const empty = await emptyPoint(page);
+    await page.mouse.move(empty.x, empty.y, { steps: 5 });
+    await page.mouse.up();
+    await nothingInHand(page, ['a1.value->r1.x'], 'after the release');
+  });
+
+  test("the picked socket's node deleted after an undo, which ended the highlight only, ends the wire", async ({ page }) => {
+    await openGraph(page, HIGHLIGHT);
+    const from = await centre(socket(page, 'Time', 'output', 'seconds'));
+    await drag(page, from, await centre(socket(page, 'Absolute', 'input', 'x')));
+    await expect.poll(() => wires(page)).toContain('t.seconds->a1.x');
+    const title = await titleOf(page, 'Time');
+    await page.mouse.click(title.x, title.y);
+    await expect(selected(page)).toHaveCount(1);
+    await pick(page, from);
+    await page.keyboard.press('Control+z');
+    await expect.poll(() => wires(page)).not.toContain('t.seconds->a1.x');
+    await expect(pseudo(page)).toHaveCount(1);
+    await page.keyboard.press('Delete');
+    await expect(titled(page, 'Time')).toHaveCount(0);
+    await nothingInHand(page, ['a1.value->r1.x'], 'after Delete');
+    await page.mouse.up();
+  });
+
+  test('a wire detached from an input outlives the node it was detached from (pin)', async ({ page }) => {
+    await openGraph(page, HIGHLIGHT);
+    const title = await titleOf(page, 'Negate');
+    await page.mouse.click(title.x, title.y);
+    await expect(selected(page)).toHaveCount(1);
+    await pick(page, await centre(socket(page, 'Negate', 'input', 'x')));
+    await page.keyboard.press('Delete');
+    await expect(titled(page, 'Negate')).toHaveCount(0);
+    await expect(pseudo(page)).toHaveCount(1);
+    await expect(socket(page, 'Absolute', 'input', 'x')).toHaveAttribute('data-wire', 'target');
+    const to = await centre(socket(page, 'Absolute', 'input', 'x'));
+    await page.mouse.move(to.x, to.y, { steps: 5 });
+    await page.mouse.up();
+    await expect.poll(() => wires(page)).toEqual(['a1.value->r1.x', 't.seconds->a1.x']);
+  });
+
+  test('a graph loaded while a wire is in hand ends it, even with the same node ids and ports', async ({ page }) => {
+    await openGraph(page, HIGHLIGHT);
+    const picked = await centre(socket(page, 'Time', 'output', 'seconds'));
+    await page.mouse.click(picked.x, picked.y);
+    await expect(pseudo(page)).toHaveCount(1);
+    await expect(marked(page)).not.toHaveCount(0);
+    // HIGHLIGHT without Scale Vector3: the count tells that the load landed.
+    await page.setInputFiles('#file-import', { name: 'graph.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(TWO_WIRED)) });
+    await expect(nodes(page)).toHaveCount(TWO_WIRED.nodes.length);
+    await expect.poll(async () => (await saved(page)).nodes.length).toBe(TWO_WIRED.nodes.length);
+    const before = ['a1.value->r1.x', 't.seconds->n1.x'];
+    await nothingInHand(page, before, 'after the load');
+    const to = await centre(socket(page, 'Absolute', 'input', 'x'));
+    await page.mouse.click(to.x, to.y);
+    // The click picks a wire of its own from that free input: Escape ends it, and no wire was made.
+    await page.keyboard.press('Escape');
+    await nothingInHand(page, before, 'after the click on an input');
+    await drag(page, await centre(socket(page, 'Time', 'output', 'seconds')), await centre(socket(page, 'Absolute', 'input', 'x')));
+    await expect.poll(() => wires(page)).toEqual(['a1.value->r1.x', 't.seconds->a1.x', 't.seconds->n1.x']);
   });
 
   test('a node deleted while a wire is picked comes back from an undo without its highlight', async ({ page }) => {
@@ -681,6 +740,31 @@ test.describe('the highlight in a macro (#222)', () => {
     await expect(marked(page)).toHaveCount(0);
   });
 
+  test('Enter and Leave by the keyboard end the wire in hand', async ({ page }) => {
+    await openGraph(page, WITH_MACRO as unknown as typeof GRAPH);
+    const picked = await centre(socket(page, 'Time', 'output', 'seconds'));
+    await page.mouse.click(picked.x, picked.y);
+    await expect(pseudo(page)).toHaveCount(1);
+    // The Menu key with the focus in the node: no pointer event, where a right-click's release would drop the wire.
+    await titled(page, 'Folded').locator('.title button').focus();
+    await page.keyboard.press('ContextMenu');
+    await expect(menu(page).locator('.item.active')).toHaveText(/Enter macro/);
+    await expect(pseudo(page)).toHaveCount(1);
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#macro-path')).toBeVisible();
+    await expect(nodes(page)).toHaveCount(2);
+    await nothingInHand(page, [], 'after Enter');
+
+    const inner = await centre(socket(page, 'Negate', 'output', 'value'));
+    await page.mouse.click(inner.x, inner.y);
+    await expect(pseudo(page)).toHaveCount(1);
+    await page.locator('#btn-leave-macro').focus();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#macro-path')).toBeHidden();
+    await expect(nodes(page)).toHaveCount(WITH_MACRO.nodes.length);
+    await nothingInHand(page, [], 'after Leave');
+  });
+
   test('inside the macro a pick highlights the inner sockets the same way', async ({ page }) => {
     await openGraph(page, WITH_MACRO as unknown as typeof GRAPH);
     await titled(page, 'Folded').locator('.title').click({ button: 'right' });
@@ -787,7 +871,8 @@ test.describe('the look of a socket while a wire is picked (#222)', () => {
     expect(from.boxShadow).toBe(NO_RING);
   });
 
-  test('with reduced motion nothing animates, and the ring and the fade are still there', async ({ page }) => {
+  // No rule sets a transition today: the check guards against one being added.
+  test('with reduced motion nothing animates, and the ring and the fade are still there (pin)', async ({ page }) => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await picked(page);
     const ring = `${await textColour(page)} 0px 0px 0px 3px`;

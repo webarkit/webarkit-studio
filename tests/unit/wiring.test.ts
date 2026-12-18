@@ -57,6 +57,8 @@ describe('wireKey', () => {
 
   it('does not confuse ids and keys that join to the same text', () => {
     expect(wireKey(out('a', 'bc', 'number'))).not.toBe(wireKey(out('ab', 'c', 'number')));
+    // Ids and port names are free strings: no separator is safe in them.
+    expect(wireKey(inp('a', 'b\u0000input\u0000k', 'number'))).not.toBe(wireKey(inp('a\u0000input\u0000b', 'k', 'number')));
   });
 });
 
