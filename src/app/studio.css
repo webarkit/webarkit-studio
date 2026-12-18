@@ -145,6 +145,16 @@ button:disabled { opacity: 0.4; cursor: default; }
   .studio-node .socket { position: relative; }
   .studio-node .socket::before { content: ''; position: absolute; left: 50%; top: 50%; width: 36px; height: 24px; transform: translate(-50%, -50%); }
 }
+/*
+ * While a wire is picked (#222): the sockets it can reach, the others, and its own. The larger dot's margin gives back
+ * the 4 px it grows by, so its centre, the label and the wires' ends stay put. No `transform`: `:hover` uses it.
+ */
+.studio-node .socket[data-wire='target'] { width: 20px; height: 20px; margin: -2px; box-shadow: 0 0 0 3px var(--text); }
+.studio-node .socket[data-wire='away'] { opacity: 0.35; }
+.studio-node .socket[data-wire='from'] { background: var(--text); border-color: var(--socket-color); }
+@media (prefers-reduced-motion: reduce) {
+  .studio-node .socket[data-wire] { transition: none; }
+}
 .studio-node .params { margin: 4px 10px; padding: 6px 0; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
 .studio-node .param { display: grid; grid-template-columns: 80px 1fr; align-items: center; gap: 6px; margin: 3px 0; color: var(--muted); }
 .studio-node .param input[type='text'], .studio-node .param input[type='number'], .studio-node .param select {

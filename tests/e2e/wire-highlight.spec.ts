@@ -162,3 +162,219 @@ test.describe('a wire from a node to itself (#222)', () => {
     await expect(nodes(page)).toHaveCount(before);
   });
 });
+
+/** TWO_WIRED, and a Scale Vector3 with nothing wired: an input a number cannot reach, next to one it can. */
+const HIGHLIGHT = { ...TWO_WIRED, nodes: [...TWO_WIRED.nodes, { id: 's1', type: 'math.scaleVector3', params: {}, position: { x: 720, y: 0 } }] };
+const marked = (page: Page) => page.locator('[data-wire]');
+
+/** Every socket's state, by "node.side.port"; null for a socket that has none. */
+const states = (page: Page) =>
+  page.locator('.socket').evaluateAll((els) =>
+    Object.fromEntries(
+      (els as HTMLElement[]).map((el) => [
+        `${el.closest<HTMLElement>('.studio-node')!.dataset.nodeId}.${el.dataset.side}.${el.dataset.key}`,
+        el.dataset.wire ?? null,
+      ]),
+    ),
+  );
+
+/** Presses on a socket and moves off it, the button still down, until the highlight shows. */
+async function pick(page: Page, at: { x: number; y: number }) {
+  await page.mouse.move(at.x, at.y);
+  await page.mouse.down();
+  await page.mouse.move(at.x + 30, at.y + 45, { steps: 3 });
+  await expect(pseudo(page)).toHaveCount(1);
+  await expect(marked(page)).not.toHaveCount(0);
+}
+
+/** The middle of a node's title: on the node, on no socket, so a drop there opens no menu. */
+async function titleOf(page: Page, title: string) {
+  return centre(titled(page, title).locator('.title span'));
+}
+
+/** What Time's `seconds` reaches in HIGHLIGHT. */
+const FROM_TIME = {
+  't.output.seconds': 'from',
+  't.output.delta': 'away',
+  'n1.input.x': 'target',
+  'n1.output.value': 'away',
+  'a1.input.x': 'target',
+  'a1.output.value': 'away',
+  'r1.input.x': 'target',
+  'r1.output.value': 'away',
+  's1.input.vector': 'away',
+  's1.input.factor': 'target',
+  's1.output.vector': 'away',
+};
+
+test.describe('compatible sockets stand out while a wire is picked (#222)', () => {
+  test('from a number output: the inputs it can reach, the others, and its own socket', async ({ page }) => {
+    await openGraph(page, HIGHLIGHT);
+    await expect(marked(page)).toHaveCount(0);
+    await pick(page, await centre(socket(page, 'Time', 'output', 'seconds')));
+    expect(await states(page)).toEqual(FROM_TIME);
+  });
+
+  test("a wired input is a target, and its title says that the drop replaces its wire; a free one's does not", async ({ page }) => {
+    await openGraph(page, HIGHLIGHT);
+    const wired = socket(page, 'Round', 'input', 'x');
+    await expect(wired).toHaveAttribute('title', 'Number');
+    await pick(page, await centre(socket(page, 'Time', 'output', 'seconds')));
+    await expect(wired).toHaveAttribute('data-wire', 'target');
+    await expect(wired).toHaveAttribute('title', 'Number — the drop replaces its wire');
+    await expect(socket(page, 'Absolute', 'input', 'x')).toHaveAttribute('title', 'Number');
+    const title = await titleOf(page, 'Time');
+    await page.mouse.move(title.x, title.y);
+    await page.mouse.up();
+    await expect(wired).toHaveAttribute('title', 'Number');
+  });
+
+  test('a drop on an input makes the wire and ends the highlight', async ({ page }) => {
+    await openGraph(page, HIGHLIGHT);
+    await pick(page, await centre(socket(page, 'Time', 'output', 'seconds')));
+    const to = await centre(socket(page, 'Absolute', 'input', 'x'));
+    await page.mouse.move(to.x, to.y, { steps: 5 });
+    await page.mouse.up();
+    await expect.poll(() => wires(page)).toContain('t.seconds->a1.x');
+    await expect(marked(page)).toHaveCount(0);
+  });
+
+  test('a drop on the empty canvas opens the menu and ends the highlight', async ({ page }) => {
+    await openGraph(page, HIGHLIGHT);
+    await pick(page, await centre(socket(page, 'Time', 'output', 'seconds')));
+    const editor = (await page.locator('#editor').boundingBox())!;
+    await page.mouse.move(editor.x + 12, editor.y + editor.height - 12, { steps: 5 });
+    await page.mouse.up();
+    await expect(page.locator('.context-menu')).toBeVisible(); // the point was on the empty canvas
+    await expect(marked(page)).toHaveCount(0);
+  });
+
+  test('undo and redo, by keys or by the toolbar, end the highlight and leave the wire in hand', async ({ page }) => {
+    await openGraph(page, HIGHLIGHT);
+    const from = await centre(socket(page, 'Time', 'output', 'seconds'));
+    await drag(page, from, await centre(socket(page, 'Absolute', 'input', 'x')));
+    await expect.poll(() => wires(page)).toContain('t.seconds->a1.x');
+    // Enter on the focused button: a click of the mouse would drop the wire.
+    const button = (id: string) => async () => {
+      await page.locator(id).focus();
+      await page.keyboard.press('Enter');
+    };
+    const steps: Array<[string, () => Promise<void>, boolean]> = [
+      ['Ctrl+Z', () => page.keyboard.press('Control+z'), false],
+      ['Ctrl+Shift+Z', () => page.keyboard.press('Control+Shift+z'), true],
+      ['the Undo button', button('#btn-undo'), false],
+      ['the Redo button', button('#btn-redo'), true],
+    ];
+    for (const [how, step, wired] of steps) {
+      await pick(page, from);
+      await step();
+      await expect(marked(page), how).toHaveCount(0);
+      await expect.poll(async () => (await wires(page)).includes('t.seconds->a1.x'), how).toBe(wired);
+      await expect(marked(page), `${how}, done`).toHaveCount(0);
+      await expect(pseudo(page), how).toHaveCount(1);
+      const title = await titleOf(page, 'Time');
+      await page.mouse.move(title.x, title.y);
+      await page.mouse.up();
+      await expect(pseudo(page), how).toHaveCount(0);
+    }
+  });
+
+  test('a wire detached from an input: highlighted from its output, and its own input is a target that replaces nothing', async ({ page }) => {
+    await openGraph(page, HIGHLIGHT);
+    await pick(page, await centre(socket(page, 'Negate', 'input', 'x')));
+    await expect.poll(() => wires(page)).toEqual(['a1.value->r1.x']);
+    expect(await states(page)).toEqual(FROM_TIME);
+    await expect(socket(page, 'Negate', 'input', 'x')).toHaveAttribute('title', 'Number');
+    await expect(socket(page, 'Round', 'input', 'x')).toHaveAttribute('title', 'Number — the drop replaces its wire');
+  });
+
+  test("the larger dot moves nothing: its centre, the label, the node and the wires' ends", async ({ page }) => {
+    await openGraph(page, HIGHLIGHT);
+    const measure = () =>
+      page.evaluate(() => {
+        const inputs = [...document.querySelectorAll<HTMLElement>('.port.input')].map((port) => {
+          const dot = port.querySelector<HTMLElement>('.socket')!;
+          const label = port.querySelector<HTMLElement>('.port-label')!;
+          return { x: dot.offsetLeft + dot.offsetWidth / 2, y: dot.offsetTop + dot.offsetHeight / 2, label: label.offsetLeft, labelTop: label.offsetTop };
+        });
+        const sizes = [...document.querySelectorAll<HTMLElement>('.studio-node')].map((n) => [n.offsetWidth, n.offsetHeight]);
+        const paths = [...document.querySelectorAll('svg.connection path:not(.pseudo)')].map((p) => p.getAttribute('d'));
+        return { inputs, sizes, paths };
+      });
+    const target = socket(page, 'Absolute', 'input', 'x');
+    const before = await measure();
+    const at = await centre(target);
+    await expect(target).toHaveCSS('width', '16px');
+    await pick(page, await centre(socket(page, 'Time', 'output', 'seconds')));
+    await expect(target).toHaveCSS('width', '20px');
+    expect(await measure()).toEqual(before);
+    const during = await centre(target);
+    expect(Math.hypot(during.x - at.x, during.y - at.y)).toBeLessThan(0.1);
+    // The hover's scale still applies to the larger dot.
+    await page.mouse.move(at.x, at.y, { steps: 5 });
+    await expect(target).toHaveCSS('transform', 'matrix(1.25, 0, 0, 1.25, 0, 0)');
+  });
+
+  test('a param edited and every node redrawn while a wire is picked keep the highlight (pin)', async ({ page }) => {
+    await openGraph(page, HIGHLIGHT);
+    const speed = titled(page, 'Time').locator('.param input[type=number]');
+    await speed.focus(); // a press on a socket leaves the focus there
+    await pick(page, await centre(socket(page, 'Time', 'output', 'seconds')));
+    await page.keyboard.press('ArrowUp');
+    await expect.poll(async () => (await saved(page)).nodes.find((n) => n.id === 't')).toMatchObject({ params: { speed: 1.1 } });
+    expect(await states(page)).toEqual(FROM_TIME);
+    await speed.blur();
+    await page.keyboard.press('Control+a');
+    await expect(page.locator('.studio-node.selected')).toHaveCount(HIGHLIGHT.nodes.length);
+    expect(await states(page)).toEqual(FROM_TIME);
+  });
+
+  test("the picked socket's node deleted ends the highlight", async ({ page }) => {
+    await openGraph(page, HIGHLIGHT);
+    const title = await titleOf(page, 'Time');
+    await page.mouse.click(title.x, title.y);
+    await expect(page.locator('.studio-node.selected')).toHaveCount(1);
+    await pick(page, await centre(socket(page, 'Time', 'output', 'seconds')));
+    await page.keyboard.press('Delete');
+    await expect(titled(page, 'Time')).toHaveCount(0);
+    await expect(marked(page)).toHaveCount(0);
+  });
+
+  test('a node deleted while a wire is picked comes back from an undo without its highlight', async ({ page }) => {
+    await openGraph(page, HIGHLIGHT);
+    const title = await titleOf(page, 'Scale Vector3');
+    await page.mouse.click(title.x, title.y);
+    await expect(page.locator('.studio-node.selected')).toHaveCount(1);
+    await pick(page, await centre(socket(page, 'Time', 'output', 'seconds')));
+    await page.keyboard.press('Delete');
+    await expect(titled(page, 'Scale Vector3')).toHaveCount(0);
+    await expect(marked(page)).not.toHaveCount(0); // the others keep theirs
+    await page.keyboard.press('Control+z');
+    await expect(titled(page, 'Scale Vector3')).toHaveCount(1);
+    await expect(marked(page)).toHaveCount(0);
+  });
+});
+
+test.describe('the touch area of a socket while a wire is picked (#222)', () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 1280, height: 720 } });
+
+  test('stays 36 × 24 px around the larger dot (pin)', async ({ page }) => {
+    await openGraph(page, HIGHLIGHT);
+    expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
+    const target = socket(page, 'Absolute', 'input', 'x');
+    /** Whether a point this many graph px from the dot's centre hits the socket. */
+    const hits = () =>
+      target.evaluate((el: HTMLElement) => {
+        const r = el.getBoundingClientRect();
+        const k = r.width / el.offsetWidth;
+        const hit = (dx: number, dy: number) => document.elementFromPoint(r.left + r.width / 2 + dx * k, r.top + r.height / 2 + dy * k) === el;
+        // 11 on the right, past the larger dot (10): an optional port's label, drawn over the area, starts at 14.
+        return { left: hit(-16, 0), right: hit(11, 0), top: hit(0, -11), bottom: hit(0, 11), outside: hit(-20, 0) };
+      });
+    const around = { left: true, right: true, top: true, bottom: true, outside: false };
+    expect(await hits()).toEqual(around);
+    await pick(page, await centre(socket(page, 'Time', 'output', 'seconds')));
+    await expect(target).toHaveCSS('width', '20px');
+    expect(await hits()).toEqual(around);
+  });
+});
