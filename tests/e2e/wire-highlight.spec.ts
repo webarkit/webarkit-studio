@@ -1,6 +1,7 @@
 // Compatible sockets while wiring (#222).
 import { expect, test, type Page } from '@playwright/test';
 import { openStudio } from './helpers';
+import { touchDown, touchMoveTo, touchTap, touchUp } from './touch';
 
 type Doc = { nodes: Array<{ id: string; type: string }>; edges: Array<{ id: string; from: { node: string; port: string }; to: { node: string; port: string } }> };
 
@@ -522,5 +523,88 @@ test.describe('the touch area of a socket while a wire is picked (#222)', () => 
     await pick(page, await centre(socket(page, 'Time', 'output', 'seconds')));
     await expect(target).toHaveCSS('width', '20px');
     expect(await hits()).toEqual(around);
+  });
+});
+
+test.describe('the highlight with a finger (#222)', () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 1280, height: 720 } });
+
+  /** The pointer events the page gets, to tell a finger from a mouse before checking what it did. */
+  async function recordPointers(page: Page) {
+    await page.evaluate(() => {
+      const log: string[] = [];
+      (window as unknown as { __pointers: string[] }).__pointers = log;
+      window.addEventListener('pointerdown', (e) => log.push((e as PointerEvent).pointerType), true);
+    });
+  }
+
+  /** A finger, and only a finger: a coarse pointer, and every pointerdown the page got is a touch. */
+  async function onlyTouch(page: Page) {
+    expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
+    const seen = await page.evaluate(() => (window as unknown as { __pointers: string[] }).__pointers);
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.every((type) => type === 'touch'), `pointerdown types: ${seen.join(', ')}`).toBe(true);
+    expect(seen).not.toContain('mouse');
+  }
+
+  async function start(page: Page) {
+    await openGraph(page, HIGHLIGHT);
+    expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
+    await recordPointers(page);
+  }
+
+  /** A tap on the output: the wire follows, and the highlight shows, with no button down. */
+  async function tapSeconds(page: Page) {
+    await touchTap(page, await centre(socket(page, 'Time', 'output', 'seconds')));
+    await expect(pseudo(page)).toHaveCount(1);
+    await expect(marked(page)).not.toHaveCount(0);
+  }
+
+  test('a tap on an output highlights the inputs it reaches; a tap on a wired input replaces its wire', async ({ page }) => {
+    await start(page);
+    await tapSeconds(page);
+    expect(await states(page)).toEqual(FROM_TIME);
+    await touchTap(page, await centre(socket(page, 'Round', 'input', 'x')));
+    await expect.poll(() => wires(page)).toEqual(['t.seconds->n1.x', 't.seconds->r1.x']);
+    await expect(pseudo(page)).toHaveCount(0);
+    await expect(marked(page)).toHaveCount(0);
+    await onlyTouch(page);
+  });
+
+  test('a tap on an output, then on a free input, makes the wire and ends the highlight', async ({ page }) => {
+    await start(page);
+    await tapSeconds(page);
+    await touchTap(page, await centre(socket(page, 'Absolute', 'input', 'x')));
+    await expect.poll(() => wires(page)).toContain('t.seconds->a1.x');
+    await expect(pseudo(page)).toHaveCount(0);
+    await expect(marked(page)).toHaveCount(0);
+    await onlyTouch(page);
+  });
+
+  test('a finger drag: the highlight is on while the finger is down, and ends when it lifts', async ({ page }) => {
+    await start(page);
+    const from = await centre(socket(page, 'Time', 'output', 'seconds'));
+    const to = await centre(socket(page, 'Absolute', 'input', 'x'));
+    const finger = await touchDown(page, from);
+    await touchMoveTo(finger, { x: from.x + 30, y: from.y + 45 }, 3);
+    await expect(pseudo(page)).toHaveCount(1);
+    await expect.poll(() => states(page)).toEqual(FROM_TIME);
+    await touchMoveTo(finger, to, 8);
+    expect(await states(page)).toEqual(FROM_TIME);
+    await touchUp(finger);
+    await expect.poll(() => wires(page)).toContain('t.seconds->a1.x');
+    await expect(pseudo(page)).toHaveCount(0);
+    await expect(marked(page)).toHaveCount(0);
+    await onlyTouch(page);
+  });
+
+  test('a tap on an output, then on the empty canvas, ends the highlight', async ({ page }) => {
+    await start(page);
+    await tapSeconds(page);
+    await touchTap(page, await emptyPoint(page));
+    await expect(marked(page)).toHaveCount(0);
+    await expect(pseudo(page)).toHaveCount(0);
+    expect(await wires(page)).toEqual(['a1.value->r1.x', 't.seconds->n1.x']);
+    await onlyTouch(page);
   });
 });

@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { CDPSession, Page } from '@playwright/test';
 
 // Touch through CDP (#193; tests/e2e/AGENTS.md, "Touch and pen"): Playwright's touchscreen only taps.
 
@@ -21,6 +21,38 @@ export async function touchDrag(page: Page, from: Point, to: Point, steps = 10) 
   // pointercancel and no scroll, and waiting 1.5 s before the tap does not help. Resting 150 ms first, it clicks.
   await page.waitForTimeout(150);
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: to.x, y: to.y }] });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await cdp.detach();
+}
+
+/** Where each finger is, by its session: `touchMoveTo` moves it from there and `touchUp` lifts it there. */
+const fingers = new WeakMap<CDPSession, Point>();
+
+/**
+ * The three steps of `touchDrag`, apart, for a test that looks while the finger is down: `touchDown` puts the finger
+ * on `at` and returns its CDP session, `touchMoveTo` moves it to `at` in `steps` moves, `touchUp` lifts it and detaches.
+ */
+export async function touchDown(page: Page, at: Point) {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: at.x, y: at.y }] });
+  fingers.set(cdp, at);
+  return cdp;
+}
+
+export async function touchMoveTo(cdp: CDPSession, at: Point, steps = 10) {
+  const from = fingers.get(cdp)!;
+  for (let i = 1; i <= steps; i++) {
+    const t = i / steps;
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: from.x + (at.x - from.x) * t, y: from.y + (at.y - from.y) * t }] });
+  }
+  fingers.set(cdp, at);
+}
+
+/** The finger rests 150 ms before it lifts, for the reason given in `touchDrag`. */
+export async function touchUp(cdp: CDPSession) {
+  const at = fingers.get(cdp)!;
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: at.x, y: at.y }] });
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   await cdp.detach();
 }
