@@ -145,7 +145,6 @@ test.describe('a wire from a node to itself (#222)', () => {
       await wire(page, await centre(socket(page, 'Absolute', 'output', 'value')), await centre(socket(page, 'Absolute', 'input', 'x')));
       // A wire may still follow the pointer: cancel it, then the graph must be the one it was.
       await page.keyboard.press('Escape');
-      if (await pseudo(page).count()) await page.mouse.click(700, 600);
       await expect(pseudo(page)).toHaveCount(0);
       expect(await wires(page)).toEqual(['t.seconds->n1.x']);
       expect(await saved(page)).toEqual(before);
@@ -352,6 +351,153 @@ test.describe('compatible sockets stand out while a wire is picked (#222)', () =
     await page.keyboard.press('Control+z');
     await expect(titled(page, 'Scale Vector3')).toHaveCount(1);
     await expect(marked(page)).toHaveCount(0);
+  });
+});
+
+const menu = (page: Page) => page.locator('.context-menu');
+const selected = (page: Page) => page.locator('.studio-node.selected');
+
+/** A point on the empty canvas: in the editor's bottom left corner, under every node. */
+async function emptyPoint(page: Page) {
+  const editor = (await page.locator('#editor').boundingBox())!;
+  return { x: editor.x + 12, y: editor.y + editor.height - 12 };
+}
+
+/**
+ * Every node selected, after a click on the empty canvas: the last release a drop menu could open at is there, so a
+ * cancelled wire that opened one would show it.
+ */
+async function selectAll(page: Page) {
+  const empty = await emptyPoint(page);
+  await page.mouse.click(empty.x, empty.y);
+  await page.keyboard.press('Control+a');
+  await expect(selected(page)).toHaveCount(HIGHLIGHT.nodes.length);
+}
+
+/** No wire in hand, no highlight, no menu, and the graph's wires are these. */
+async function nothingInHand(page: Page, expected: string[], when: string) {
+  await expect(pseudo(page), when).toHaveCount(0);
+  await expect(marked(page), when).toHaveCount(0);
+  await expect(menu(page), when).toHaveCount(0);
+  expect(await wires(page), when).toEqual(expected);
+}
+
+test.describe('Escape cancels the wire in hand (#222)', () => {
+  const BEFORE = ['a1.value->r1.x', 't.seconds->n1.x'];
+  const seconds = (page: Page) => centre(socket(page, 'Time', 'output', 'seconds'));
+  const absolute = (page: Page) => centre(socket(page, 'Absolute', 'input', 'x'));
+
+  for (const [where, releaseAt] of [['a compatible input', absolute], ['the empty canvas', emptyPoint]] as const) {
+    test(`during a drag: no wire, no menu, the selection kept; the release on ${where} does nothing, and the next wire works`, async ({ page }) => {
+      await openGraph(page, HIGHLIGHT);
+      await selectAll(page);
+      const before = await saved(page);
+      await pick(page, await seconds(page));
+      await page.keyboard.press('Escape');
+      await nothingInHand(page, BEFORE, 'after Escape');
+      await expect(selected(page)).toHaveCount(HIGHLIGHT.nodes.length);
+      const at = await releaseAt(page);
+      await page.mouse.move(at.x, at.y, { steps: 5 });
+      await nothingInHand(page, BEFORE, 'moved, the button still down');
+      await page.mouse.up();
+      // The pointer moves on: a wire picked by the release would follow it.
+      await page.mouse.move(at.x + 30, at.y - 30, { steps: 3 });
+      await nothingInHand(page, BEFORE, 'after the release');
+      await expect(selected(page)).toHaveCount(HIGHLIGHT.nodes.length);
+      expect(await saved(page)).toEqual(before);
+      // A fresh wire: dropped on the canvas it opens its menu, dropped on an input it is made.
+      await drag(page, await seconds(page), await emptyPoint(page));
+      await expect(menu(page)).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(menu(page)).toHaveCount(0);
+      await drag(page, await seconds(page), await absolute(page));
+      await expect.poll(() => wires(page)).toEqual(['a1.value->r1.x', 't.seconds->a1.x', 't.seconds->n1.x']);
+    });
+  }
+
+  test('between two clicks: no button is down, and the second click makes no wire', async ({ page }) => {
+    await openGraph(page, HIGHLIGHT);
+    await selectAll(page);
+    const from = await seconds(page);
+    await page.mouse.click(from.x, from.y);
+    await page.mouse.move(from.x + 30, from.y + 45, { steps: 3 });
+    await expect(pseudo(page)).toHaveCount(1);
+    // Held down, the key repeats: the first press is for the wire, and the others must not unselect.
+    await page.keyboard.down('Escape');
+    await page.keyboard.down('Escape');
+    await page.keyboard.up('Escape');
+    await nothingInHand(page, BEFORE, 'after Escape');
+    await expect(selected(page)).toHaveCount(HIGHLIGHT.nodes.length);
+    const empty = await emptyPoint(page);
+    await page.mouse.click(empty.x, empty.y);
+    await nothingInHand(page, BEFORE, 'after a click on the canvas');
+    await clickClick(page, from, await absolute(page));
+    await expect.poll(() => wires(page)).toEqual(['a1.value->r1.x', 't.seconds->a1.x', 't.seconds->n1.x']);
+  });
+
+  test('with the focus in a field, of a node or outside the editor', async ({ page }) => {
+    await openGraph(page, HIGHLIGHT);
+    for (const field of [page.locator('#graph-name'), titled(page, 'Time').locator('.param input[type=number]')]) {
+      await field.focus();
+      await pick(page, await seconds(page));
+      await expect(field).toBeFocused(); // the press on the socket left it there
+      await page.keyboard.press('Escape');
+      await nothingInHand(page, BEFORE, 'after Escape');
+      await page.mouse.up();
+      await nothingInHand(page, BEFORE, 'after the release');
+    }
+  });
+
+  test('after an undo, which ended the highlight but not the wire', async ({ page }) => {
+    await openGraph(page, HIGHLIGHT);
+    await drag(page, await seconds(page), await absolute(page));
+    await expect.poll(() => wires(page)).toContain('t.seconds->a1.x');
+    await selectAll(page);
+    await pick(page, await seconds(page));
+    await page.keyboard.press('Control+z');
+    await expect.poll(() => wires(page)).toEqual(BEFORE);
+    await expect(marked(page)).toHaveCount(0);
+    await expect(pseudo(page)).toHaveCount(1);
+    await page.keyboard.press('Escape');
+    await nothingInHand(page, BEFORE, 'after Escape');
+    await expect(selected(page)).toHaveCount(HIGHLIGHT.nodes.length);
+    await page.mouse.up();
+    await nothingInHand(page, BEFORE, 'after the release');
+  });
+
+  test('a wire detached from an input is deleted, and one undo brings it back', async ({ page }) => {
+    await openGraph(page, HIGHLIGHT);
+    await selectAll(page);
+    await pick(page, await centre(socket(page, 'Negate', 'input', 'x')));
+    await expect.poll(() => wires(page)).toEqual(['a1.value->r1.x']);
+    await page.keyboard.press('Escape');
+    await nothingInHand(page, ['a1.value->r1.x'], 'after Escape');
+    await page.mouse.up();
+    await nothingInHand(page, ['a1.value->r1.x'], 'after the release');
+    await page.keyboard.press('Control+z');
+    await expect.poll(() => wires(page)).toEqual(BEFORE);
+  });
+
+  test('with no wire in hand it unselects, also after a wire was made (pin)', async ({ page }) => {
+    await openGraph(page, HIGHLIGHT);
+    await selectAll(page);
+    await page.keyboard.press('Escape');
+    await expect(selected(page)).toHaveCount(0);
+    await drag(page, await seconds(page), await absolute(page));
+    await expect.poll(() => wires(page)).toContain('t.seconds->a1.x');
+    await selectAll(page);
+    await page.keyboard.press('Escape');
+    await expect(selected(page)).toHaveCount(0);
+  });
+
+  test("with a dropped wire's menu open it closes the menu only: the selection stays (pin)", async ({ page }) => {
+    await openGraph(page, HIGHLIGHT);
+    await selectAll(page);
+    await drag(page, await seconds(page), await emptyPoint(page));
+    await expect(menu(page)).toBeVisible();
+    await page.keyboard.press('Escape');
+    await nothingInHand(page, BEFORE, 'after Escape');
+    await expect(selected(page)).toHaveCount(HIGHLIGHT.nodes.length);
   });
 });
 

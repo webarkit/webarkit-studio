@@ -674,6 +674,7 @@ export async function createStudioEditor(container: HTMLElement, events: StudioE
   const selectable = AreaExtensions.selectableNodes(area, selector, { accumulating });
   const selectedIds = () => editor.getNodes().filter((n) => n.selected).map((n) => n.id);
 
+  const menuOrDialogOpen = () => document.querySelector('.context-menu, dialog[open]') !== null;
   /**
    * Whether the editor has the keyboard for Delete, Backspace, Ctrl/Cmd+A, Escape and cut: not while a context menu or a
    * dialog is open (an Escape there closes only it), and only on the editor's own elements, never a form control. The
@@ -681,7 +682,7 @@ export async function createStudioEditor(container: HTMLElement, events: StudioE
    * pressed after a click in it targets the body, and Ctrl+A there is the browser's select-all.
    */
   function editorHasKeys() {
-    if (document.querySelector('.context-menu, dialog[open]')) return false;
+    if (menuOrDialogOpen()) return false;
     // The focused element: a key event's target, and what a clipboard event concerns. Chrome targets `cut` at the node
     // holding the selection's caret (a hint paragraph outside the editor, with the body focused), not at the focus.
     const target = document.activeElement ?? document.body;
@@ -707,7 +708,16 @@ export async function createStudioEditor(container: HTMLElement, events: StudioE
       return true;
     }
     if (!mod && !e.shiftKey && e.key === 'Escape') {
+      // A wire in hand first, whatever has the focus: a press on a socket leaves it where it was, even in a field (#222).
+      if (wireInHand && !menuOrDialogOpen()) {
+        e.preventDefault();
+        cancelling = true;
+        connection.drop();
+        return true;
+      }
       if (!editorHasKeys()) return false;
+      // Held down, the key repeats: the press that cancelled a wire must not go on to unselect.
+      if (e.repeat) return true;
       void serial(async () => {
         await selector.unselectAll();
         followSelection();
@@ -833,17 +843,30 @@ export async function createStudioEditor(container: HTMLElement, events: StudioE
     return editor.getConnections().find((c) => c.target === nodeId && c.targetInput === input?.dataset.key)?.id;
   }
 
+  /** Whether a wire follows the pointer (#222): from the pick to the drop. `picking` ends sooner, at an undo. */
+  let wireInHand = false;
+  /**
+   * Set by Escape just before it drops the wire, and cleared by that drop's `connectiondrop`, which comes after
+   * `connection.drop()` has returned: a cancelled wire opens no menu. Only set with a wire in hand, or it would stay
+   * for the next drop.
+   */
+  let cancelling = false;
+
   // The plugin emits connectionpick and connectiondrop on its own scope: a pipe on it sees them (the area does not).
   connection.addPipe((context) => {
     if (context.type === 'connectionpick') {
+      wireInHand = true;
       const target = pressTarget;
       detached = !(target instanceof Node && context.data.socket.element.contains(target));
       picking = { from: context.data.socket, dragged: detached ? wireInto(target) : undefined };
       highlightWire();
     } else if (context.type === 'connectiondrop') {
+      wireInHand = false;
+      const cancelled = cancelling;
+      cancelling = false;
       clearHighlight();
       const { initial, socket, created } = context.data;
-      if (!socket && !created && !detached) void openDropMenu(initial);
+      if (!socket && !created && !detached && !cancelled) void openDropMenu(initial);
     }
     return context;
   });
