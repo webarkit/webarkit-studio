@@ -3,16 +3,12 @@ import { NODE_CATALOG, type NodeDefinition } from '../nodes/catalog';
 import type { ParamValue } from '../core/graph';
 import { effectiveDefinition } from '../core/script';
 import { DEFINITION_PARAM, MACRO_TYPE, type MacroDefinitions } from '../core/macros';
-import { socketsCompatible, type SocketType } from '../core/sockets';
+import type { SocketType } from '../core/sockets';
 
-/** One Rete socket instance per socket type; compatibility = same type. */
+/** One Rete socket instance per socket type; which ones a wire can join is `canWire` (wiring.ts). */
 export class TypedSocket extends ClassicPreset.Socket {
   constructor(public readonly type: SocketType) {
     super(type);
-  }
-  /** `this` is the output socket, `other` the input socket. */
-  isCompatibleWith(other: TypedSocket) {
-    return socketsCompatible(this.type, other.type);
   }
 }
 

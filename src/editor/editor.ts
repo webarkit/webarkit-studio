@@ -23,6 +23,8 @@ import { LitRenderPlugin, type RenderSignal } from './lit-render-plugin';
 import { addable, searchNodes } from './node-search';
 import { compatibleEntries, type CompatibleEntry } from './compatible-nodes';
 import { focusesList, searchMenuItems } from './drop-menu';
+import { socketsCompatible } from '../core/sockets';
+import { canWire, type WireEnd } from './wiring';
 import { StudioConnection, StudioNode, type Schemes, type TypedSocket } from './studio-node';
 
 type AreaExtra = Area2D<Schemes> | RenderSignal;
@@ -399,20 +401,27 @@ export async function createStudioEditor(container: HTMLElement, events: StudioE
     },
   });
 
-  // Only same-type sockets can be joined. Checking here (not just in the editor
-  // pipe) avoids the classic flow detaching an input's existing connection
-  // when the user drops an incompatible wire on it.
-  const compatible = (outNode: string, outKey: string, inNode: string, inKey: string) => {
-    const out = editor.getNode(outNode)?.outputs[outKey]?.socket as TypedSocket | undefined;
-    const inp = editor.getNode(inNode)?.inputs[inKey]?.socket as TypedSocket | undefined;
-    return Boolean(out && inp && out.isCompatibleWith(inp));
-  };
+  /**
+   * A Rete socket as the rule's end (#222). Port names come from a graph: own keys only. Undefined for a node or a
+   * port the editor does not have (a node removed while its wire is in hand).
+   */
+  function wireEndOf(s: Pick<SocketData, 'nodeId' | 'side' | 'key'>): WireEnd | undefined {
+    const node = editor.getNode(s.nodeId);
+    if (!node) return undefined;
+    const ports = s.side === 'input' ? node.inputs : node.outputs;
+    if (!Object.hasOwn(ports, s.key)) return undefined;
+    const socket = ports[s.key]?.socket as TypedSocket | undefined;
+    return socket ? { nodeId: s.nodeId, key: s.key, side: s.side, type: socket.type } : undefined;
+  }
+  // The same rule as the highlight and the drop menu (wiring.ts). Checking here (not just in the editor pipe) avoids
+  // the classic flow detaching an input's existing connection when the user drops an incompatible wire on it.
   connection.addPreset(
     () =>
       new ClassicFlow<Schemes, any[]>({
         canMakeConnection(from, to) {
-          const [out, inp] = from.side === 'output' ? [from, to] : [to, from];
-          return out.side === 'output' && inp.side === 'input' && compatible(out.nodeId, out.key, inp.nodeId, inp.key);
+          const a = wireEndOf(from);
+          const b = wireEndOf(to);
+          return Boolean(a && b && canWire(a, b));
         },
         makeConnection(from, to) {
           const ends = getSourceTarget(from, to);
@@ -897,13 +906,20 @@ export async function createStudioEditor(container: HTMLElement, events: StudioE
   AreaExtensions.simpleNodesOrder(area);
 
   // Type-check connections: same socket type, single connection on non-multiple inputs.
+  // Of the types only: "not the same node" is the user's rule, above (a document with such a wire is refused on load, as
+  // a cycle, before it gets here).
+  const typesCompatible = (outNode: string, outKey: string, inNode: string, inKey: string) => {
+    const out = wireEndOf({ nodeId: outNode, side: 'output', key: outKey });
+    const inp = wireEndOf({ nodeId: inNode, side: 'input', key: inKey });
+    return Boolean(out && inp && socketsCompatible(out.type, inp.type));
+  };
   editor.addPipe((context) => {
     if (context.type === 'connectioncreate') {
       const { data } = context;
       const source = editor.getNode(data.source);
       const target = editor.getNode(data.target);
       const inp = target?.inputs[data.targetInput];
-      if (!source || !inp || !compatible(data.source, data.sourceOutput, data.target, data.targetInput)) return;
+      if (!source || !inp || !typesCompatible(data.source, data.sourceOutput, data.target, data.targetInput)) return;
       // The graph's integrity check, on load, paste, undo and redo; not the user's rule, which is that a drop replaces
       // the wire: there the old wire is already gone when this runs, because makeWire waits for its removal (#222).
       if (!inp.multipleConnections) {

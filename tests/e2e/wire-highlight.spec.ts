@@ -135,3 +135,30 @@ test.describe('a wire onto an input that takes one (#222)', () => {
     await expect(pseudo(page)).toHaveCount(0);
   });
 });
+
+test.describe('a wire from a node to itself (#222)', () => {
+  // Absolute's input is free: the refusal is the rule's, not the taken input's.
+  for (const [how, wire] of [['a drag', drag], ['two clicks', clickClick]] as const) {
+    test(`${how} from an output to its own free input makes no wire`, async ({ page }) => {
+      await openGraph(page);
+      const before = await saved(page);
+      await wire(page, await centre(socket(page, 'Absolute', 'output', 'value')), await centre(socket(page, 'Absolute', 'input', 'x')));
+      // A wire may still follow the pointer: cancel it, then the graph must be the one it was.
+      await page.keyboard.press('Escape');
+      if (await pseudo(page).count()) await page.mouse.click(700, 600);
+      await expect(pseudo(page)).toHaveCount(0);
+      expect(await wires(page)).toEqual(['t.seconds->n1.x']);
+      expect(await saved(page)).toEqual(before);
+    });
+  }
+
+  test('a saved graph with a wire from a node to itself is refused on import: the document check, not the editor, holds that (pin)', async ({ page }) => {
+    // A self-wire is a cycle: the loader refuses it, even for unfinished work, before the editor's pipe sees a wire.
+    await openStudio(page);
+    const before = await nodes(page).count();
+    const self = { ...GRAPH, edges: [...GRAPH.edges, { id: 'self', from: { node: 'a1', port: 'value' }, to: { node: 'a1', port: 'x' } }] };
+    await page.setInputFiles('#file-import', { name: 'graph.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(self)) });
+    await expect(page.locator('#log')).toContainText('graph contains a cycle', { timeout: 20_000 });
+    await expect(nodes(page)).toHaveCount(before);
+  });
+});
