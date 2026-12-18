@@ -5,7 +5,7 @@
 import { getUID, NodeEditor } from 'rete';
 import { AreaExtensions, AreaPlugin, Drag, type Area2D } from 'rete-area-plugin';
 import { boxFrom, nodesInBox, type NodeRect } from './box-select';
-import { ClassicFlow, ConnectionPlugin, type SocketData } from 'rete-connection-plugin';
+import { ClassicFlow, ConnectionPlugin, getSourceTarget, type SocketData } from 'rete-connection-plugin';
 import { ContextMenuPlugin } from 'rete-context-menu-plugin';
 import { HistoryPlugin, Presets as HistoryPresets, type HistoryActions } from 'rete-history-plugin';
 import { MinimapPlugin } from 'rete-minimap-plugin';
@@ -414,8 +414,43 @@ export async function createStudioEditor(container: HTMLElement, events: StudioE
           const [out, inp] = from.side === 'output' ? [from, to] : [to, from];
           return out.side === 'output' && inp.side === 'input' && compatible(out.nodeId, out.key, inp.nodeId, inp.key);
         },
+        makeConnection(from, to) {
+          const ends = getSourceTarget(from, to);
+          if (!ends) return false;
+          void makeWire(ends[0], ends[1]);
+          return true;
+        },
       }),
   );
+  type UndoRecord = ReturnType<typeof history.getHistorySnapshot>[number];
+  /** The wires a drop is replacing, by id: called once the removal has landed, with its undo record (if one was made). */
+  const replacing = new Map<string, (removal: UndoRecord | undefined) => void>();
+
+  /**
+   * Adds the wire the user dropped on a socket (#222). On an input that takes one wire, the plugin has just started to
+   * remove the wire already there, without awaiting it (rete-connection-plugin 2.0.5, `syncConnections`), and the new
+   * one would be refused while the old one is still listed: so wait for that removal, never remove it a second time.
+   * The wait is outside `serial`; nothing refuses a `connectionremove`, so it always ends.
+   */
+  async function makeWire(out: SocketData, inp: SocketData) {
+    const source = editor.getNode(out.nodeId);
+    const target = editor.getNode(inp.nodeId);
+    if (!source || !target) return;
+    const old = target.inputs[inp.key]?.multipleConnections
+      ? []
+      : editor.getConnections().filter((c) => c.target === inp.nodeId && c.targetInput === inp.key);
+    // Before the removal is recorded: it starts the undo step that the new wire ends.
+    history.separate();
+    const removals = await Promise.all(old.map((c) => new Promise<UndoRecord | undefined>((landed) => replacing.set(c.id, landed))));
+    await serial(async () => {
+      // An undo or a load may have come first: the same nodes, with their ports, or nothing.
+      if (editor.getNode(source.id) !== source || editor.getNode(target.id) !== target) return;
+      if (!Object.hasOwn(source.outputs, out.key) || !Object.hasOwn(target.inputs, inp.key)) return;
+      const wire = new StudioConnection(source, out.key, target, inp.key);
+      await oneStep(async () => void (await editor.addConnection(wire)), removals.filter((r) => r !== undefined));
+    });
+  }
+
   editor.use(area);
   area.use(connection);
   area.use(renderer);
@@ -680,15 +715,20 @@ export async function createStudioEditor(container: HTMLElement, events: StudioE
    * Runs `actions` as one undo step: separated from what comes before and
    * after, and with one timestamp, so the plugin's grouping (records less
    * than `timing` ms apart) cannot split it on a slow device. Not reentrant:
-   * callers go through `serial`.
+   * callers go through `serial`. `started`: records made just before, outside
+   * `serial`, that begin this step (the wire a drop replaces, #222). They join
+   * it only while they are the latest: if another step came between, they stay a step of their own.
    */
-  async function oneStep(actions: () => Promise<void>) {
-    history.separate();
+  async function oneStep(actions: () => Promise<void>, started: UndoRecord[] = []) {
+    const latest = history.getHistorySnapshot().at(-1);
+    const joined = latest && started.includes(latest) ? started : [];
+    if (joined.length) for (const r of joined) r.separated = false;
+    else history.separate();
     const from = history.getHistorySnapshot().length;
     try {
       await actions();
     } finally {
-      const records = history.getHistorySnapshot().slice(from);
+      const records = [...joined, ...history.getHistorySnapshot().slice(from)];
       const time = records.at(-1)?.time;
       if (time !== undefined) for (const r of records) r.time = time;
       history.separate();
@@ -864,10 +904,21 @@ export async function createStudioEditor(container: HTMLElement, events: StudioE
       const target = editor.getNode(data.target);
       const inp = target?.inputs[data.targetInput];
       if (!source || !inp || !compatible(data.source, data.sourceOutput, data.target, data.targetInput)) return;
+      // The graph's integrity check, on load, paste, undo and redo; not the user's rule, which is that a drop replaces
+      // the wire: there the old wire is already gone when this runs, because makeWire waits for its removal (#222).
       if (!inp.multipleConnections) {
         const taken = editor.getConnections().some((c) => c.target === data.target && c.targetInput === data.targetInput);
         if (taken) return;
       }
+    }
+    if (context.type === 'connectionremoved') {
+      const { id } = context.data;
+      // The history's own pipe runs before this one, so the removal's record is the latest, unless an undo was running.
+      const latest = history.getHistorySnapshot().at(-1);
+      const removed = latest?.action instanceof HistoryPresets.classic.RemoveConnectionAction
+        && (latest.action as unknown as { connection: { id: string } }).connection.id === id;
+      replacing.get(id)?.(removed ? latest : undefined);
+      replacing.delete(id);
     }
     // A view being swapped (Enter, Leave, #140) is not an edit: no autosave of half a view, no "wires changed".
     if (context.type === 'connectioncreated' || context.type === 'connectionremoved') updateDriven(context.data.target);
