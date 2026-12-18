@@ -526,26 +526,26 @@ test.describe('the touch area of a socket while a wire is picked (#222)', () => 
   });
 });
 
+/** The pointer events the page gets, to tell a finger from a mouse before checking what it did. */
+async function recordPointers(page: Page) {
+  await page.evaluate(() => {
+    const log: string[] = [];
+    (window as unknown as { __pointers: string[] }).__pointers = log;
+    window.addEventListener('pointerdown', (e) => log.push((e as PointerEvent).pointerType), true);
+  });
+}
+
+/** A finger, and only a finger: a coarse pointer, and every pointerdown the page got is a touch. */
+async function onlyTouch(page: Page) {
+  expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
+  const seen = await page.evaluate(() => (window as unknown as { __pointers: string[] }).__pointers);
+  expect(seen.length).toBeGreaterThan(0);
+  expect(seen.every((type) => type === 'touch'), `pointerdown types: ${seen.join(', ')}`).toBe(true);
+  expect(seen).not.toContain('mouse');
+}
+
 test.describe('the highlight with a finger (#222)', () => {
   test.use({ hasTouch: true, isMobile: true, viewport: { width: 1280, height: 720 } });
-
-  /** The pointer events the page gets, to tell a finger from a mouse before checking what it did. */
-  async function recordPointers(page: Page) {
-    await page.evaluate(() => {
-      const log: string[] = [];
-      (window as unknown as { __pointers: string[] }).__pointers = log;
-      window.addEventListener('pointerdown', (e) => log.push((e as PointerEvent).pointerType), true);
-    });
-  }
-
-  /** A finger, and only a finger: a coarse pointer, and every pointerdown the page got is a touch. */
-  async function onlyTouch(page: Page) {
-    expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
-    const seen = await page.evaluate(() => (window as unknown as { __pointers: string[] }).__pointers);
-    expect(seen.length).toBeGreaterThan(0);
-    expect(seen.every((type) => type === 'touch'), `pointerdown types: ${seen.join(', ')}`).toBe(true);
-    expect(seen).not.toContain('mouse');
-  }
 
   async function start(page: Page) {
     await openGraph(page, HIGHLIGHT);
@@ -606,5 +606,203 @@ test.describe('the highlight with a finger (#222)', () => {
     await expect(pseudo(page)).toHaveCount(0);
     expect(await wires(page)).toEqual(['a1.value->r1.x', 't.seconds->n1.x']);
     await onlyTouch(page);
+  });
+});
+
+/**
+ * Time, a macro (a number input `factor`, a vector input `vector` and a number output `out`, over Scale Vector3 and
+ * Negate), a Negate and an Absolute outside. Inside the macro: the same Negate and Scale Vector3.
+ */
+const WITH_MACRO = {
+  format: 'webarkit-studio/graph',
+  version: 6,
+  name: 'wire-highlight-macro',
+  nodes: [
+    { id: 't', type: 'math.time', params: {}, position: { x: 0, y: 0 } },
+    { id: 'm1', type: 'macro', params: { definition: 'def1' }, position: { x: 360, y: 0 } },
+    { id: 'o1', type: 'math.negate', params: {}, position: { x: 720, y: 0 } },
+    { id: 'a1', type: 'math.abs', params: {}, position: { x: 720, y: 300 } },
+    { id: 'v1', type: 'math.scaleVector3', params: {}, position: { x: 720, y: 600 } },
+  ],
+  edges: [],
+  macros: {
+    def1: {
+      name: 'Folded',
+      nodes: [
+        { id: 'n1', type: 'math.negate', params: {}, position: { x: 0, y: 0 } },
+        { id: 's1', type: 'math.scaleVector3', params: {}, position: { x: 400, y: 0 } },
+      ],
+      edges: [],
+      inputs: { factor: { node: 's1', port: 'factor' }, vector: { node: 's1', port: 'vector' } },
+      outputs: { out: { node: 'n1', port: 'value' } },
+      params: {},
+    },
+  },
+};
+
+/** What the sockets in view say, for the keys named: a socket that is not among them is not checked. */
+async function statesOf(page: Page, keys: string[]) {
+  const all = await states(page);
+  return Object.fromEntries(keys.map((key) => [key, all[key] ?? 'missing']));
+}
+
+test.describe('the highlight in a macro (#222)', () => {
+  test("a number output outside marks the macro's number input a target, and its other input away", async ({ page }) => {
+    await openGraph(page, WITH_MACRO as unknown as typeof GRAPH);
+    await pick(page, await centre(socket(page, 'Time', 'output', 'seconds')));
+    expect(await statesOf(page, ['t.output.seconds', 'm1.input.factor', 'm1.input.vector', 'm1.output.out', 'o1.input.x', 'a1.input.x'])).toEqual({
+      't.output.seconds': 'from',
+      'm1.input.factor': 'target',
+      'm1.input.vector': 'away',
+      'm1.output.out': 'away',
+      'o1.input.x': 'target',
+      'a1.input.x': 'target',
+    });
+  });
+
+  test("the macro node's own output marks its own inputs away, and the number inputs outside a target", async ({ page }) => {
+    await openGraph(page, WITH_MACRO as unknown as typeof GRAPH);
+    await pick(page, await centre(socket(page, 'Folded', 'output', 'out')));
+    expect(await statesOf(page, ['m1.output.out', 'm1.input.factor', 'm1.input.vector', 'o1.input.x', 'a1.input.x', 'v1.input.vector', 't.output.seconds'])).toEqual({
+      'm1.output.out': 'from',
+      'm1.input.factor': 'away',
+      'm1.input.vector': 'away',
+      'o1.input.x': 'target',
+      'a1.input.x': 'target',
+      'v1.input.vector': 'away', // outside, and not a number
+      't.output.seconds': 'away',
+    });
+  });
+
+  test("a drop on the macro's number input makes the wire", async ({ page }) => {
+    await openGraph(page, WITH_MACRO as unknown as typeof GRAPH);
+    await drag(page, await centre(socket(page, 'Time', 'output', 'seconds')), await centre(socket(page, 'Folded', 'input', 'factor')));
+    await expect.poll(() => wires(page)).toEqual(['t.seconds->m1.factor']);
+    await expect(marked(page)).toHaveCount(0);
+  });
+
+  test('inside the macro a pick highlights the inner sockets the same way', async ({ page }) => {
+    await openGraph(page, WITH_MACRO as unknown as typeof GRAPH);
+    await titled(page, 'Folded').locator('.title').click({ button: 'right' });
+    await page.locator('.context-menu .item', { hasText: 'Enter macro' }).click();
+    await expect(page.locator('#macro-path')).toBeVisible();
+    await expect(nodes(page)).toHaveCount(2);
+    await pick(page, await centre(socket(page, 'Negate', 'output', 'value')));
+    expect(await states(page)).toEqual({
+      'n1.input.x': 'away', // its own node
+      'n1.output.value': 'from',
+      's1.input.vector': 'away', // not a number
+      's1.input.factor': 'target',
+      's1.output.vector': 'away', // an output
+    });
+    await page.mouse.up();
+    await expect(marked(page)).toHaveCount(0);
+  });
+});
+
+/** Time, an Absolute and a Scale Vector3, close enough for the fit at load to draw them on a 390 px screen. */
+const NARROW = {
+  ...GRAPH,
+  name: 'wire-highlight-narrow',
+  nodes: [
+    { id: 't', type: 'math.time', params: {}, position: { x: 0, y: 0 } },
+    { id: 'a1', type: 'math.abs', params: {}, position: { x: 0, y: 160 } },
+    { id: 's1', type: 'math.scaleVector3', params: {}, position: { x: 0, y: 320 } },
+  ],
+  edges: [],
+};
+
+test.describe('the highlight at the narrow size (#222)', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  test('on the Graph tab a tap on an output highlights the inputs it reaches, and a tap on one makes the wire', async ({ page }) => {
+    await openGraph(page, NARROW);
+    await expect(page.locator('nav.tabs [role=tab][data-tab=graph]')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.locator('#editor')).toBeVisible();
+    await recordPointers(page);
+    await touchTap(page, await centre(socket(page, 'Time', 'output', 'seconds')));
+    await expect(pseudo(page)).toHaveCount(1);
+    await expect(marked(page)).not.toHaveCount(0);
+    expect(await states(page)).toEqual({
+      't.output.seconds': 'from',
+      't.output.delta': 'away',
+      'a1.input.x': 'target',
+      'a1.output.value': 'away',
+      's1.input.vector': 'away',
+      's1.input.factor': 'target',
+      's1.output.vector': 'away',
+    });
+    // The studio's own fit (at load) put every target in the editor: no scroll of ours brought it there.
+    const view = (await page.locator('#editor').boundingBox())!;
+    for (const target of [socket(page, 'Absolute', 'input', 'x'), socket(page, 'Scale Vector3', 'input', 'factor')]) {
+      const b = (await target.boundingBox())!;
+      expect(b.x >= view.x && b.y >= view.y && b.x + b.width <= view.x + view.width && b.y + b.height <= view.y + view.height, 'the target is in view').toBe(true);
+    }
+    await touchTap(page, await centre(socket(page, 'Absolute', 'input', 'x')));
+    await expect.poll(() => wires(page)).toEqual(['t.seconds->a1.x']);
+    await expect(pseudo(page)).toHaveCount(0);
+    await expect(marked(page)).toHaveCount(0);
+    await onlyTouch(page);
+  });
+});
+
+test.describe('the look of a socket while a wire is picked (#222)', () => {
+  /** The colour of `--text`, as the browser computes it. */
+  const textColour = (page: Page) =>
+    page.evaluate(() => {
+      const probe = document.createElement('span');
+      probe.style.color = 'var(--text)';
+      document.body.append(probe);
+      const colour = getComputedStyle(probe).color;
+      probe.remove();
+      return colour;
+    });
+  const look = (locator: ReturnType<typeof socket>) =>
+    locator.evaluate((el) => {
+      const s = getComputedStyle(el);
+      return { boxShadow: s.boxShadow, opacity: Number(s.opacity), transitionDuration: s.transitionDuration };
+    });
+  const NO_RING = 'none';
+
+  async function picked(page: Page) {
+    await openGraph(page, HIGHLIGHT);
+    await pick(page, await centre(socket(page, 'Time', 'output', 'seconds')));
+    // The three sockets read below, in the states they are read for: what each state looks like is the point here.
+    expect(await statesOf(page, ['a1.input.x', 'n1.output.value', 't.output.seconds'])).toEqual({
+      'a1.input.x': 'target',
+      'n1.output.value': 'away',
+      't.output.seconds': 'from',
+    });
+  }
+
+  test('a target has a 3 px ring in the text colour, an away socket fades with no ring, the picked one is whole', async ({ page }) => {
+    await picked(page);
+    const ring = `${await textColour(page)} 0px 0px 0px 3px`;
+    expect((await look(socket(page, 'Absolute', 'input', 'x'))).boxShadow).toBe(ring);
+    const away = await look(socket(page, 'Negate', 'output', 'value'));
+    expect(away.opacity).toBeLessThan(1);
+    expect(away.boxShadow).toBe(NO_RING);
+    const from = await look(socket(page, 'Time', 'output', 'seconds'));
+    expect(from.opacity).toBe(1);
+    expect(from.boxShadow).toBe(NO_RING);
+  });
+
+  test('with reduced motion nothing animates, and the ring and the fade are still there', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await picked(page);
+    const ring = `${await textColour(page)} 0px 0px 0px 3px`;
+    const target = await look(socket(page, 'Absolute', 'input', 'x'));
+    const away = await look(socket(page, 'Negate', 'output', 'value'));
+    expect(target.transitionDuration).toBe('0s');
+    expect(away.transitionDuration).toBe('0s');
+    expect(target.boxShadow).toBe(ring);
+    expect(away.opacity).toBeLessThan(1);
+  });
+
+  test('control: the same socket without its data-wire attribute has no ring', async ({ page }) => {
+    await picked(page);
+    const target = socket(page, 'Absolute', 'input', 'x');
+    await target.evaluate((el) => el.removeAttribute('data-wire'));
+    expect((await look(target)).boxShadow).toBe(NO_RING);
   });
 });
