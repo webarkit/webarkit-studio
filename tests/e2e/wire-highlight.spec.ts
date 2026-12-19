@@ -99,6 +99,36 @@ test.describe('a wire onto an input that takes one (#222)', () => {
     await expect.poll(() => wires(page)).toEqual(['a1.value->n1.x']);
   });
 
+  test('an undo pressed right after the drop undoes the replacement, whole, and not the edit before it', async ({ page }) => {
+    await openGraph(page, TWO_WIRED);
+    // The edit before: Time → Absolute.
+    await drag(page, await centre(socket(page, 'Time', 'output', 'seconds')), await centre(socket(page, 'Absolute', 'input', 'x')));
+    const before = ['a1.value->r1.x', 't.seconds->a1.x', 't.seconds->n1.x'];
+    await expect.poll(() => wires(page)).toEqual(before);
+    const from = await centre(socket(page, 'Absolute', 'output', 'value'));
+    const to = await centre(socket(page, 'Negate', 'input', 'x'));
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(to.x, to.y, { steps: 5 });
+    await expect(pseudo(page)).toHaveCount(1);
+    // The release and Ctrl+Z in one task of the page, as real events are a task apart: the key comes a few microtasks
+    // after the plugin took the drop (the wire in hand is gone), while the old wire's removal is still under way.
+    const dropped = await page.evaluate(async ({ x, y }) => {
+      const init = { bubbles: true, cancelable: true, composed: true, pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0, clientX: x, clientY: y };
+      document.elementFromPoint(x, y)!.dispatchEvent(new PointerEvent('pointerup', init));
+      const inHand = () => document.querySelector('svg.connection path.pseudo') !== null;
+      for (let i = 0; i < 1000 && inHand(); i++) await Promise.resolve();
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true }));
+      return !inHand();
+    }, to);
+    expect(dropped).toBe(true);
+    await page.mouse.up();
+    // Redo too: the wires alone are also right before anything has run.
+    await expect.poll(async () => ({ wires: await wires(page), redo: await page.locator('#btn-redo').isEnabled() })).toEqual({ wires: before, redo: true });
+    await page.keyboard.press('Control+Shift+z');
+    await expect.poll(() => wires(page)).toEqual(['a1.value->n1.x', 'a1.value->r1.x', 't.seconds->a1.x']);
+  });
+
   test('a wire detached from an input and dropped on a free one moves there', async ({ page }) => {
     await openGraph(page);
     await drag(page, await centre(socket(page, 'Negate', 'input', 'x')), await centre(socket(page, 'Absolute', 'input', 'x')));
@@ -506,6 +536,27 @@ test.describe('Escape cancels the wire in hand (#222)', () => {
       await page.mouse.up();
       await nothingInHand(page, BEFORE, 'after the release');
     }
+  });
+
+  test('in the script dialog it closes the dialog only; the next one, outside it, cancels the wire', async ({ page }) => {
+    const script = { id: 'script', type: 'script.lite', params: {}, position: { x: 720, y: 300 } };
+    await openGraph(page, { ...HIGHLIGHT, nodes: [...HIGHLIGHT.nodes, script] } as unknown as typeof GRAPH);
+    const from = await seconds(page);
+    await page.mouse.click(from.x, from.y);
+    await expect(pseudo(page)).toHaveCount(1);
+    // By the keyboard: a click on the button would drop the wire.
+    await page.locator('.script-edit').focus();
+    await page.keyboard.press('Enter');
+    const dialog = page.locator('#script-panel');
+    await expect(dialog).toBeVisible();
+    await expect(dialog.locator('textarea')).toBeFocused();
+    await expect(pseudo(page)).toHaveCount(1);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await expect(pseudo(page)).toHaveCount(1);
+    await expect(socket(page, 'Absolute', 'input', 'x')).toHaveAttribute('data-wire', 'target');
+    await page.keyboard.press('Escape');
+    await nothingInHand(page, BEFORE, 'after the second Escape');
   });
 
   test('after an undo, which ended the highlight but not the wire', async ({ page }) => {

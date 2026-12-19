@@ -2,7 +2,7 @@
  * Rete.js editor wiring. The editor is a *view* over a GraphDocument:
  * load(doc) builds the Rete graph, toDocument() serializes it back.
  */
-import { getUID, NodeEditor } from 'rete';
+import { getUID } from 'rete';
 import { AreaExtensions, AreaPlugin, Drag, type Area2D } from 'rete-area-plugin';
 import { boxFrom, nodesInBox, type NodeRect } from './box-select';
 import { ClassicFlow, ConnectionPlugin, getSourceTarget, type SocketData } from 'rete-connection-plugin';
@@ -23,6 +23,7 @@ import { LitRenderPlugin, type RenderSignal } from './lit-render-plugin';
 import { addable, searchNodes } from './node-search';
 import { compatibleEntries, type CompatibleEntry } from './compatible-nodes';
 import { focusesList, searchMenuItems } from './drop-menu';
+import { Removals, StudioNodeEditor, wireMaker } from './replace-wire';
 import { socketsCompatible } from '../core/sockets';
 import { canWire, wireKey, wireReplaces, wireStates, type WireCandidate, type WireEnd, type WireState } from './wiring';
 import { StudioConnection, StudioNode, type Schemes, type TypedSocket } from './studio-node';
@@ -153,7 +154,7 @@ export interface EditorView {
 
 export async function createStudioEditor(container: HTMLElement, events: StudioEditorEvents): Promise<StudioEditor> {
   const { onChange } = events;
-  const editor = new NodeEditor<Schemes>();
+  const editor = new StudioNodeEditor();
   const area = new AreaPlugin<Schemes, AreaExtra>(container);
   const connection = new ConnectionPlugin<Schemes, AreaExtra>();
   // Each ValueAction carries its own value type (a definition, its promoted params).
@@ -489,33 +490,15 @@ export async function createStudioEditor(container: HTMLElement, events: StudioE
       }),
   );
   type UndoRecord = ReturnType<typeof history.getHistorySnapshot>[number];
-  /** The wires a drop is replacing, by id: called once the removal has landed, with its undo record (if one was made). */
-  const replacing = new Map<string, (removal: UndoRecord | undefined) => void>();
-
-  /**
-   * Adds the wire the user dropped on a socket (#222). On an input that takes one wire, the plugin has just started to
-   * remove the wire already there, without awaiting it (rete-connection-plugin 2.0.5, `syncConnections`), and the new
-   * one would be refused while the old one is still listed: so wait for that removal, never remove it a second time.
-   * The wait is outside `serial`; nothing refuses a `connectionremove`, so it always ends.
-   */
-  async function makeWire(out: SocketData, inp: SocketData) {
-    const source = editor.getNode(out.nodeId);
-    const target = editor.getNode(inp.nodeId);
-    if (!source || !target) return;
-    const old = target.inputs[inp.key]?.multipleConnections
-      ? []
-      : editor.getConnections().filter((c) => c.target === inp.nodeId && c.targetInput === inp.key);
-    // Before the removal is recorded: it starts the undo step that the new wire ends.
-    history.separate();
-    const removals = await Promise.all(old.map((c) => new Promise<UndoRecord | undefined>((landed) => replacing.set(c.id, landed))));
-    await serial(async () => {
-      // An undo or a load may have come first: the same nodes, with their ports, or nothing.
-      if (editor.getNode(source.id) !== source || editor.getNode(target.id) !== target) return;
-      if (!Object.hasOwn(source.outputs, out.key) || !Object.hasOwn(target.inputs, inp.key)) return;
-      const wire = new StudioConnection(source, out.key, target, inp.key);
-      await oneStep(async () => void (await editor.addConnection(wire)), removals.filter((r) => r !== undefined));
-    });
-  }
+  /** The wires a drop is replacing: each settles once its removal has landed, with its undo record (if one was made). */
+  const removals = new Removals<UndoRecord>();
+  const makeWire = wireMaker<UndoRecord>({
+    editor,
+    removals,
+    serial: (step) => serial(step),
+    oneStep: (actions, started) => oneStep(actions, started),
+    separate: () => history.separate(),
+  });
 
   editor.use(area);
   area.use(connection);
@@ -727,6 +710,8 @@ export async function createStudioEditor(container: HTMLElement, events: StudioE
       return true;
     }
     if (!mod && !e.shiftKey && e.key === 'Escape') {
+      // A dialog's own key, even if it closed itself on it before the key came here (the script panel does).
+      if ((e.target as Element | null)?.closest?.('dialog')) return false;
       // A wire in hand first, whatever has the focus: a press on a socket leaves it where it was, even in a field (#222).
       if (wireFrom !== null && !menuOrDialogOpen()) {
         e.preventDefault();
@@ -1020,8 +1005,7 @@ export async function createStudioEditor(container: HTMLElement, events: StudioE
       const latest = history.getHistorySnapshot().at(-1);
       const removed = latest?.action instanceof HistoryPresets.classic.RemoveConnectionAction
         && (latest.action as unknown as { connection: { id: string } }).connection.id === id;
-      replacing.get(id)?.(removed ? latest : undefined);
-      replacing.delete(id);
+      removals.landed(id, removed ? latest : undefined);
     }
     if (context.type === 'noderemoved') {
       // An undo adds this same node object back: it must not return highlighted.
