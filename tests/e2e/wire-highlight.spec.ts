@@ -559,6 +559,36 @@ test.describe('Escape cancels the wire in hand (#222)', () => {
     await nothingInHand(page, BEFORE, 'after the second Escape');
   });
 
+  test('held down in the script dialog it closes the dialog, and its repeats leave the wire; a fresh press cancels it', async ({ page }) => {
+    const script = { id: 'script', type: 'script.lite', params: {}, position: { x: 720, y: 300 } };
+    await openGraph(page, { ...HIGHLIGHT, nodes: [...HIGHLIGHT.nodes, script] } as unknown as typeof GRAPH);
+    const from = await seconds(page);
+    await page.mouse.click(from.x, from.y);
+    await page.locator('.script-edit').focus();
+    await page.keyboard.press('Enter');
+    const dialog = page.locator('#script-panel');
+    await expect(dialog.locator('textarea')).toBeFocused();
+    await expect(pseudo(page)).toHaveCount(1);
+    await page.evaluate(() => {
+      const seen: string[] = [];
+      (window as unknown as { escapes: string[] }).escapes = seen;
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') seen.push(`${e.repeat ? 'repeat' : 'press'} ${(e.target as Element).closest('dialog') ? 'inside' : 'outside'}`);
+      }, true);
+    });
+    // A key already down repeats: Playwright sets `repeat` on these.
+    await page.keyboard.down('Escape');
+    await expect(dialog).toBeHidden();
+    await page.keyboard.down('Escape');
+    await page.keyboard.down('Escape');
+    await page.keyboard.up('Escape');
+    expect(await page.evaluate(() => (window as unknown as { escapes: string[] }).escapes)).toEqual(['press inside', 'repeat outside', 'repeat outside']);
+    await expect(pseudo(page)).toHaveCount(1);
+    await expect(socket(page, 'Absolute', 'input', 'x')).toHaveAttribute('data-wire', 'target');
+    await page.keyboard.press('Escape');
+    await nothingInHand(page, BEFORE, 'after the fresh press');
+  });
+
   test('after an undo, which ended the highlight but not the wire', async ({ page }) => {
     await openGraph(page, HIGHLIGHT);
     await drag(page, await seconds(page), await absolute(page));

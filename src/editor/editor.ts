@@ -715,7 +715,8 @@ export async function createStudioEditor(container: HTMLElement, events: StudioE
       // A wire in hand first, whatever has the focus: a press on a socket leaves it where it was, even in a field (#222).
       if (wireFrom !== null && !menuOrDialogOpen()) {
         e.preventDefault();
-        cancelWire();
+        // Only a fresh press: the repeats of one that closed a dialog come from outside it, once it is closed.
+        if (!e.repeat) cancelWire();
         return true;
       }
       if (!editorHasKeys()) return false;
