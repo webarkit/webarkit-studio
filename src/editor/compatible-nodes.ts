@@ -5,7 +5,7 @@
 import { effectiveDefinition } from '../core/script';
 import { socketsCompatible, type SocketType } from '../core/sockets';
 import type { NodeDefinition, PortSpec } from '../nodes/catalog';
-import { CATEGORY_ORDER, SUBCATEGORY_ORDER, addable } from './node-search';
+import { groupByCategory } from './node-search';
 
 export interface CompatibleEntry {
   type: string;
@@ -19,29 +19,8 @@ export interface CompatibleEntry {
   def: NodeDefinition;
 }
 
-/** The palette's order of nodes: per category, the loose ones, then the subgroups (#197), then catalog order. */
-function paletteOrder(defs: NodeDefinition[]): NodeDefinition[] {
-  const ordered: NodeDefinition[] = [];
-  for (const category of CATEGORY_ORDER) {
-    const inGroup = defs.filter((d) => d.category === category);
-    const loose: NodeDefinition[] = [];
-    const byLabel = new Map<string, NodeDefinition[]>();
-    for (const def of inGroup) {
-      const label = def.subcategory;
-      if (typeof label !== 'string' || label.trim() === '') {
-        loose.push(def);
-        continue;
-      }
-      const members = byLabel.get(label);
-      if (members) members.push(def);
-      else byLabel.set(label, [def]);
-    }
-    const order = (Object.hasOwn(SUBCATEGORY_ORDER, category) ? SUBCATEGORY_ORDER[category] : undefined) ?? [];
-    const labels = [...order.filter((label) => byLabel.has(label)), ...[...byLabel.keys()].filter((label) => !order.includes(label))];
-    ordered.push(...loose, ...labels.flatMap((label) => byLabel.get(label)!));
-  }
-  return ordered;
-}
+/** The addable nodes in the palette's order: per category, the loose ones, then the subgroups (#197). */
+const paletteOrder = (defs: NodeDefinition[]) => groupByCategory(defs).flatMap((g) => [...g.loose, ...g.subgroups.flatMap((s) => s.defs)]);
 
 function detailOf(def: NodeDefinition): string {
   if (typeof def.subcategory === 'string' && def.subcategory.trim() !== '') return `${def.category} · ${def.subcategory}`;
@@ -59,7 +38,7 @@ export function compatibleEntries(
   catalog: Record<string, NodeDefinition>,
 ): CompatibleEntry[] {
   const entries: CompatibleEntry[] = [];
-  for (const base of paletteOrder(Object.values(catalog).filter(addable))) {
+  for (const base of paletteOrder(Object.values(catalog))) {
     const def = effectiveDefinition({ type: base.type, params: {} }, catalog) ?? base;
     const ports: Record<string, PortSpec> = side === 'output' ? def.inputs : def.outputs;
     for (const [port, spec] of Object.entries(ports)) {

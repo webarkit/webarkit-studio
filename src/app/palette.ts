@@ -8,8 +8,8 @@
  * nodes. A subgroup's open state is remembered too, under `<category>/<label>`; a search opens the subgroups with a
  * match and hides the others. The bar keeps one button per group.
  */
-import type { NodeCategory, NodeDefinition } from '../nodes/catalog';
-import { addable, CATEGORY_ORDER, searchNodes, SUBCATEGORY_ORDER } from '../editor/node-search';
+import type { NodeDefinition } from '../nodes/catalog';
+import { groupByCategory, searchNodes, type NodeGroup, type NodeSubgroup } from '../editor/node-search';
 
 export const PALETTE_GROUPS_KEY = 'webarkit-studio:palette-groups';
 
@@ -45,55 +45,14 @@ export function groupOpenByDefault(key: string): boolean {
   return key !== 'math' && !key.includes('/');
 }
 
-/** A subgroup of a palette group (#197): the nodes of one `subcategory` label, in catalog order. */
-export interface PaletteSubgroup {
-  label: string;
-  /** Its key in the stored state: `<category>/<label>`. */
-  key: string;
-  defs: NodeDefinition[];
-}
-
-/** A palette group: the addable nodes of one category, the loose ones (no `subcategory`) first, then its subgroups. */
-export interface PaletteGroup {
-  category: NodeCategory;
-  loose: NodeDefinition[];
-  subgroups: PaletteSubgroup[];
-}
-
-/**
- * The palette's groups, in `CATEGORY_ORDER`, with only the addable nodes and no empty group. Subgroups come in
- * `SUBCATEGORY_ORDER`, then the others (a plugin's own) in the order their first node appears. Labels come from
- * definitions: they are kept in a `Map`, never as object keys, so `__proto__` is a label like any other.
- */
-export function paletteGroups(defs: NodeDefinition[]): PaletteGroup[] {
-  const groups: PaletteGroup[] = [];
-  for (const category of CATEGORY_ORDER) {
-    const inGroup = defs.filter((d) => d.category === category && addable(d));
-    if (!inGroup.length) continue;
-    const loose: NodeDefinition[] = [];
-    const byLabel = new Map<string, NodeDefinition[]>();
-    for (const def of inGroup) {
-      const label = def.subcategory;
-      if (typeof label !== 'string' || label.trim() === '') {
-        loose.push(def);
-        continue;
-      }
-      const members = byLabel.get(label);
-      if (members) members.push(def);
-      else byLabel.set(label, [def]);
-    }
-    const order = (Object.hasOwn(SUBCATEGORY_ORDER, category) ? SUBCATEGORY_ORDER[category] : undefined) ?? [];
-    const labels = [...order.filter((label) => byLabel.has(label)), ...[...byLabel.keys()].filter((label) => !order.includes(label))];
-    groups.push({ category, loose, subgroups: labels.map((label) => ({ label, key: `${category}/${label}`, defs: byLabel.get(label)! })) });
-  }
-  return groups;
-}
+/** The palette's groups: the drop menu (#193) lists the nodes in the same order, from the same function (#213). */
+export const paletteGroups = groupByCategory;
 
 /**
  * Which groups and subgroups a search shows, by key: those with a node in `shown`. A group with subgroups shows when
  * any of its nodes does, loose or not; a subgroup with no match is hidden, even when its group shows.
  */
-export function searchVisibility(groups: PaletteGroup[], shown: ReadonlySet<string>): Map<string, boolean> {
+export function searchVisibility(groups: NodeGroup[], shown: ReadonlySet<string>): Map<string, boolean> {
   const visible = new Map<string, boolean>();
   for (const group of groups) {
     let any = group.loose.some((d) => shown.has(d.type));
@@ -191,7 +150,7 @@ export function mountPalette(els: PaletteElements, defs: NodeDefinition[], addNo
   // label comes from a definition: it reaches the page only as text and attribute values, and the heading's id uses
   // an index, never the label.
   const subgroups = new Map<string, HTMLDetailsElement>();
-  const makeSubgroup = (parent: HTMLDetailsElement, category: string, index: number, sub: PaletteSubgroup) => {
+  const makeSubgroup = (parent: HTMLDetailsElement, category: string, index: number, sub: NodeSubgroup) => {
     const details = document.createElement('details');
     details.className = 'palette-subgroup';
     details.dataset.subgroup = sub.label;
