@@ -44,6 +44,11 @@ The project is in its prototype stage: versions follow SemVer, and 0.x releases 
 - A wire dropped on an input that takes one wire and already has one deleted that wire and made none (#222); now it replaces
   it, as one undo step.
 
+### Security
+
+- The dev server (`npm run dev`) no longer lets others on the same network run code on the machine: Vite goes from 8.3.5 to
+  8.3.8 (CVE-2026-140097, #223). Run `npm install` to get it. Exported apps were not affected.
+
 ## [0.4.2] - 2026-12-03
 
 ### Added
