@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { CORE_NODES } from '../../src/nodes/catalog';
 import { PLUGIN_API_VERSION, PluginValidationError, RESERVED_NAMESPACES, compareVersions, validatePlugin } from '../../src/core/plugins';
-import type { PluginSocketType, StudioPlugin } from '../../src/plugin-api';
+import type { AssetAction, PluginSocketType, StudioPlugin } from '../../src/plugin-api';
 
 /** A valid plugin with one node on a socket of its own; `patch` breaks one thing. */
 function plugin(patch: Partial<StudioPlugin> = {}): StudioPlugin {
@@ -193,5 +193,55 @@ describe('compareVersions', () => {
 
   it('ignores a pre-release or build suffix', () => {
     expect(compareVersions('0.2.0-beta.1', '0.2.0')).toBe(0);
+  });
+});
+
+describe('asset actions (#221)', () => {
+  const action = (patch: Record<string, unknown> = {}) =>
+    ({
+      label: 'Make a marker…',
+      kind: 'acmeMarker',
+      extensions: ['jpg', 'png'],
+      params: {
+        dpi: { kind: 'number', label: 'dpi', default: 150, min: 1 },
+        level: { kind: 'select', label: 'Level', default: '2', options: { Few: '0', Default: '2' } },
+      },
+      prepare: async () => ({}),
+      run: async () => ({ files: {} }),
+      ...patch,
+    }) as unknown as AssetAction;
+  const withActions = (assetActions: unknown) =>
+    problemsOf(plugin({ assetKinds: [{ id: 'acmeMarker', label: 'Acme marker', extensions: ['mk1', 'mk2'] }], assetActions: assetActions as AssetAction[] }));
+
+  it('accepts an action, with or without params and prepare', () => {
+    expect(withActions([action()])).toEqual([]);
+    expect(withActions([action({ params: undefined, prepare: undefined })])).toEqual([]);
+    expect(withActions(undefined)).toEqual([]);
+  });
+
+  it('may offer extensions of ordinary files: they filter its picker and claim nothing', () => {
+    expect(withActions([action({ extensions: ['glb', 'mk1'] })])).toEqual([]);
+  });
+
+  it.each<[string, unknown, RegExp]>([
+    ['a value that is not an array', {}, /assetActions must be an array/],
+    ['an entry that is not an object', [null], /asset action 1 must be an object/],
+    ['no label', [action({ label: ' ' })], /asset action 1 has no label/],
+    ['a kind the plugin does not declare', [action({ kind: 'nope' })], /asset action "Make a marker…": "nope" is not one of the plugin's asset kinds/],
+    ['a built-in kind', [action({ kind: 'model' })], /"model" is not one of the plugin's asset kinds/],
+    ['no extension', [action({ extensions: [] })], /needs at least one extension/],
+    ['an extension with a dot', [action({ extensions: ['.jpg'] })], /extension "\.jpg" must be lower-case letters and digits, without the dot/],
+    ['an extension twice', [action({ extensions: ['jpg', 'jpg'] })], /extension "jpg" is listed twice/],
+    ['no run', [action({ run: undefined })], /run must be a function/],
+    ['a prepare that is not a function', [action({ prepare: {} })], /prepare must be a function/],
+    ['params that are not an object', [action({ params: [] })], /params must be an object/],
+    ['a param of another kind', [action({ params: { name: { kind: 'string', label: 'Name', default: '' } } })], /param "name" must be a number or a select/],
+    ['a number whose default is not one', [action({ params: { dpi: { kind: 'number', label: 'dpi', default: '150' } } })], /param "dpi": the default must be a number/],
+    ['a number whose default is out of its range', [action({ params: { dpi: { kind: 'number', label: 'dpi', default: 0, min: 1 } } })], /param "dpi": the default 0 is outside its range/],
+    ['a select with an option that is no text', [action({ params: { level: { kind: 'select', label: 'Level', default: 2, options: { Few: 2 } } } })], /param "level": its options must be text/],
+    ['a param with no label', [action({ params: { dpi: { kind: 'number', default: 1 } } })], /param "dpi" has no label/],
+    ['a select whose default is no option', [action({ params: { level: { kind: 'select', label: 'Level', default: '9', options: { Few: '0' } } } })], /param "level": the default "9" is not one of its options/],
+  ])('refuses %s', (_name, value, problem) => {
+    expect(withActions(value)).toContainEqual(expect.stringMatching(problem));
   });
 });

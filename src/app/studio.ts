@@ -259,7 +259,13 @@ $('btn-redo').onclick = () => void studio.redo();
 $('btn-arrange').onclick = () => void studio.arrange();
 
 // Where an asset is used: the graph, and the usable macros of the library (#141), asked before removing it.
-mountAssetsPanel($('assets-panel'), assetStore, log, (id) => ({ graph: usesAsset(studio.toDocument(), id), library: macroLibrary.usesAsset(id) }));
+const assetsPanel = mountAssetsPanel(
+  $('assets-panel'),
+  assetStore,
+  log,
+  (id) => ({ graph: usesAsset(studio.toDocument(), id), library: macroLibrary.usesAsset(id) }),
+  [...INSTALLED_PLUGINS.values()].flatMap((plugin) => plugin.assetActions ?? []),
+);
 
 // ---------------------------------------------------------------- tabs (#182)
 // Below 900 px one panel is shown at a time (studio.css); on the desktop nothing reads the tab. Not saved.
@@ -557,6 +563,7 @@ fileInput.onchange = async () => {
       }
       // One step in the queue: overtaken before it starts, it touches nothing; once started, it arrives whole.
       const applied = await loads.run(ticket, async () => {
+        assetsPanel.cancelJob(); // it would add its asset to the project being opened (#221)
         await assetStore.replaceAll(project.assets);
         if (library) {
           macroLibrary.replace(library.library);

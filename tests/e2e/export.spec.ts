@@ -1,4 +1,6 @@
 import { expect, test } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { exportApp, loadDemo, serveDir } from './helpers';
 
 for (const [demo, engine, absent] of [
@@ -44,3 +46,24 @@ for (const [demo, engine, absent] of [
     }
   });
 }
+
+test("an exported app has nothing of the NFT dataset generator (#221)", async ({ page }) => {
+  await loadDemo(page, 'pinball-three');
+  const { dir, files } = await exportApp(page);
+  const names = /nft-marker-creator|NftMarkerCreator|dataset-generator|dataset-worker/;
+  // Texts of the generator's build and our worker, then of the code that starts it, which survive minification.
+  const texts = ['createNftDataSet', 'use the NFT-Marker-Creator-App'];
+
+  // The control: the player's build, which the export copies from, has the chunk the export must leave out.
+  const manifest = (await (await page.request.get('/__player/manifest.json')).json()) as { chunks: Record<string, { modules: string[] }> };
+  const chunk = Object.entries(manifest.chunks).find(([, c]) => c.modules.some((m) => m.endsWith('plugins/jsartoolkit-nft/dataset-generator.ts')))?.[0];
+  expect(chunk).toBeDefined();
+  expect(await (await page.request.get(`/__player/${chunk}`)).text()).toContain(texts[1]);
+
+  expect(files.some((f) => f.includes('jsartoolkit-nft'))).toBe(true);
+  expect(files.filter((f) => names.test(f) || f.endsWith(`/${chunk}`))).toEqual([]);
+  for (const f of files.filter((name) => /\.(js|html|json|css)$/.test(name))) {
+    const text = readFileSync(join(dir, '..', f), 'utf8');
+    for (const t of texts) expect(text.includes(t), `${f} contains "${t}"`).toBe(false);
+  }
+});

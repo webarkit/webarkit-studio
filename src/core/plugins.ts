@@ -26,6 +26,7 @@ export interface PluginManifest {
   simulatedTrackers?: Record<string, unknown>;
   sockets?: Array<{ id: string; label: string; color: string }>;
   assetKinds?: readonly AssetKindDefinition[];
+  assetActions?: unknown;
 }
 
 /** Loaded plugins: id → version. Written only by installPlugin (src/plugins/host.ts), read by validateGraph(). */
@@ -95,11 +96,60 @@ function checkAssetKinds(kinds: readonly AssetKindDefinition[], problems: string
   return ids;
 }
 
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/** Adds the problems of a plugin's asset actions (#221) to `problems`. `ownKinds`: the ids of the plugin's asset kinds. */
+function checkAssetActions(actions: unknown, ownKinds: ReadonlySet<string>, problems: string[]): void {
+  if (actions === undefined) return;
+  if (!Array.isArray(actions)) {
+    problems.push('assetActions must be an array');
+    return;
+  }
+  for (const [i, action] of actions.entries()) {
+    if (!isRecord(action)) {
+      problems.push(`asset action ${i + 1} must be an object`);
+      continue;
+    }
+    const labelled = typeof action.label === 'string' && action.label.trim() !== '';
+    const name = labelled ? `asset action "${String(action.label)}"` : `asset action ${i + 1}`;
+    if (!labelled) problems.push(`${name} has no label`);
+    if (typeof action.kind !== 'string' || !ownKinds.has(action.kind)) problems.push(`${name}: "${String(action.kind)}" is not one of the plugin's asset kinds`);
+    // They filter the action's own picker, so another kind's extension is no clash.
+    const extensions: unknown[] = Array.isArray(action.extensions) ? action.extensions : [];
+    if (extensions.length === 0) problems.push(`${name} needs at least one extension`);
+    for (const [at, ext] of extensions.entries()) {
+      if (typeof ext !== 'string' || !EXTENSION.test(ext)) problems.push(`${name}: extension "${String(ext)}" must be lower-case letters and digits, without the dot`);
+      if (extensions.indexOf(ext) !== at) problems.push(`${name}: extension "${String(ext)}" is listed twice`);
+    }
+    if (typeof action.run !== 'function') problems.push(`${name}: run must be a function`);
+    if (action.prepare !== undefined && typeof action.prepare !== 'function') problems.push(`${name}: prepare must be a function`);
+    if (action.params !== undefined && !isRecord(action.params)) problems.push(`${name}: params must be an object`);
+    for (const [key, spec] of Object.entries(isRecord(action.params) ? action.params : {})) {
+      const param = `${name}: param "${key}"`;
+      if (!isRecord(spec) || (spec.kind !== 'number' && spec.kind !== 'select')) {
+        problems.push(`${param} must be a number or a select`);
+        continue;
+      }
+      if (typeof spec.label !== 'string' || !spec.label.trim()) problems.push(`${param} has no label`);
+      const { default: initial } = spec;
+      if (spec.kind === 'number') {
+        if (typeof initial !== 'number' || !Number.isFinite(initial)) problems.push(`${param}: the default must be a number`);
+        else if (initial < Number(spec.min ?? -Infinity) || initial > Number(spec.max ?? Infinity)) problems.push(`${param}: the default ${initial} is outside its range`);
+      } else {
+        const options = isRecord(spec.options) ? Object.values(spec.options) : [];
+        if (options.some((option) => typeof option !== 'string')) problems.push(`${param}: its options must be text`);
+        if (!options.includes(initial)) problems.push(`${param}: the default "${String(initial)}" is not one of its options`);
+      }
+    }
+  }
+}
+
 /**
  * Throws PluginValidationError listing every problem: id (plain identifier,
  * not reserved, not loaded twice), version, API version, node and socket
  * prefixes, one factory per node, known socket types on every port, its simulated
- * trackers (#217), its asset kinds, and known asset kinds on every param.
+ * trackers (#217), its asset kinds and the
+ * actions that make them (#221), and known asset kinds on every param.
  * `installed`: ids of the plugins already loaded.
  */
 export function validatePlugin(plugin: PluginManifest, env: { installed: readonly string[] } = { installed: Object.keys(LOADED_PLUGINS) }): void {
@@ -166,6 +216,8 @@ export function validatePlugin(plugin: PluginManifest, env: { installed: readonl
       }
     }
   }
+
+  checkAssetActions(plugin.assetActions, ownKinds, problems);
 
   if (problems.length) throw new PluginValidationError(String(id), problems);
 }

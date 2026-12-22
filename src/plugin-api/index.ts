@@ -16,7 +16,7 @@
 import type { AssetKindDefinition } from '../core/assets';
 import type { GraphNode, ParamValue } from '../core/graph';
 import type { PluginSocketType } from '../core/sockets';
-import type { NodeDefinition } from '../nodes/catalog';
+import type { NodeDefinition, ParamSpec } from '../nodes/catalog';
 import type { NodeFactory, PortValues, RuntimeContext, RuntimeNode } from '../runtime/types';
 import type { VIRTUAL_ASSET_ORIGIN } from '../runtime/assets';
 
@@ -76,6 +76,52 @@ export type ExportFile =
   /** A static file: `from` is resolved against the studio page, `to` is its path in the bundle. */
   | { kind: 'file'; from: string; to: string; needed?: (nodes: GraphNode[]) => boolean };
 
+/** A field of an asset action's form: a number or a select. */
+export type AssetActionParam = Extract<ParamSpec, { kind: 'number' | 'select' }>;
+
+/**
+ * An action of the studio's assets panel that makes an asset of one of the plugin's kinds from a file (#221), such as
+ * a tracker's dataset from an image. The panel gives it a button, a file picker, a form for its `params`, a progress
+ * bar and a Cancel button, and stores what it returns like an upload. The studio only: exported apps never use it.
+ */
+export interface AssetAction {
+  /** The button's text. */
+  label: string;
+  /** The kind it makes: one of the plugin's own `assetKinds`. */
+  kind: string;
+  /** What its file picker offers, lower case and without the dot. Only a filter: it claims nothing, and any kind's are allowed. */
+  extensions: readonly string[];
+  params?: Record<string, AssetActionParam>;
+  /** Reads the file before the form shows. Throwing refuses the file, with the error's message. */
+  prepare?(file: File): Promise<AssetActionForm>;
+  /** Makes the asset. An error stores nothing and is shown. */
+  run(file: File, run: AssetActionRun): Promise<AssetActionResult>;
+}
+
+/** What an asset action read from the file, for its form. */
+export interface AssetActionForm {
+  /** First values of the fields, in place of the params' defaults. */
+  params?: Record<string, ParamValue>;
+  /** Text under the fields, asked again at each change. Shown as plain text. */
+  describe?(params: Record<string, ParamValue>): string;
+}
+
+export interface AssetActionRun {
+  /** The form's values. */
+  params: Record<string, ParamValue>;
+  /** Aborted by Cancel: stop the work. The studio drops whatever the action still returns. */
+  signal: AbortSignal;
+  /** `fraction` is 0 to 1; `stage` says what is being done. */
+  progress(fraction: number, stage: string): void;
+}
+
+export interface AssetActionResult {
+  /** The asset's files by extension: exactly the kind's `extensions`. The studio names them after the source file. */
+  files: Record<string, Blob>;
+  /** Shown in the panel as plain text, in a fixed-width font; not saved with the project. */
+  report?: string;
+}
+
 /** What a plugin package exports (as its default export). */
 export interface StudioPlugin {
   /** Also the namespace of its node types and sockets, e.g. "artoolkit5". */
@@ -91,6 +137,8 @@ export interface StudioPlugin {
   sockets?: SocketDefinition[];
   /** Asset kinds of its own, for its params' `asset`: uploads and exports handle them like the built-in ones. */
   assetKinds?: AssetKindDefinition[];
+  /** Actions of the assets panel that make an asset of one of these kinds from a file (#221). */
+  assetActions?: AssetAction[];
   exportFiles?: ExportFile[];
   /**
    * Whether an exported app of a graph using this plugin must be cross-origin isolated (COOP /
