@@ -2,10 +2,10 @@
  * Rete.js editor wiring. The editor is a *view* over a GraphDocument:
  * load(doc) builds the Rete graph, toDocument() serializes it back.
  */
-import { getUID, NodeEditor } from 'rete';
+import { getUID } from 'rete';
 import { AreaExtensions, AreaPlugin, Drag, type Area2D } from 'rete-area-plugin';
 import { boxFrom, nodesInBox, type NodeRect } from './box-select';
-import { ClassicFlow, ConnectionPlugin, type SocketData } from 'rete-connection-plugin';
+import { ClassicFlow, ConnectionPlugin, getSourceTarget, type SocketData } from 'rete-connection-plugin';
 import { ContextMenuPlugin } from 'rete-context-menu-plugin';
 import { HistoryPlugin, Presets as HistoryPresets, type HistoryActions } from 'rete-history-plugin';
 import { MinimapPlugin } from 'rete-minimap-plugin';
@@ -23,6 +23,9 @@ import { LitRenderPlugin, type RenderSignal } from './lit-render-plugin';
 import { addable, searchNodes } from './node-search';
 import { compatibleEntries, type CompatibleEntry } from './compatible-nodes';
 import { focusesList, searchMenuItems } from './drop-menu';
+import { Removals, StudioNodeEditor, wireMaker } from './replace-wire';
+import { socketsCompatible } from '../core/sockets';
+import { canWire, wireKey, wireReplaces, wireStates, type WireCandidate, type WireEnd, type WireState } from './wiring';
 import { StudioConnection, StudioNode, type Schemes, type TypedSocket } from './studio-node';
 
 type AreaExtra = Area2D<Schemes> | RenderSignal;
@@ -151,7 +154,7 @@ export interface EditorView {
 
 export async function createStudioEditor(container: HTMLElement, events: StudioEditorEvents): Promise<StudioEditor> {
   const { onChange } = events;
-  const editor = new NodeEditor<Schemes>();
+  const editor = new StudioNodeEditor();
   const area = new AreaPlugin<Schemes, AreaExtra>(container);
   const connection = new ConnectionPlugin<Schemes, AreaExtra>();
   // Each ValueAction carries its own value type (a definition, its promoted params).
@@ -209,6 +212,7 @@ export async function createStudioEditor(container: HTMLElement, events: StudioE
     if (key === 'script' && isScriptType(node.type)) {
       node.syncPorts();
       updateDriven(nodeId);
+      highlightWire();
     }
     void area.update('node', nodeId);
     events.onParamChange?.(nodeId, key, value, inside ? { definition: inside.definition } : undefined);
@@ -399,23 +403,103 @@ export async function createStudioEditor(container: HTMLElement, events: StudioE
     },
   });
 
-  // Only same-type sockets can be joined. Checking here (not just in the editor
-  // pipe) avoids the classic flow detaching an input's existing connection
-  // when the user drops an incompatible wire on it.
-  const compatible = (outNode: string, outKey: string, inNode: string, inKey: string) => {
-    const out = editor.getNode(outNode)?.outputs[outKey]?.socket as TypedSocket | undefined;
-    const inp = editor.getNode(inNode)?.inputs[inKey]?.socket as TypedSocket | undefined;
-    return Boolean(out && inp && out.isCompatibleWith(inp));
-  };
+  /**
+   * A Rete socket as the rule's end (#222). Port names come from a graph: own keys only. Undefined for a node or a
+   * port the editor does not have (a node removed while its wire is in hand).
+   */
+  function wireEndOf(s: Pick<SocketData, 'nodeId' | 'side' | 'key'>): WireEnd | undefined {
+    const node = editor.getNode(s.nodeId);
+    if (!node) return undefined;
+    const ports = s.side === 'input' ? node.inputs : node.outputs;
+    if (!Object.hasOwn(ports, s.key)) return undefined;
+    const socket = ports[s.key]?.socket as TypedSocket | undefined;
+    return socket ? { nodeId: s.nodeId, key: s.key, side: s.side, type: socket.type } : undefined;
+  }
+  /** The wire in hand, while its highlight shows (#222): the socket it is drawn from, and the wire it was detached from. */
+  let picking: { from: Pick<SocketData, 'nodeId' | 'side' | 'key'>; dragged?: string } | null = null;
+
+  /**
+   * The node the wire in hand is drawn from, from the pick to the drop; null with no wire in hand (#222). `picking` ends
+   * sooner, at an undo. For a wire detached from an input it is the output's node.
+   */
+  let wireFrom: string | null = null;
+  /**
+   * Set by cancelWire() and cleared by that drop's `connectiondrop`, which comes after `connection.drop()` has returned:
+   * a cancelled wire opens no menu. Only set with a wire in hand, or it would stay for the next drop.
+   */
+  let cancelling = false;
+
+  /** Ends the wire in hand, if there is one, with no wire made and no menu: Escape, or its graph or its node going away. */
+  function cancelWire() {
+    if (wireFrom === null) return;
+    wireFrom = null;
+    cancelling = true;
+    connection.drop();
+  }
+
+  /** Sets a node's highlight, and draws the node only if that changes it. */
+  function markNode(node: StudioNode, wire: Map<string, WireState>, replaces: Set<string>) {
+    const same = wire.size === node.wire.size && replaces.size === node.replaces.size
+      && [...wire].every(([key, state]) => node.wire.get(key) === state) && [...replaces].every((key) => node.replaces.has(key));
+    if (same) return;
+    node.wire = wire;
+    node.replaces = replaces;
+    void area.update('node', node.id);
+  }
+
+  /** Highlights the sockets the wire in hand can reach (#222). Called again when nodes, ports or wires change meanwhile. */
+  function highlightWire() {
+    if (!picking) return;
+    const from = wireEndOf(picking.from);
+    if (!from) return clearHighlight(); // its node or its port is gone
+    const links = editor.getConnections();
+    for (const node of editor.getNodes()) {
+      const sockets: WireCandidate[] = (['input', 'output'] as const).flatMap((side) =>
+        Object.entries(side === 'input' ? node.inputs : node.outputs).flatMap(([key, port]) => {
+          const end = wireEndOf({ nodeId: node.id, side, key });
+          return end ? [{ ...end, multiple: port?.multipleConnections }] : [];
+        }),
+      );
+      const states = wireStates(from, sockets);
+      const replaced = sockets.filter((s) => states.get(wireKey(s)) === 'target' && wireReplaces(s, links, picking?.dragged));
+      markNode(node, states, new Set(replaced.map(wireKey)));
+    }
+  }
+
+  function clearHighlight() {
+    picking = null;
+    for (const node of editor.getNodes()) markNode(node, new Map(), new Set());
+  }
+
+  // The same rule as the highlight and the drop menu (wiring.ts). Checking here (not just in the editor pipe) avoids
+  // the classic flow detaching an input's existing connection when the user drops an incompatible wire on it.
   connection.addPreset(
     () =>
       new ClassicFlow<Schemes, any[]>({
         canMakeConnection(from, to) {
-          const [out, inp] = from.side === 'output' ? [from, to] : [to, from];
-          return out.side === 'output' && inp.side === 'input' && compatible(out.nodeId, out.key, inp.nodeId, inp.key);
+          const a = wireEndOf(from);
+          const b = wireEndOf(to);
+          return Boolean(a && b && canWire(a, b));
+        },
+        makeConnection(from, to) {
+          const ends = getSourceTarget(from, to);
+          if (!ends) return false;
+          void makeWire(ends[0], ends[1]);
+          return true;
         },
       }),
   );
+  type UndoRecord = ReturnType<typeof history.getHistorySnapshot>[number];
+  /** The wires a drop is replacing: each settles once its removal has landed, with its undo record (if one was made). */
+  const removals = new Removals<UndoRecord>();
+  const makeWire = wireMaker<UndoRecord>({
+    editor,
+    removals,
+    serial: (step) => serial(step),
+    oneStep: (actions, started) => oneStep(actions, started),
+    separate: () => history.separate(),
+  });
+
   editor.use(area);
   area.use(connection);
   area.use(renderer);
@@ -464,8 +548,15 @@ export async function createStudioEditor(container: HTMLElement, events: StudioE
       .then(notifyHistory);
     return queue;
   };
-  const undo = () => serial(() => history.undo());
-  const redo = () => serial(() => history.redo());
+  // Both end the highlight of a wire in hand, not the wire (#222).
+  const undo = () => {
+    clearHighlight();
+    return serial(() => history.undo());
+  };
+  const redo = () => {
+    clearHighlight();
+    return serial(() => history.redo());
+  };
 
   // ------------------------------------------------------------- selection (#139)
   /**
@@ -585,6 +676,7 @@ export async function createStudioEditor(container: HTMLElement, events: StudioE
   const selectable = AreaExtensions.selectableNodes(area, selector, { accumulating });
   const selectedIds = () => editor.getNodes().filter((n) => n.selected).map((n) => n.id);
 
+  const menuOrDialogOpen = () => document.querySelector('.context-menu, dialog[open]') !== null;
   /**
    * Whether the editor has the keyboard for Delete, Backspace, Ctrl/Cmd+A, Escape and cut: not while a context menu or a
    * dialog is open (an Escape there closes only it), and only on the editor's own elements, never a form control. The
@@ -592,7 +684,7 @@ export async function createStudioEditor(container: HTMLElement, events: StudioE
    * pressed after a click in it targets the body, and Ctrl+A there is the browser's select-all.
    */
   function editorHasKeys() {
-    if (document.querySelector('.context-menu, dialog[open]')) return false;
+    if (menuOrDialogOpen()) return false;
     // The focused element: a key event's target, and what a clipboard event concerns. Chrome targets `cut` at the node
     // holding the selection's caret (a hint paragraph outside the editor, with the body focused), not at the focus.
     const target = document.activeElement ?? document.body;
@@ -618,7 +710,18 @@ export async function createStudioEditor(container: HTMLElement, events: StudioE
       return true;
     }
     if (!mod && !e.shiftKey && e.key === 'Escape') {
+      // A dialog's own key, even if it closed itself on it before the key came here (the script panel does).
+      if ((e.target as Element | null)?.closest?.('dialog')) return false;
+      // A wire in hand first, whatever has the focus: a press on a socket leaves it where it was, even in a field (#222).
+      if (wireFrom !== null && !menuOrDialogOpen()) {
+        e.preventDefault();
+        // Only a fresh press: the repeats of one that closed a dialog come from outside it, once it is closed.
+        if (!e.repeat) cancelWire();
+        return true;
+      }
       if (!editorHasKeys()) return false;
+      // Held down, the key repeats: the press that cancelled a wire must not go on to unselect.
+      if (e.repeat) return true;
       void serial(async () => {
         await selector.unselectAll();
         followSelection();
@@ -680,15 +783,20 @@ export async function createStudioEditor(container: HTMLElement, events: StudioE
    * Runs `actions` as one undo step: separated from what comes before and
    * after, and with one timestamp, so the plugin's grouping (records less
    * than `timing` ms apart) cannot split it on a slow device. Not reentrant:
-   * callers go through `serial`.
+   * callers go through `serial`. `started`: records made just before, outside
+   * `serial`, that begin this step (the wire a drop replaces, #222). They join
+   * it only while they are the latest: if another step came between, they stay a step of their own.
    */
-  async function oneStep(actions: () => Promise<void>) {
-    history.separate();
+  async function oneStep(actions: () => Promise<void>, started: UndoRecord[] = []) {
+    const latest = history.getHistorySnapshot().at(-1);
+    const joined = latest && started.includes(latest) ? started : [];
+    if (joined.length) for (const r of joined) r.separated = false;
+    else history.separate();
     const from = history.getHistorySnapshot().length;
     try {
       await actions();
     } finally {
-      const records = history.getHistorySnapshot().slice(from);
+      const records = [...joined, ...history.getHistorySnapshot().slice(from)];
       const time = records.at(-1)?.time;
       if (time !== undefined) for (const r of records) r.time = time;
       history.separate();
@@ -732,14 +840,28 @@ export async function createStudioEditor(container: HTMLElement, events: StudioE
     (lastUp = { x: e.clientX, y: e.clientY, focusList: focusesList(e.pointerType), secondary: e.pointerType === 'mouse' && e.button !== 0 });
   window.addEventListener('pointerup', onPointerUpCapture, true);
 
+  /** The wire into the input pressed: the one being detached, still in the graph at `connectionpick`. */
+  function wireInto(target: EventTarget | null): string | undefined {
+    const input = target instanceof Element ? target.closest<HTMLElement>('.socket') : null;
+    const nodeId = input?.closest<HTMLElement>('.studio-node')?.dataset.nodeId;
+    return editor.getConnections().find((c) => c.target === nodeId && c.targetInput === input?.dataset.key)?.id;
+  }
+
   // The plugin emits connectionpick and connectiondrop on its own scope: a pipe on it sees them (the area does not).
   connection.addPipe((context) => {
     if (context.type === 'connectionpick') {
+      wireFrom = context.data.socket.nodeId;
       const target = pressTarget;
       detached = !(target instanceof Node && context.data.socket.element.contains(target));
+      picking = { from: context.data.socket, dragged: detached ? wireInto(target) : undefined };
+      highlightWire();
     } else if (context.type === 'connectiondrop') {
+      wireFrom = null;
+      const cancelled = cancelling;
+      cancelling = false;
+      clearHighlight();
       const { initial, socket, created } = context.data;
-      if (!socket && !created && !detached) void openDropMenu(initial);
+      if (!socket && !created && !detached && !cancelled) void openDropMenu(initial);
     }
     return context;
   });
@@ -857,18 +979,42 @@ export async function createStudioEditor(container: HTMLElement, events: StudioE
   AreaExtensions.simpleNodesOrder(area);
 
   // Type-check connections: same socket type, single connection on non-multiple inputs.
+  // Of the types only: "not the same node" is the user's rule, above (a document with such a wire is refused on load, as
+  // a cycle, before it gets here).
+  const typesCompatible = (outNode: string, outKey: string, inNode: string, inKey: string) => {
+    const out = wireEndOf({ nodeId: outNode, side: 'output', key: outKey });
+    const inp = wireEndOf({ nodeId: inNode, side: 'input', key: inKey });
+    return Boolean(out && inp && socketsCompatible(out.type, inp.type));
+  };
   editor.addPipe((context) => {
     if (context.type === 'connectioncreate') {
       const { data } = context;
       const source = editor.getNode(data.source);
       const target = editor.getNode(data.target);
       const inp = target?.inputs[data.targetInput];
-      if (!source || !inp || !compatible(data.source, data.sourceOutput, data.target, data.targetInput)) return;
+      if (!source || !inp || !typesCompatible(data.source, data.sourceOutput, data.target, data.targetInput)) return;
+      // The graph's integrity check, on load, paste, undo and redo; not the user's rule, which is that a drop replaces
+      // the wire: there the old wire is already gone when this runs, because makeWire waits for its removal (#222).
       if (!inp.multipleConnections) {
         const taken = editor.getConnections().some((c) => c.target === data.target && c.targetInput === data.targetInput);
         if (taken) return;
       }
     }
+    if (context.type === 'connectionremoved') {
+      const { id } = context.data;
+      // The history's own pipe runs before this one, so the removal's record is the latest, unless an undo was running.
+      const latest = history.getHistorySnapshot().at(-1);
+      const removed = latest?.action instanceof HistoryPresets.classic.RemoveConnectionAction
+        && (latest.action as unknown as { connection: { id: string } }).connection.id === id;
+      removals.landed(id, removed ? latest : undefined);
+    }
+    if (context.type === 'noderemoved') {
+      // An undo adds this same node object back: it must not return highlighted.
+      context.data.wire = new Map();
+      context.data.replaces = new Set();
+      if (context.data.id === wireFrom) cancelWire();
+    }
+    if (['nodecreated', 'noderemoved', 'connectioncreated', 'connectionremoved'].includes(context.type)) highlightWire();
     // A view being swapped (Enter, Leave, #140) is not an edit: no autosave of half a view, no "wires changed".
     if (context.type === 'connectioncreated' || context.type === 'connectionremoved') updateDriven(context.data.target);
     if (switching) return context;
@@ -1014,6 +1160,7 @@ export async function createStudioEditor(container: HTMLElement, events: StudioE
 
   /** Shows `nodes` and `wires` in place of what the editor shows, recording nothing and editing nothing. */
   async function swapView(nodes: GraphDocument['nodes'], edges: GraphDocument['edges']) {
+    cancelWire();
     await selector.unselectAll();
     switching = true;
     try {
@@ -1046,6 +1193,7 @@ export async function createStudioEditor(container: HTMLElement, events: StudioE
       updateDriven(node.id);
       void area.update('node', node.id);
     }
+    highlightWire();
     events.onDefinitionChange?.(id);
     onChange();
   }
@@ -1403,6 +1551,8 @@ export async function createStudioEditor(container: HTMLElement, events: StudioE
       inside = null;
       events.onViewChange?.(null);
     }
+    // The new graph may have the same ids and ports: the wire would go on from them.
+    cancelWire();
     await editor.clear();
     // The statuses kept for Enter and Leave belong to the graph replaced: a failed Run keeps its error, and a graph
     // reusing its ids would get it back (Qodo on #175).

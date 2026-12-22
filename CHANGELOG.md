@@ -31,6 +31,18 @@ The project is in its prototype stage: versions follow SemVer, and 0.x releases 
   is reported on the node. A Script may output one (`out shape meshData`). The source code export writes the `json`
   shape (a wired input is refused by name). A new Custom Geometry demo draws a ribbon a script computes, in vertex colours.
   For plugin authors, Mesh Data is a new core socket type, a studio internal (`@webarkit/studio-plugin-api` 1.13.0).
+- Wiring highlight (#222): while a wire is picked, by a drag or by a tap, the sockets it can reach stand out with a ring and
+  a larger dot and the others fade; the tooltip of an input that has a wire says the drop replaces it.
+
+### Changed
+
+- Wiring (#222): Escape cancels a picked wire, and no longer unselects then; a wire from a node to itself is refused in the
+  editor (a graph with one could not be opened again); each wire made is an undo step of its own.
+
+### Fixed
+
+- A wire dropped on an input that takes one wire and already has one deleted that wire and made none (#222); now it replaces
+  it, as one undo step.
 
 ## [0.4.2] - 2026-12-03
 
