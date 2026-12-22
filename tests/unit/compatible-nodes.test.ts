@@ -5,6 +5,7 @@ import { CORE_SOCKET_TYPES, socketsCompatible, type SocketType } from '../../src
 import { canWire } from '../../src/editor/wiring';
 import { CATEGORY_ORDER, SUBCATEGORY_ORDER, addable } from '../../src/editor/node-search';
 import { compatibleEntries } from '../../src/editor/compatible-nodes';
+import { paletteGroups } from '../../src/app/palette';
 
 const defOf = (type: string) => effectiveDefinition({ type, params: {} }, NODE_CATALOG)!;
 const labelsOf = (type: string, entries: ReturnType<typeof compatibleEntries>) => entries.filter((e) => e.type === type).map((e) => e.label);
@@ -154,6 +155,36 @@ describe('compatibleEntries', () => {
       },
     };
     expect(compatibleEntries('number', 'output', catalog)[0].detail).toBe('tracking · plug');
+  });
+
+  // The drop menu follows the palette (#213). An `any` input lists the nodes with an output: compared on those, chosen by
+  // their definitions, not by the menu, so a node the menu loses fails too.
+  it("lists the nodes in the palette's order, plugin subgroups and blank labels included", () => {
+    const acme = (name: string, category: NodeDefinition['category'], subcategory?: string): NodeDefinition => ({
+      ...synth(`acme.${name}`, category),
+      provider: 'Acme',
+      outputs: { v: { type: 'number', label: 'V' } },
+      ...(subcategory === undefined ? {} : { subcategory }),
+    });
+    // Two labels, out of alphabetical order, or a sort would change nothing; a blank label before a loose node.
+    const plugin = [
+      acme('zeta', 'math', 'Zeta'),
+      acme('blank', 'math', ' '),
+      acme('alpha', 'math', 'Alpha'),
+      acme('loose', 'math'),
+      acme('zeta2', 'math', 'Zeta'),
+      acme('sceneZeta', 'scene', 'Zeta'),
+      acme('sceneAlpha', 'scene', 'Alpha'),
+    ];
+    const catalog: Record<string, NodeDefinition> = { ...NODE_CATALOG, ...Object.fromEntries(plugin.map((d) => [d.type, d])) };
+    const hasOutput = (d: NodeDefinition) => Object.keys(effectiveDefinition({ type: d.type, params: {} }, catalog)!.outputs).length > 0;
+    const palette = paletteGroups(Object.values(catalog))
+      .flatMap((g) => [...g.loose, ...g.subgroups.flatMap((s) => s.defs)])
+      .filter(hasOutput)
+      .map((d) => d.type);
+    const menu = [...new Set(compatibleEntries('any', 'input', catalog).map((e) => e.type))];
+    for (const d of plugin) expect(palette).toContain(d.type);
+    expect(menu).toEqual(palette);
   });
 
   // Decision 4 (#222): the drop menu and the highlight are one rule. The expectation is built here, on its own.
