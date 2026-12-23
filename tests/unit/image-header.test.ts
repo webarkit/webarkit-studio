@@ -36,18 +36,20 @@ const png = (width: number, height: number, ...chunks: number[][]) =>
 const phys = (perMetre: number, unit: number) => chunk('pHYs', [...u32(perMetre), ...u32(perMetre), unit]);
 
 describe('readImageHeader', () => {
-  // The stated densities are those the CLI reads (sharp's metadata.density), measured on the same headers.
+  // The stated densities, exact. Rounded, they are those the CLI reads (sharp's metadata.density), measured on the same headers.
   it.each<[string, Uint8Array, number | null]>([
     ['JFIF, 300 dpi', jpeg(64, 48, jfif(1, 300)), 300],
     ['JFIF, a stated 72 dpi', jpeg(64, 48, jfif(1, 72)), 72],
-    ['JFIF, 118 per cm', jpeg(64, 48, jfif(2, 118)), 300],
+    ['JFIF, 118 per cm', jpeg(64, 48, jfif(2, 118)), 299.72],
     ['EXIF, 300 dpi', jpeg(64, 48, resolution(300, 2)), 300],
     ['EXIF, 300 dpi, little-endian', jpeg(64, 48, resolution(300, 2, true)), 300],
-    ['EXIF, 118 per cm', jpeg(64, 48, resolution(118, 3)), 300],
+    ['EXIF, 118 per cm', jpeg(64, 48, resolution(118, 3)), 299.72],
     ['EXIF over JFIF', jpeg(64, 48, jfif(1, 96), resolution(300, 2)), 300],
     ['EXIF over a JFIF aspect ratio', jpeg(64, 48, jfif(0, 1), resolution(300, 2)), 300],
     ['JFIF when the EXIF states none', jpeg(64, 48, jfif(1, 96), exif([[ORIENTATION, 3, 1]])), 96],
-    ['PNG, 11811 per metre', png(64, 48, phys(11811, 1)), 300],
+    ['PNG, 11811 per metre', png(64, 48, phys(11811, 1)), 299.9994],
+    ['PNG, 2835 per metre: 72 once rounded', png(64, 48, phys(2835, 1)), 72.009],
+    ['PNG, 3780 per metre: 96 once rounded', png(64, 48, phys(3780, 1)), 96.012],
     // No density: the CLI's library says 72 for the JPEGs. The studio says it does not know.
     ['no density: JPEG without JFIF or EXIF', jpeg(64, 48), null],
     ['no density: JFIF aspect ratio only (units 0)', jpeg(64, 48, jfif(0, 1)), null],
@@ -56,8 +58,10 @@ describe('readImageHeader', () => {
     ['no density: EXIF without a unit of length', jpeg(64, 48, resolution(300, 1)), null],
     ['no density: PNG without pHYs', png(64, 48), null],
     ['no density: PNG, pHYs aspect ratio only', png(64, 48, phys(11811, 0)), null],
-  ])('%s', (_name, bytes, dpi) => {
-    expect(readImageHeader(bytes)).toEqual({ width: 64, height: 48, dpi });
+  ])('%s', (name, bytes, dpi) => {
+    const header = readImageHeader(bytes);
+    expect(header).toEqual({ width: 64, height: 48, dpi: dpi === null ? null : expect.closeTo(dpi, 6) });
+    if (name.includes('once rounded')) expect(`${Math.round(header.dpi!)} once rounded`).toBe(name.split(': ')[1]);
   });
 
   it('gives the size as the image is shown: orientations 5 to 8 turn it by a quarter', () => {
@@ -70,7 +74,7 @@ describe('readImageHeader', () => {
   it("turns a PNG by its eXIf block too, whose resolution comes after pHYs", () => {
     const block = chunk('eXIf', tiff([[ORIENTATION, 3, 6], [X_RESOLUTION, 5, 200], [UNIT, 3, 2]]));
     expect(readImageHeader(png(64, 48, block))).toEqual({ width: 48, height: 64, dpi: 200 });
-    expect(readImageHeader(png(64, 48, block, phys(11811, 1)))).toEqual({ width: 48, height: 64, dpi: 300 });
+    expect(readImageHeader(png(64, 48, block, phys(11811, 1)))).toEqual({ width: 48, height: 64, dpi: expect.closeTo(299.9994, 6) });
   });
 
   it('reads the first EXIF block only, as browsers do', () => {

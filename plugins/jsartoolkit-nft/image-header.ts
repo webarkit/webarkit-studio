@@ -2,8 +2,9 @@
  * The size and resolution of a JPEG or PNG file, read from its header (#221): the NFT dataset generation refuses an
  * image that is too large before decoding it, and starts its form from the dpi the file states. No DOM.
  *
- * A stated density gives the dpi the NFT-Marker-Creator-App reads from it (through sharp), rounded alike. A file that
- * states none gives null, where that app takes 72 for a JPEG and 150 for a PNG.
+ * A stated density is given exactly: 2835 pixels per metre is 72.009 dpi. The NFT-Marker-Creator-App reads it (through
+ * sharp) rounded, as the form does. A file that states none gives null, where that app takes 72 for a JPEG and 150 for
+ * a PNG.
  */
 
 export interface ImageHeader {
@@ -14,7 +15,7 @@ export interface ImageHeader {
 }
 
 /** 0 and 1 are placeholders: a file that means them has no resolution. */
-const dpiOf = (value: number): number | null => (Number.isFinite(value) && Math.round(value) > 1 ? Math.round(value) : null);
+const dpiOf = (value: number): number | null => (Number.isFinite(value) && Math.round(value) > 1 ? value : null);
 
 const text = (view: DataView, at: number, length: number) => String.fromCharCode(...new Uint8Array(view.buffer, view.byteOffset + at, length));
 

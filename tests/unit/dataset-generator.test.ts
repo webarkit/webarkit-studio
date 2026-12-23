@@ -4,10 +4,11 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { formatTrackability, checkTrackability } from '../../plugins/jsartoolkit-nft/trackability';
 import { generateDataset, generatorParams, prepareImage, progressReader, type GeneratorWorker } from '../../plugins/jsartoolkit-nft/dataset-generator';
+import { actionParamValue } from '../../src/app/asset-action';
 import { generateDatasetAction } from '../../plugins/jsartoolkit-nft/dataset-action';
 
 /** A PNG's signature, IHDR and pHYs, and nothing to decode: reading the pixels would fail. */
-function pngHeader(width: number, height: number, dpi?: number): File {
+function pngHeader(width: number, height: number, perMetre = 0): File {
   const bytes = new Uint8Array(33 + 21);
   const view = new DataView(bytes.buffer);
   bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -17,18 +18,34 @@ function pngHeader(width: number, height: number, dpi?: number): File {
   view.setUint32(20, height);
   view.setUint32(33, 9);
   bytes.set([...'pHYs'].map((c) => c.charCodeAt(0)), 37);
-  view.setUint32(41, dpi ? Math.round(dpi / 0.0254) : 0);
-  bytes[49] = dpi ? 1 : 0;
+  view.setUint32(41, perMetre);
+  bytes[49] = perMetre ? 1 : 0;
   return new File([bytes], 'poster.png');
 }
 
 describe('prepareImage', () => {
   it("starts from the file's dpi, and shows the printed size at the dpi of the form", async () => {
-    const form = await prepareImage(pngHeader(1637, 2048, 220));
+    const form = await prepareImage(pngHeader(1637, 2048, 8661)); // 219.99 dpi
     expect(form.params).toEqual({ dpi: 220 });
     expect(form.describe!({ dpi: 220 })).toContain('1637 × 2048 px: 189 × 236.5 mm when printed at 220 dpi');
     expect(form.describe!({ dpi: 110 })).toContain('378 × 472.9 mm when printed at 110 dpi');
     expect(form.describe!({ dpi: 220 })).not.toContain('no resolution');
+  });
+
+  it.each([
+    [2835, 72, '72.009'],
+    [3780, 96, '96.012'],
+  ])('rounds a file of %i pixels per metre to %i dpi, a value the form takes, and says so', async (perMetre, dpi, stated) => {
+    const form = await prepareImage(pngHeader(300, 600, perMetre));
+    expect(form.params).toEqual({ dpi });
+    expect(actionParamValue(generateDatasetAction.params!.dpi, String(form.params!.dpi))).toBe(dpi);
+    expect(form.describe!({ dpi })).toContain(`The file gives ${stated} dpi, rounded to ${dpi}.`);
+  });
+
+  it('says nothing of rounding for a whole number', async () => {
+    const form = await prepareImage(pngHeader(300, 600, 5000)); // 127 dpi exactly
+    expect(form.params).toEqual({ dpi: 127 });
+    expect(form.describe!({ dpi: 127 })).not.toContain('The file gives');
   });
 
   it('starts from 150 dpi for a file that states none, and says so', async () => {

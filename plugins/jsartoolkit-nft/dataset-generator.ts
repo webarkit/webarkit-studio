@@ -63,14 +63,18 @@ export async function prepareImage(file: File, maxPixels = MAX_PIXELS): Promise<
   }
   if (Math.min(width, height) < MIN_SIDE) throw new Error(`${file.name} is ${size}: each side needs at least ${MIN_SIDE} px.`);
 
+  // The form takes whole numbers, and a density per metre or per cm is seldom one.
+  const start = dpi === null ? DEFAULT_DPI : Math.round(dpi);
+  const stated = dpi === null ? null : round(dpi, 4);
   const minutes = Math.round((width * height * DESKTOP_MINUTES_PER_MP) / 1e6);
   return {
-    params: { dpi: dpi ?? DEFAULT_DPI },
+    params: { dpi: start },
     describe(params) {
       const mm = (px: number) => round((px / Number(params.dpi)) * 25.4, 1);
       return [
         `${size}: ${mm(width)} × ${mm(height)} mm when printed at ${params.dpi} dpi.`,
         ...(dpi === null ? ['The file gives no resolution: set the one you print at.'] : []),
+        ...(stated !== null && stated !== start ? [`The file gives ${stated} dpi, rounded to ${start}.`] : []),
         ...(minutes >= 1 ? [`Takes about ${minutes} min on a desktop computer, and longer on a phone or a tablet.`] : []),
       ].join('\n');
     },
