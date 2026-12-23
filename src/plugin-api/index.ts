@@ -109,7 +109,7 @@ export interface AssetActionForm {
 export interface AssetActionRun {
   /** The form's values. */
   params: Record<string, ParamValue>;
-  /** Aborted by Cancel: stop the work. The studio drops whatever the action still returns. */
+  /** Aborted by Cancel, and when a project is opened: stop the work. The studio drops whatever the action still returns. */
   signal: AbortSignal;
   /** `fraction` is 0 to 1; `stage` says what is being done. */
   progress(fraction: number, stage: string): void;

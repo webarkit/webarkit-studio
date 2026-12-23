@@ -137,6 +137,21 @@ test('a file that is no image is refused, with its name (#221)', async ({ page }
   await expect(job(page).getByRole('button', { name: 'Generate' })).toHaveCount(0);
 });
 
+test('an image over the limit is refused from its header, before it is decoded (#221)', async ({ page }) => {
+  // A PNG header of 6000 × 4000 px with no image behind it: decoding it would fail with another message.
+  const header = Buffer.alloc(33);
+  header.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  header.writeUInt32BE(13, 8);
+  header.write('IHDR', 12, 'latin1');
+  header.writeUInt32BE(6000, 16);
+  header.writeUInt32BE(4000, 20);
+  await pick(page, { name: 'photo.png', mimeType: 'image/png', buffer: header });
+  await expect(job(page).getByRole('alert')).toHaveText(
+    'photo.png is 6000 × 4000 px (24 MP): the studio generates a dataset from an image of up to 6.7 MP. Make it smaller, or use the NFT-Marker-Creator-App.',
+  );
+  await expect(job(page).getByRole('button', { name: 'Generate' })).toHaveCount(0);
+});
+
 test("the build serves the generator's licence beside it, and bundles none of it (#221)", async ({ page }) => {
   for (const file of GENERATOR_FILES) expect((await page.request.get(`/${GENERATOR_DIR}${file}`)).status(), file).toBe(200);
   expect(await (await page.request.get(`/${GENERATOR_DIR}LICENSE`)).text()).toContain('GNU LESSER GENERAL PUBLIC LICENSE');

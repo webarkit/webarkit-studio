@@ -54,11 +54,22 @@ describe('prepareImage', () => {
     expect(form.describe!({ dpi: 150 })).toContain('The file gives no resolution');
   });
 
-  it('refuses an image over the limit from its header, naming both sizes', async () => {
-    await expect(prepareImage(pngHeader(6000, 4000), 3_352_576)).rejects.toThrow(
-      'poster.png is 6000 × 4000 px (24.0 MP): the studio generates a dataset from an image of up to 3.35 MP. Make it smaller, or use the NFT-Marker-Creator-App.',
+  it('takes an image of the size measured on the devices, either way up, and refuses one pixel column more from its header', async () => {
+    await expect(prepareImage(pngHeader(2315, 2896))).resolves.toBeDefined();
+    await expect(prepareImage(pngHeader(2896, 2315))).resolves.toBeDefined();
+    await expect(prepareImage(pngHeader(2316, 2896))).rejects.toThrow(
+      'poster.png is 2316 × 2896 px (6.71 MP): the studio generates a dataset from an image of up to 6.7 MP. Make it smaller, or use the NFT-Marker-Creator-App.',
     );
-    await expect(prepareImage(pngHeader(1637, 2048), 3_352_576)).resolves.toBeDefined();
+    // Just over: its size is rounded up, never to the limit itself.
+    await expect(prepareImage(pngHeader(1001, 6698))).rejects.toThrow('poster.png is 1001 × 6698 px (6.71 MP)');
+    await expect(prepareImage(pngHeader(6000, 4000))).rejects.toThrow('poster.png is 6000 × 4000 px (24 MP)');
+  });
+
+  it('says how long a tablet or a phone takes, as measured, once that is a minute or more', async () => {
+    const note = async (width: number, height: number) => (await prepareImage(pngHeader(width, height))).describe!({ dpi: 150 });
+    expect(await note(1637, 2048)).toContain('Takes about 15 min on a tablet or a phone, less on a desktop computer. Keep this page open and the screen on.');
+    expect(await note(2315, 2896)).toContain('Takes about 30 min on a tablet or a phone');
+    expect(await note(300, 300)).not.toContain('Takes about');
   });
 
   it("refuses an image under the generator's 28 px", async () => {

@@ -37,16 +37,20 @@ export const DEFAULT_LEVEL = '2';
 /** The generator's KPM_MINIMUM_IMAGE_SIZE. */
 const MIN_SIDE = 28;
 
-/** The most pixels an image may have. Not set yet: it comes from the measures on the devices of #221. */
-export const MAX_PIXELS = Infinity;
+/**
+ * The most pixels an image may have: the largest size measured on a Galaxy Tab S9 and an Oppo A72 (#221), where the
+ * generator's 0.4.0 build finished with a WASM heap of 531 MB. One limit for every device: a page over plain HTTP cannot
+ * read how much memory it has.
+ */
+export const MAX_PIXELS = 2315 * 2896;
 
-/** Minutes a desktop takes for a million pixels, measured on the generator's 0.4.0 build: 52 to 73 s. */
-const DESKTOP_MINUTES_PER_MP = 1.1;
+/** Minutes a tablet or a phone takes for a million pixels, from the same measures: 4.3 to 4.4 at 3.35 and 6.7 MP, 3.9 and 4.7 at 0.84 MP. */
+const MOBILE_MINUTES_PER_MP = 4.5;
 
 const round = (value: number, digits: number) => Number(value.toFixed(digits));
 
 /** Checks an image from its header, before anything is decoded, and starts the form from its resolution. */
-export async function prepareImage(file: File, maxPixels = MAX_PIXELS): Promise<AssetActionForm> {
+export async function prepareImage(file: File): Promise<AssetActionForm> {
   let header;
   try {
     header = readImageHeader(new Uint8Array(await file.arrayBuffer()));
@@ -55,10 +59,10 @@ export async function prepareImage(file: File, maxPixels = MAX_PIXELS): Promise<
   }
   const { width, height, dpi } = header;
   const size = `${width} × ${height} px`;
-  if (width * height > maxPixels) {
+  if (width * height > MAX_PIXELS) {
     throw new Error(
-      `${file.name} is ${size} (${((width * height) / 1e6).toFixed(1)} MP): the studio generates a dataset from an image of up to ` +
-        `${round(maxPixels / 1e6, 2)} MP. Make it smaller, or use the NFT-Marker-Creator-App.`,
+      `${file.name} is ${size} (${Math.ceil((width * height) / 1e4) / 100} MP): the studio generates a dataset from an image of up to ` +
+        `${round(MAX_PIXELS / 1e6, 1)} MP. Make it smaller, or use the NFT-Marker-Creator-App.`,
     );
   }
   if (Math.min(width, height) < MIN_SIDE) throw new Error(`${file.name} is ${size}: each side needs at least ${MIN_SIDE} px.`);
@@ -66,7 +70,7 @@ export async function prepareImage(file: File, maxPixels = MAX_PIXELS): Promise<
   // The form takes whole numbers, and a density per metre or per cm is seldom one.
   const start = dpi === null ? DEFAULT_DPI : Math.round(dpi);
   const stated = dpi === null ? null : round(dpi, 4);
-  const minutes = Math.round((width * height * DESKTOP_MINUTES_PER_MP) / 1e6);
+  const minutes = Math.round((width * height * MOBILE_MINUTES_PER_MP) / 1e6);
   return {
     params: { dpi: start },
     describe(params) {
@@ -75,7 +79,7 @@ export async function prepareImage(file: File, maxPixels = MAX_PIXELS): Promise<
         `${size}: ${mm(width)} × ${mm(height)} mm when printed at ${params.dpi} dpi.`,
         ...(dpi === null ? ['The file gives no resolution: set the one you print at.'] : []),
         ...(stated !== null && stated !== start ? [`The file gives ${stated} dpi, rounded to ${start}.`] : []),
-        ...(minutes >= 1 ? [`Takes about ${minutes} min on a desktop computer, and longer on a phone or a tablet.`] : []),
+        ...(minutes >= 1 ? [`Takes about ${minutes} min on a tablet or a phone, less on a desktop computer. Keep this page open and the screen on.`] : []),
       ].join('\n');
     },
   };
