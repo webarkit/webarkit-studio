@@ -6,8 +6,9 @@
  * (`artoolkit5.controller`, `artoolkit5.pattern`), so two plugins never clash
  * with each other or with the built-in nodes.
  */
-import type { NodeDefinition } from '../nodes/catalog';
+import type { NodeDefinition, ParamSpec } from '../nodes/catalog';
 import { assetKindOfExtension, isCoreAssetKind, pluginAssetKind, type AssetKindDefinition } from './assets';
+import type { ParamValue } from './graph';
 import { isSocketType } from './sockets';
 
 /** The plugin API version this studio implements (src/plugin-api). */
@@ -98,6 +99,19 @@ function checkAssetKinds(kinds: readonly AssetKindDefinition[], problems: string
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 
+/** A param of an asset action's form, as the plugin API declares it (AssetActionParam). */
+type AssetActionParam = Extract<ParamSpec, { kind: 'number' | 'select' }>;
+
+/** The value of a field of an asset action's form (#221), or null if its text is not one the param takes. The check of a default uses it too. */
+export function actionParamValue(spec: AssetActionParam, text: string): ParamValue | null {
+  if (spec.kind === 'select') return Object.values(spec.options).includes(text) ? text : null;
+  const value = text.trim() === '' ? NaN : Number(text);
+  if (!Number.isFinite(value) || value < (spec.min ?? -Infinity) || value > (spec.max ?? Infinity)) return null;
+  // As the number field counts them: from `min`. The tolerance is for steps such as 0.1.
+  const steps = spec.step ? (value - (spec.min ?? 0)) / spec.step : 0;
+  return Math.abs(steps - Math.round(steps)) < 1e-6 ? value : null;
+}
+
 /** Adds the problems of a plugin's asset actions (#221) to `problems`. `ownKinds`: the ids of the plugin's asset kinds. */
 function checkAssetActions(actions: unknown, ownKinds: ReadonlySet<string>, problems: string[]): void {
   if (actions === undefined) return;
@@ -133,8 +147,21 @@ function checkAssetActions(actions: unknown, ownKinds: ReadonlySet<string>, prob
       if (typeof spec.label !== 'string' || !spec.label.trim()) problems.push(`${param} has no label`);
       const { default: initial } = spec;
       if (spec.kind === 'number') {
+        const { min = -Infinity, max = Infinity, step } = spec as { min?: number; max?: number; step?: number };
+        const before = problems.length;
+        for (const name of ['min', 'max', 'step']) {
+          if (spec[name] !== undefined && !Number.isFinite(spec[name])) problems.push(`${param}: ${name} must be a finite number`);
+        }
+        if (problems.length === before) {
+          if (min > max) problems.push(`${param}: its min ${min} is above its max ${max}`);
+          if (step !== undefined && step <= 0) problems.push(`${param}: step must be above 0`);
+        }
+        const sound = problems.length === before;
         if (typeof initial !== 'number' || !Number.isFinite(initial)) problems.push(`${param}: the default must be a number`);
-        else if (initial < Number(spec.min ?? -Infinity) || initial > Number(spec.max ?? Infinity)) problems.push(`${param}: the default ${initial} is outside its range`);
+        // By the form's own rule, which needs sound limits.
+        else if (sound && actionParamValue(spec as unknown as AssetActionParam, String(initial)) === null) {
+          problems.push(`${param}: the default ${initial} is ${initial < min || initial > max ? 'outside its range' : 'not on its step'}`);
+        }
       } else {
         const options = isRecord(spec.options) ? Object.values(spec.options) : [];
         if (options.some((option) => typeof option !== 'string')) problems.push(`${param}: its options must be text`);

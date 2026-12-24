@@ -219,6 +219,10 @@ describe('asset actions (#221)', () => {
     expect(withActions(undefined)).toEqual([]);
   });
 
+  it('accepts a number with a min, a max and a step its default is on', () => {
+    expect(withActions([action({ params: { size: { kind: 'number', label: 'Size', default: 0.7, min: 0.1, max: 1, step: 0.1 } } })])).toEqual([]);
+  });
+
   it('may offer extensions of ordinary files: they filter its picker and claim nothing', () => {
     expect(withActions([action({ extensions: ['glb', 'mk1'] })])).toEqual([]);
   });
@@ -238,6 +242,13 @@ describe('asset actions (#221)', () => {
     ['a param of another kind', [action({ params: { name: { kind: 'string', label: 'Name', default: '' } } })], /param "name" must be a number or a select/],
     ['a number whose default is not one', [action({ params: { dpi: { kind: 'number', label: 'dpi', default: '150' } } })], /param "dpi": the default must be a number/],
     ['a number whose default is out of its range', [action({ params: { dpi: { kind: 'number', label: 'dpi', default: 0, min: 1 } } })], /param "dpi": the default 0 is outside its range/],
+    ['a min that is not a number', [action({ params: { dpi: { kind: 'number', label: 'dpi', default: 150, min: '1' } } })], /param "dpi": min must be a finite number/],
+    ['a max that is not finite', [action({ params: { dpi: { kind: 'number', label: 'dpi', default: 150, max: Infinity } } })], /param "dpi": max must be a finite number/],
+    ['a step that is not a number', [action({ params: { dpi: { kind: 'number', label: 'dpi', default: 150, step: 'any' } } })], /param "dpi": step must be a finite number/],
+    ['a min above the max', [action({ params: { dpi: { kind: 'number', label: 'dpi', default: 150, min: 200, max: 100 } } })], /param "dpi": its min 200 is above its max 100/],
+    ['a step of 0', [action({ params: { dpi: { kind: 'number', label: 'dpi', default: 150, step: 0 } } })], /param "dpi": step must be above 0/],
+    ['a step below 0', [action({ params: { dpi: { kind: 'number', label: 'dpi', default: 150, step: -1 } } })], /param "dpi": step must be above 0/],
+    ['a number whose default is off its step', [action({ params: { dpi: { kind: 'number', label: 'dpi', default: 150, min: 1, step: 100 } } })], /param "dpi": the default 150 is not on its step/],
     ['a select with an option that is no text', [action({ params: { level: { kind: 'select', label: 'Level', default: 2, options: { Few: 2 } } } })], /param "level": its options must be text/],
     ['a param with no label', [action({ params: { dpi: { kind: 'number', default: 1 } } })], /param "dpi" has no label/],
     ['a select whose default is no option', [action({ params: { level: { kind: 'select', label: 'Level', default: '9', options: { Few: '0' } } } })], /param "level": the default "9" is not one of its options/],

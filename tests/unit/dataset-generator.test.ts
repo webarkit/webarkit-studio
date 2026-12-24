@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { formatTrackability, checkTrackability } from '../../plugins/jsartoolkit-nft/trackability';
 import { generateDataset, generatorParams, prepareImage, progressReader, type GeneratorWorker } from '../../plugins/jsartoolkit-nft/dataset-generator';
-import { actionParamValue } from '../../src/app/asset-action';
+import { actionParamValue } from '../../src/core/plugins';
 import { generateDatasetAction } from '../../plugins/jsartoolkit-nft/dataset-action';
 
 /** A PNG's signature, IHDR and pHYs, and nothing to decode: reading the pixels would fail. */

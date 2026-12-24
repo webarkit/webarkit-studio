@@ -1,9 +1,10 @@
 // The assets panel's plugin actions (#221): what an action returns is stored like an upload, or not at all.
 // A made-up plugin kind, so none of it can depend on the jsartoolkitNFT plugin.
 import { beforeAll, describe, expect, it } from 'vitest';
-import { actionParamValue, errorText, runAssetAction } from '../../src/app/asset-action';
+import { errorText, runAssetAction } from '../../src/app/asset-action';
 import { AssetStore, memoryBackend } from '../../src/assets/asset-store';
 import { registerAssetKinds } from '../../src/core/assets';
+import { actionParamValue } from '../../src/core/plugins';
 import type { AssetAction, AssetActionResult } from '../../src/plugin-api';
 
 beforeAll(() => registerAssetKinds([{ id: 'acmeMarker', label: 'Acme marker', extensions: ['mk1', 'mk2'] }]));

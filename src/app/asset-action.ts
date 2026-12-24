@@ -4,22 +4,11 @@
  */
 import type { AssetStore, StoredAsset } from '../assets/asset-store';
 import { assetKindLabel, pluginAssetKind } from '../core/assets';
-import type { ParamValue } from '../core/graph';
-import type { AssetAction, AssetActionParam, AssetActionResult, AssetActionRun } from '../plugin-api';
+import type { AssetAction, AssetActionResult, AssetActionRun } from '../plugin-api';
 
 export interface AssetActionOutcome {
   asset: StoredAsset;
   report?: string;
-}
-
-/** The value of a form's field, or null if its text is not one the param takes. */
-export function actionParamValue(spec: AssetActionParam, text: string): ParamValue | null {
-  if (spec.kind === 'select') return Object.values(spec.options).includes(text) ? text : null;
-  const value = text.trim() === '' ? NaN : Number(text);
-  if (!Number.isFinite(value) || value < (spec.min ?? -Infinity) || value > (spec.max ?? Infinity)) return null;
-  // As the number field counts them: from `min`. The tolerance is for steps such as 0.1.
-  const steps = spec.step ? (value - (spec.min ?? 0)) / spec.step : 0;
-  return Math.abs(steps - Math.round(steps)) < 1e-6 ? value : null;
 }
 
 /** The message of whatever a plugin threw, which may be anything. */

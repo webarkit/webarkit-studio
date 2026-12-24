@@ -34,6 +34,34 @@ const savedSizes = (page: Page, ref: string) =>
     return Object.fromEntries(Object.entries(all.find((a) => a.id === id)!.files).map(([ext, blob]) => [ext, blob.size]));
   }, new URL(ref).host || ref.split('/')[2]);
 
+/** Saves the project as it is, and returns what opens it again as other.zip. */
+async function savedProject(page: Page): Promise<() => Promise<void>> {
+  await page.click('#export-menu summary');
+  const [project] = await Promise.all([page.waitForEvent('download'), page.click('[data-exporter=project]')]);
+  const buffer = readFileSync(await project.path());
+  return async () => {
+    // The log is one text.
+    const opened = async () => (await page.locator('#log').innerText()).split('project other.zip').length - 1;
+    const before = await opened();
+    await page.setInputFiles('#file-import', { name: 'other.zip', mimeType: 'application/zip', buffer });
+    await expect.poll(opened).toBe(before + 1);
+  };
+}
+
+/** A PNG header with no image behind it: its size can be read, and decoding it fails. */
+function pngHeader(width: number, height: number) {
+  const header = Buffer.alloc(33);
+  header.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  header.writeUInt32BE(13, 8);
+  header.write('IHDR', 12, 'latin1');
+  header.writeUInt32BE(width, 16);
+  header.writeUInt32BE(height, 20);
+  return header;
+}
+
+/** Whether leaving the page now would ask first. */
+const asksToLeave = (page: Page) => page.evaluate(() => !window.dispatchEvent(new Event('beforeunload', { cancelable: true })));
+
 test.beforeEach(async ({ page }) => {
   await openStudio(page);
 });
@@ -102,17 +130,80 @@ test('Cancel leaves no asset and stops the worker, and another run works (#221)'
 });
 
 test('opening a project ends the run: its dataset never lands in the other project (#221)', async ({ page }) => {
-  await page.click('#export-menu summary');
-  const [project] = await Promise.all([page.waitForEvent('download'), page.click('[data-exporter=project]')]);
+  const openProject = await savedProject(page);
   await pick(page);
   await generate(page);
   await expect(job(page)).toContainText('Tracking points, scale 1 of');
-  await page.setInputFiles('#file-import', { name: 'other.zip', mimeType: 'application/zip', buffer: readFileSync(await project.path()) });
-  await expect(page.locator('#log')).toContainText('project other.zip');
+  await openProject();
   await expect(page.locator('#log')).toContainText('my poster.jpg: cancelled');
   await expect(job(page)).toBeHidden();
   await expect.poll(() => page.workers().filter((w) => w.url().includes(GENERATOR_DIR)).length).toBe(0);
   await expect(panel(page).locator('.asset')).toHaveCount(0);
+});
+
+test('opening a project closes a form or an error on display (#221)', async ({ page }) => {
+  const openProject = await savedProject(page);
+  await pick(page);
+  await expect(job(page).getByRole('button', { name: 'Generate' })).toBeVisible();
+  await openProject();
+  await expect(job(page)).toBeHidden();
+  await pick(page, { name: 'notes.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('not an image') });
+  await expect(job(page).getByRole('alert')).toBeVisible();
+  await openProject();
+  await expect(job(page)).toBeHidden();
+  await expect(panel(page).locator('.asset')).toHaveCount(0);
+});
+
+test('a file still being read when a project opens shows no form (#221)', async ({ page }) => {
+  const openProject = await savedProject(page);
+  // The action's code is loaded when a file is picked: held here, so that its form is still to come.
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  let chunk = '';
+  await page.route(/dataset-generator-[^/]*\.js$/, async (route) => {
+    chunk = route.request().url();
+    await held;
+    await route.continue();
+  });
+  await pick(page);
+  await expect(job(page)).toContainText('Reading…');
+  await expect.poll(() => chunk).not.toBe('');
+  await openProject();
+  await expect(job(page)).toBeHidden();
+  release();
+  // The same module: once it is here, the action has it too, and a form would show right after.
+  await page.evaluate(async (url) => {
+    await import(url);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }, chunk);
+  await expect(job(page)).toBeHidden();
+  // Control: with the chunk here, a form does show.
+  await pick(page);
+  await expect(job(page).getByRole('button', { name: 'Generate' })).toBeVisible();
+});
+
+test('leaving the page asks first during a run only (#221)', async ({ page }) => {
+  await pick(page);
+  await expect(job(page).getByRole('button', { name: 'Generate' })).toBeVisible();
+  expect(await asksToLeave(page), 'with the form').toBe(false);
+  await generate(page);
+  await expect(job(page).getByRole('progressbar')).toBeVisible();
+  expect(await asksToLeave(page), 'during a run').toBe(true);
+  await job(page).getByRole('button', { name: 'Cancel' }).click();
+  await expect(job(page)).toBeHidden();
+  expect(await asksToLeave(page), 'after a cancel').toBe(false);
+
+  await pick(page, { name: 'broken.png', mimeType: 'image/png', buffer: pngHeader(300, 300) });
+  await generate(page);
+  await expect(job(page).getByRole('alert')).toBeVisible();
+  expect(await asksToLeave(page), 'after an error').toBe(false);
+
+  await pick(page);
+  await generate(page);
+  await expect(job(page).getByRole('progressbar')).toBeVisible();
+  expect(await asksToLeave(page), 'during another run').toBe(true);
+  await expect(job(page).locator('.asset-report')).toBeVisible({ timeout: 60_000 });
+  expect(await asksToLeave(page), 'after a run').toBe(false);
 });
 
 test('from the keyboard, the focus follows the run, and its end is announced (#221)', async ({ page }) => {
@@ -138,14 +229,8 @@ test('a file that is no image is refused, with its name (#221)', async ({ page }
 });
 
 test('an image over the limit is refused from its header, before it is decoded (#221)', async ({ page }) => {
-  // A PNG header of 6000 × 4000 px with no image behind it: decoding it would fail with another message.
-  const header = Buffer.alloc(33);
-  header.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-  header.writeUInt32BE(13, 8);
-  header.write('IHDR', 12, 'latin1');
-  header.writeUInt32BE(6000, 16);
-  header.writeUInt32BE(4000, 20);
-  await pick(page, { name: 'photo.png', mimeType: 'image/png', buffer: header });
+  // Nothing to decode in it: that would fail with another message.
+  await pick(page, { name: 'photo.png', mimeType: 'image/png', buffer: pngHeader(6000, 4000) });
   await expect(job(page).getByRole('alert')).toHaveText(
     'photo.png is 6000 × 4000 px (24 MP): the studio generates a dataset from an image of up to 6.7 MP. Make it smaller, or use the NFT-Marker-Creator-App.',
   );

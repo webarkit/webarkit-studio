@@ -8,8 +8,9 @@
 import { assetKindIds, assetKindLabel, assetRef, MODEL_EXTENSIONS, pluginAssetKinds } from '../core/assets';
 import { assetSize, type AssetStore } from '../assets/asset-store';
 import type { ParamValue } from '../core/graph';
+import { actionParamValue } from '../core/plugins';
 import type { AssetAction, AssetActionForm } from '../plugin-api';
-import { actionParamValue, errorText, runAssetAction } from './asset-action';
+import { errorText, runAssetAction } from './asset-action';
 
 /** What the upload picker offers: the plugins' files, then the built-in ones. */
 export const uploadAccept = () =>
@@ -55,7 +56,8 @@ function element<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<H
 /**
  * The plugins' asset actions (#221): a button each, and one job at a time in `job`, from the file's form to the report.
  * Every text comes from a plugin or a file name, so all of it is set as text, never as markup.
- * `status` is announced by screen readers, so it outlives what `job` shows. Returns what cancels the running job.
+ * `status` is announced by screen readers, so it outlives what `job` shows.
+ * Returns what ends whatever `job` shows: a file being read, a form, a run or a result.
  */
 function mountAssetActions(
   { buttons, job, status }: { buttons: HTMLElement; job: HTMLElement; status: HTMLElement },
@@ -161,9 +163,13 @@ function mountAssetActions(
     const cancel = element('button', { textContent: 'Cancel', onclick: () => abort.abort() });
     show([title(file), bar, element('div', { className: 'asset-job-stage' }, stage, elapsed), cancel], cancel);
     setBusy(true);
+    // A run takes minutes, and a reload or a closed tab loses it. A mobile browser may not ask.
+    const askToStay = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener('beforeunload', askToStay);
     /** Ends the job before its last view shows: a disabled button cannot take the focus. */
     const end = () => {
       clearInterval(timer);
+      window.removeEventListener('beforeunload', askToStay);
       running = undefined;
       setBusy(false);
     };
@@ -198,12 +204,17 @@ function mountAssetActions(
     }
   }
 
-  return () => running?.abort();
+  return () => {
+    turn++; // a file still being read shows no form
+    if (running) running.abort(); // runJob() closes its view
+    else hide();
+  };
 }
 
 /**
  * `inUse(id)`: where the asset is used (asked before removing it). `actions`: the plugins' asset actions (#221).
- * `cancelJob()` ends a running action, which can take minutes: what it makes belongs to the project it started in.
+ * `cancelJob()` ends an action at any stage, from the file being read to its result on display: a file picked, and what
+ * an action makes from it, belong to the project they were picked in.
  */
 export function mountAssetsPanel(
   container: HTMLElement,

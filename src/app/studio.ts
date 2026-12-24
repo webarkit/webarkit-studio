@@ -563,7 +563,7 @@ fileInput.onchange = async () => {
       }
       // One step in the queue: overtaken before it starts, it touches nothing; once started, it arrives whole.
       const applied = await loads.run(ticket, async () => {
-        assetsPanel.cancelJob(); // it would add its asset to the project being opened (#221)
+        assetsPanel.cancelJob(); // a run or a form left open would add its asset to the project being opened (#221)
         await assetStore.replaceAll(project.assets);
         if (library) {
           macroLibrary.replace(library.library);

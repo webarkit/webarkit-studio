@@ -407,13 +407,14 @@ assetActions: [
 - The panel gives it a button, a file picker, a form, a progress bar and a Cancel button. One action runs at a
   time.
 - `params` are `number` and `select` params. The form refuses a number outside `min` and `max`, or off the
-  `step` when one is set.
+  `step` when one is set, counted from `min`. `validatePlugin()` refuses a `min`, `max` or `step` that is not a
+  finite number, a `min` above `max`, a `step` that is not above 0, and a default the form would refuse.
 - `prepare` (optional) reads the file before the form shows. It gives the fields' first values and a text under
   them, and refuses the file by throwing: the panel shows the error's message.
 - `run` returns the asset's files by extension, exactly those of the kind. The studio names them after the
   source file and stores them like an upload. The source file is not kept. An error stores nothing and is shown.
-- **Cancel** aborts `signal`, and so does opening a project. Stop the work then: the studio drops whatever the
-  action still returns.
+- **Cancel** aborts `signal`, and so does opening a project, which also closes a form or a result on display.
+  Stop the work then: the studio drops whatever the action still returns.
 - `report` is shown in the panel as plain text and is not saved.
 - Do long work in a worker, and load the code with a dynamic `import()` in `prepare` and `run`, so that it costs
   nothing until it is used.
