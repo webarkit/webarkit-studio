@@ -13,7 +13,7 @@ registry, node implementations, the renderer adapters, the source export or the 
 - `public/graphs/`
 
 It is tool-agnostic. The Claude Code agent `.claude/agents/graph-reviewer.md` runs
-it, and any other tool can run it from a prompt ("review `git diff dev...HEAD`
+it, and any other tool can run it from a prompt ("run `git fetch origin`, then review `git diff origin/dev...HEAD`
 against `docs/agents/checklists/graph-review.md`"). [`AGENTS.md`](../../../AGENTS.md)
 wins on conflict.
 
@@ -38,7 +38,7 @@ A format change requires all of:
 - a line under `## [Unreleased]` in `CHANGELOG.md`.
 
 Not a format change: a new node type, or a new **optional** input or param with a default.
-Compare the catalog before and after (`git diff dev...HEAD -- src/nodes/catalog.ts`)
+Compare the catalog before and after (`git diff origin/dev...HEAD -- src/nodes/catalog.ts`)
 key by key; a renamed key looks like one removal plus one addition.
 
 ## 2. Catalog / registry consistency
@@ -62,6 +62,9 @@ key by key; a renamed key looks like one removal plus one addition.
 - A changed core socket (`CORE_SOCKET_TYPES`) or value type it carries is a breaking change of
   the plugin API: `PLUGIN_API_VERSION` is bumped, and the major version of `packages/studio-plugin-api/`.
   The values of `renderer`, `rendererInfo`, `scene`, `sceneObject`, `geometry`, `material`, `texture` and `meshData` are the exception: they are studio internals.
+- An addition to the plugin API (a new optional field, core socket type or reserved namespace, or more that a plugin may
+  return) takes a minor version of `packages/studio-plugin-api/` in the same PR, while `PLUGIN_API_VERSION` stays
+  (AGENTS.md, "Plugins"; #227, #233).
 - A new category updates `NodeCategory`, `CATEGORY_ORDER`, its colour in `src/app/studio.css` (`--cat-*` and `.cat-*`), the `category` description of `catalog_list` and the README if it lists categories (#197). Since `NodeCategory` is in the plugin API's types, it also takes a minor version of `packages/studio-plugin-api/`, while `PLUGIN_API_VERSION` stays.
 
 ## 3. Naming
