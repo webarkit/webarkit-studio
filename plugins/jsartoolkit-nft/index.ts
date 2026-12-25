@@ -7,6 +7,7 @@
  */
 import type { GraphNode, StudioPlugin } from '@webarkit/studio-plugin-api';
 import { ASSET_KINDS, NODES, SOCKETS } from './catalog';
+import { generateDatasetAction } from './dataset-action';
 import { PLUGIN_ID } from './nft-session';
 import { simulatedController } from './simulated';
 import { artkCameraParams, artkController, artkNativeFilter, artkNftDataset, artkSettings } from './nodes';
@@ -30,6 +31,8 @@ const plugin: StudioPlugin = {
   nodes: NODES,
   sockets: SOCKETS,
   assetKinds: ASSET_KINDS,
+  // The studio only (#221): see exportFiles.
+  assetActions: [generateDatasetAction],
   factories: {
     'jsartoolkitNFT.cameraParams': artkCameraParams,
     'jsartoolkitNFT.dataset': artkNftDataset,
@@ -40,6 +43,8 @@ const plugin: StudioPlugin = {
   exportFiles: [
     // This module's chunk: left out of apps whose graph does not use the plugin.
     { kind: 'module', module: 'plugins/jsartoolkit-nft/index.ts' },
+    // The dataset generation (#221) is in no app. The player's build has its chunk, since it has this manifest.
+    { kind: 'module', module: 'plugins/jsartoolkit-nft/dataset-generator.ts', needed: () => false },
     // The facade's worker of each build (each embeds its WASM): only the one the controllers use.
     ...workerExportFiles,
   ],

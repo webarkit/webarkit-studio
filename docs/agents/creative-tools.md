@@ -88,7 +88,9 @@ installer has not.
 
 ### NFT generator
 
-Either the Python package or the Node app:
+The studio generates a dataset itself: *Generate NFT dataset…* in the assets panel, with the same core and this
+guide's check at the end (README, "Assets"). It takes a JPEG or a PNG of up to 6.7 megapixels. For a larger image, or
+from the command line, use the Python package or the Node app:
 
 ```bash
 pip install nft-marker-creator
@@ -103,7 +105,8 @@ python -m pip install nft-marker-creator
 python -c "import nft_marker_creator as nmc; print(nmc.create('marker.jpg', output_dir='generated', threads=4))"
 ```
 
-Or clone the Node app, run `npm install`, then `cd src` and `node NFTMarkerCreator.js -i marker.jpg -noConf`.
+Or clone the Node app, run `npm install`, then `cd src` and `node NFTMarkerCreator.js -i marker.jpg`.
+Version 0.4.0 asks nothing with no flag, and its `-NoConf` turns the confirmation *on*: leave it out.
 The Node app writes to its `src/output/`. Both read the print resolution from the JPEG header,
 and the Python package falls back to 150 dpi when there is none. `--dpi` overrides it. They share
 the same core: on the example marker both wrote datasets with the same check results, and the Python
@@ -121,8 +124,8 @@ npm run trackability -- generated/scribbles --json    # the report as JSON
 ```
 
 The exit code is 0 for a good or fair dataset, 1 for a poor one and 2 on an error. The logic is in
-`plugins/jsartoolkit-nft/trackability.ts`, a set of pure functions over the file bytes, so the
-editor can call it too.
+`plugins/jsartoolkit-nft/trackability.ts`, a set of pure functions over the file bytes, which the
+assets panel also calls on a dataset it generates.
 
 An agent can ask the studio's MCP server instead: `trackability_check` takes the same path and
 returns the same report as `--json`, with the default thresholds. A poor dataset is a result there
@@ -215,8 +218,3 @@ size.
   add detailed, varied drawing there without repeating what is already on the left."
 - *Blender:* "Model a low-poly lantern about 8 cm tall, origin at the bottom centre, apply all
   transforms, and export it as a .glb with embedded textures to generated/lantern.glb."
-
-## Left for later
-
-- **Dataset generation in the editor.** The roadmap's in-editor generation would run the generator
-  in a worker and show this report before the upload.

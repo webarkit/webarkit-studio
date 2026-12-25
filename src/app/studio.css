@@ -39,7 +39,7 @@ button:disabled { opacity: 0.4; cursor: default; }
 .palette { border-right: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; background: var(--panel); }
 /* Node buttons scroll; the assets panel stays visible at the bottom of the column. */
 #palette { flex: 1; min-height: 0; overflow: auto; padding: 0 10px 10px; }
-#assets-panel { flex: none; max-height: 40%; overflow: auto; padding: 0 10px 10px; border-top: 1px solid var(--border); }
+#assets-panel { position: relative; flex: none; max-height: 40%; overflow: auto; padding: 0 10px 10px; border-top: 1px solid var(--border); }
 .palette h3 { margin: 12px 0 6px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
 .palette button small { display: block; font-size: 10px; color: var(--muted); }
 .asset-list { list-style: none; margin: 6px 0 0; padding: 0; }
@@ -48,6 +48,22 @@ button:disabled { opacity: 0.4; cursor: default; }
 .asset small { grid-column: 1; font-size: 10px; color: var(--muted); }
 .asset .asset-remove { grid-row: 1 / span 2; grid-column: 2; width: auto; margin: 0; padding: 0 6px; border: none; background: transparent; color: var(--muted); font-size: 16px; }
 .asset .asset-remove:hover { color: var(--accent); }
+/* A plugin's asset action (#221): the form, the progress and the report. Its long texts wrap or scroll in place, never the panel. */
+.asset-job { margin: 6px 0; padding: 6px; border: 1px solid var(--border); border-radius: 6px; min-width: 0; }
+.asset-job[hidden] { display: none; }
+.asset-job-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; margin-bottom: 4px; }
+.asset-job label { display: block; font-size: 11px; color: var(--muted); margin-bottom: 4px; }
+.asset-job label > * { display: block; width: 100%; margin-top: 2px; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 4px; padding: 3px 6px; font: inherit; }
+.asset-job-about, .asset-error { margin: 4px 0; font-size: 11px; white-space: pre-line; overflow-wrap: anywhere; }
+.asset-job-about { color: var(--muted); }
+.asset-error { color: var(--accent); }
+.asset-job-buttons { display: flex; gap: 4px; }
+.asset-job progress { display: block; width: 100%; }
+.asset-job-stage { display: flex; justify-content: space-between; gap: 6px; margin: 4px 0; font-size: 11px; color: var(--muted); }
+/* Only for screen readers: the job shows the same. Placed in the panel, which clips it: against the page, it would make the page scroll. */
+.asset-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.asset-job-clock { font-variant-numeric: tabular-nums; }
+.asset-report { margin: 4px 0; overflow-x: auto; font: 10.5px/1.45 ui-monospace, monospace; white-space: pre; user-select: text; }
 .toolbar #graph-name { width: 16ch; min-width: 6ch; flex-shrink: 1; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px; font: inherit; }
 .palette input[type='search'] { width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px; font: inherit; }
 .palette button[hidden], .palette-group[hidden], .palette-subgroup[hidden] { display: none; }

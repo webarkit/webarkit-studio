@@ -6,8 +6,9 @@
  * (`artoolkit5.controller`, `artoolkit5.pattern`), so two plugins never clash
  * with each other or with the built-in nodes.
  */
-import type { NodeDefinition } from '../nodes/catalog';
+import type { NodeDefinition, ParamSpec } from '../nodes/catalog';
 import { assetKindOfExtension, isCoreAssetKind, pluginAssetKind, type AssetKindDefinition } from './assets';
+import type { ParamValue } from './graph';
 import { isSocketType } from './sockets';
 
 /** The plugin API version this studio implements (src/plugin-api). */
@@ -26,6 +27,7 @@ export interface PluginManifest {
   simulatedTrackers?: Record<string, unknown>;
   sockets?: Array<{ id: string; label: string; color: string }>;
   assetKinds?: readonly AssetKindDefinition[];
+  assetActions?: unknown;
 }
 
 /** Loaded plugins: id → version. Written only by installPlugin (src/plugins/host.ts), read by validateGraph(). */
@@ -95,11 +97,86 @@ function checkAssetKinds(kinds: readonly AssetKindDefinition[], problems: string
   return ids;
 }
 
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/** A param of an asset action's form, as the plugin API declares it (AssetActionParam). */
+type AssetActionParam = Extract<ParamSpec, { kind: 'number' | 'select' }>;
+
+/** The value of a field of an asset action's form (#221), or null if its text is not one the param takes. The check of a default uses it too. */
+export function actionParamValue(spec: AssetActionParam, text: string): ParamValue | null {
+  if (spec.kind === 'select') return Object.values(spec.options).includes(text) ? text : null;
+  const value = text.trim() === '' ? NaN : Number(text);
+  if (!Number.isFinite(value) || value < (spec.min ?? -Infinity) || value > (spec.max ?? Infinity)) return null;
+  // As the number field counts them: from `min`. The tolerance is for steps such as 0.1.
+  const steps = spec.step ? (value - (spec.min ?? 0)) / spec.step : 0;
+  return Math.abs(steps - Math.round(steps)) < 1e-6 ? value : null;
+}
+
+/** Adds the problems of a plugin's asset actions (#221) to `problems`. `ownKinds`: the ids of the plugin's asset kinds. */
+function checkAssetActions(actions: unknown, ownKinds: ReadonlySet<string>, problems: string[]): void {
+  if (actions === undefined) return;
+  if (!Array.isArray(actions)) {
+    problems.push('assetActions must be an array');
+    return;
+  }
+  for (const [i, action] of actions.entries()) {
+    if (!isRecord(action)) {
+      problems.push(`asset action ${i + 1} must be an object`);
+      continue;
+    }
+    const labelled = typeof action.label === 'string' && action.label.trim() !== '';
+    const name = labelled ? `asset action "${String(action.label)}"` : `asset action ${i + 1}`;
+    if (!labelled) problems.push(`${name} has no label`);
+    if (typeof action.kind !== 'string' || !ownKinds.has(action.kind)) problems.push(`${name}: "${String(action.kind)}" is not one of the plugin's asset kinds`);
+    // They filter the action's own picker, so another kind's extension is no clash.
+    const extensions: unknown[] = Array.isArray(action.extensions) ? action.extensions : [];
+    if (extensions.length === 0) problems.push(`${name} needs at least one extension`);
+    for (const [at, ext] of extensions.entries()) {
+      if (typeof ext !== 'string' || !EXTENSION.test(ext)) problems.push(`${name}: extension "${String(ext)}" must be lower-case letters and digits, without the dot`);
+      if (extensions.indexOf(ext) !== at) problems.push(`${name}: extension "${String(ext)}" is listed twice`);
+    }
+    if (typeof action.run !== 'function') problems.push(`${name}: run must be a function`);
+    if (action.prepare !== undefined && typeof action.prepare !== 'function') problems.push(`${name}: prepare must be a function`);
+    if (action.params !== undefined && !isRecord(action.params)) problems.push(`${name}: params must be an object`);
+    for (const [key, spec] of Object.entries(isRecord(action.params) ? action.params : {})) {
+      const param = `${name}: param "${key}"`;
+      if (!isRecord(spec) || (spec.kind !== 'number' && spec.kind !== 'select')) {
+        problems.push(`${param} must be a number or a select`);
+        continue;
+      }
+      if (typeof spec.label !== 'string' || !spec.label.trim()) problems.push(`${param} has no label`);
+      const { default: initial } = spec;
+      if (spec.kind === 'number') {
+        const { min = -Infinity, max = Infinity, step } = spec as { min?: number; max?: number; step?: number };
+        const before = problems.length;
+        for (const name of ['min', 'max', 'step']) {
+          if (spec[name] !== undefined && !Number.isFinite(spec[name])) problems.push(`${param}: ${name} must be a finite number`);
+        }
+        if (problems.length === before) {
+          if (min > max) problems.push(`${param}: its min ${min} is above its max ${max}`);
+          if (step !== undefined && step <= 0) problems.push(`${param}: step must be above 0`);
+        }
+        const sound = problems.length === before;
+        if (typeof initial !== 'number' || !Number.isFinite(initial)) problems.push(`${param}: the default must be a number`);
+        // By the form's own rule, which needs sound limits.
+        else if (sound && actionParamValue(spec as unknown as AssetActionParam, String(initial)) === null) {
+          problems.push(`${param}: the default ${initial} is ${initial < min || initial > max ? 'outside its range' : 'not on its step'}`);
+        }
+      } else {
+        const options = isRecord(spec.options) ? Object.values(spec.options) : [];
+        if (options.some((option) => typeof option !== 'string')) problems.push(`${param}: its options must be text`);
+        if (!options.includes(initial)) problems.push(`${param}: the default "${String(initial)}" is not one of its options`);
+      }
+    }
+  }
+}
+
 /**
  * Throws PluginValidationError listing every problem: id (plain identifier,
  * not reserved, not loaded twice), version, API version, node and socket
  * prefixes, one factory per node, known socket types on every port, its simulated
- * trackers (#217), its asset kinds, and known asset kinds on every param.
+ * trackers (#217), its asset kinds and the
+ * actions that make them (#221), and known asset kinds on every param.
  * `installed`: ids of the plugins already loaded.
  */
 export function validatePlugin(plugin: PluginManifest, env: { installed: readonly string[] } = { installed: Object.keys(LOADED_PLUGINS) }): void {
@@ -166,6 +243,8 @@ export function validatePlugin(plugin: PluginManifest, env: { installed: readonl
       }
     }
   }
+
+  checkAssetActions(plugin.assetActions, ownKinds, problems);
 
   if (problems.length) throw new PluginValidationError(String(id), problems);
 }

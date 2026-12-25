@@ -24,6 +24,7 @@ const plugin: StudioPlugin = {
   simulatedTrackers: { 'acme.tracker': simulatedAcmeTracker }, // optional, see "Scene view"
   sockets: [{ id: 'acme.marker', label: 'Acme marker', color: '#ffb74d' }],
   assetKinds: [/* see "Asset kinds" */],
+  assetActions: [/* optional, see "Asset actions" */],
   exportFiles: [/* see below */],
   crossOriginIsolation: (nodes) => false, // optional, see "Cross-origin isolation"
 };
@@ -43,7 +44,8 @@ and refuses it with the list of problems if:
 - a simulated tracker has no node definition, or is not a function (see "Scene view");
 - a port uses a socket type that is neither a core socket nor one of the plugin's;
 - an asset kind is invalid, or a param's `asset` is neither built in nor declared by the plugin (see
-  "Asset kinds").
+  "Asset kinds");
+- an asset action is invalid (see "Asset actions").
 
 Node definitions and factories follow the same rules as the built-in nodes (`AGENTS.md`,
 "Adding a node"): the definitions are metadata only, factories implement `init`, `update`,
@@ -305,10 +307,10 @@ It is **not published yet**, because the API is still gaining optional fields. A
 repository installs a tarball:
 
 ```bash
-# In this repository, after npm install: writes webarkit-studio-plugin-api-1.12.0.tgz into the plugin's folder.
+# In this repository, after npm install: writes webarkit-studio-plugin-api-1.14.0.tgz into the plugin's folder.
 npm pack -w @webarkit/studio-plugin-api --pack-destination ../my-plugin
 # In the plugin:
-npm install -D ./webarkit-studio-plugin-api-1.12.0.tgz
+npm install -D ./webarkit-studio-plugin-api-1.14.0.tgz
 ```
 
 `npm pack` generates the types first, so it needs scripts enabled: with `--ignore-scripts` it packs
@@ -380,6 +382,45 @@ that is allowed, in either load order, and any other difference is refused.
 
 A kind's value is always a URL prefix, even with one extension. For one plain file, use `file`.
 
+## Asset actions
+
+An asset action (#221, types package 1.14.0) makes an asset of one of the plugin's kinds from a file, in the
+studio's assets panel. The jsartoolkitNFT plugin's *Generate NFT dataset…* makes a dataset from an image
+(`plugins/jsartoolkit-nft/dataset-action.ts`):
+
+```ts
+assetActions: [
+  {
+    label: 'Make Acme marker…',
+    kind: 'acmeMarker',               // one of the plugin's own assetKinds
+    extensions: ['jpg', 'png'],       // what its file picker offers; it claims nothing
+    params: { size: { kind: 'number', label: 'Size (mm)', default: 80, min: 1, max: 1000 } },
+    prepare: async (file) => ({ params: { size: 120 }, describe: ({ size }) => `Printed ${size} mm wide.` }),
+    run: async (file, { params, signal, progress }) => {
+      progress(0.5, 'Finding points');
+      return { files: { mk1: new Blob([/* ... */]), mk2: new Blob([/* ... */]) }, report: 'good' };
+    },
+  },
+],
+```
+
+- The panel gives it a button, a file picker, a form, a progress bar and a Cancel button. One action runs at a
+  time.
+- `params` are `number` and `select` params. The form refuses a number outside `min` and `max`, or off the
+  `step` when one is set, counted from `min`. `validatePlugin()` refuses a `min`, `max` or `step` that is not a
+  finite number, a `min` above `max`, a `step` that is not above 0, and a default the form would refuse.
+- `prepare` (optional) reads the file before the form shows. It gives the fields' first values and a text under
+  them, and refuses the file by throwing: the panel shows the error's message.
+- `run` returns the asset's files by extension, exactly those of the kind. The studio names them after the
+  source file and stores them like an upload. The source file is not kept. An error stores nothing and is shown.
+- **Cancel** aborts `signal`, and so does opening a project, which also closes a form or a result on display.
+  Stop the work then: the studio drops whatever the action still returns.
+- `report` is shown in the panel as plain text and is not saved.
+- Do long work in a worker, and load the code with a dynamic `import()` in `prepare` and `run`, so that it costs
+  nothing until it is used.
+- **Only the studio runs actions.** Exported apps must not carry their code: declare each chunk it is loaded from
+  in `exportFiles` with `needed: () => false` (see "Export files").
+
 ## Export files
 
 The standalone app export follows the player build's chunk graph. It cannot follow workers (they
@@ -401,6 +442,7 @@ exportFiles: [
 
 `module` is a source path as the player build records it, matched by its end. `needed` receives
 the graph's nodes of this plugin; without it, a file is needed whenever the graph uses the plugin.
+A chunk only the studio loads, such as an asset action's code, says `needed: () => false`.
 The player build's manifest keeps every module under `src/` and `plugins/`, and the entry module of
 every chunk (what a dynamic `import()` or a worker loads), so a package's on-demand build or a
 plugin installed from npm is found by its entry. The export fails, naming the plugin and the

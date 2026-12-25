@@ -628,7 +628,18 @@ both renderers, and its status lists the clips. Compressed models (Draco,
 KTX2, meshopt) are not supported on Three.js; Babylon.js decodes them with
 decoders it downloads from its CDN, so prefer uncompressed models.
 
-Before you upload a dataset made from a new image, check that it will track:
+**Generate NFT dataset…** makes a dataset from a JPEG or a PNG, in the browser: pick the image, set the resolution
+you print it at and how many points to track, and the panel adds the three files as an asset, then rates how well it
+will track. The image itself is not kept.
+
+- **Time:** on a tablet or a phone, about 15 minutes for a 3.4-megapixel image and 30 for 6.7. A desktop computer
+  is faster. Keep the page open, in front, and the screen on. **Cancel**, or opening a project,
+  stops the work.
+- **Limit:** 6.7 megapixels (such as 2315 × 2896), the largest size measured on a tablet and a phone. For a larger
+  image, use the NFT-Marker-Creator-App.
+- **Resolution:** the field starts from the one the file states, rounded to a whole number, or from 150 dpi.
+
+To rate a dataset made elsewhere before you upload it:
 
 ```bash
 npm run trackability -- path/to/marker        # its .fset3 and .fset: detection points, coverage,
@@ -1088,7 +1099,7 @@ The source of truth for the roadmap is
 - [x] Near / far on AR Camera ([#218](https://github.com/webarkit/webarkit-studio/issues/218))
 - [x] Fog ([#219](https://github.com/webarkit/webarkit-studio/issues/219))
 - [x] Custom geometry ([#220](https://github.com/webarkit/webarkit-studio/issues/220))
-- [ ] NFT dataset generation from an uploaded image
+- [x] NFT dataset generation from an image ([#221](https://github.com/webarkit/webarkit-studio/issues/221))
 - [x] Compatible sockets highlighted while wiring ([#222](https://github.com/webarkit/webarkit-studio/issues/222))
 
 **Phase 6 — Interaction (v0.6.0)**

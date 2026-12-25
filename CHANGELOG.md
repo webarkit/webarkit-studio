@@ -33,6 +33,10 @@ The project is in its prototype stage: versions follow SemVer, and 0.x releases 
   For plugin authors, Mesh Data is a new core socket type, a studio internal (`@webarkit/studio-plugin-api` 1.13.0).
 - Wiring highlight (#222): while a wire is picked, by a drag or by a tap, the sockets it can reach stand out with a ring and
   a larger dot and the others fade; the tooltip of an input that has a wire says the drop replaces it.
+- NFT dataset generation (#221): "Generate NFT dataset…" in the assets panel makes a dataset from a JPEG or a PNG of up to
+  6.7 megapixels, in the browser, with progress and Cancel, then rates how well it will track. It runs the
+  NFT-Marker-Creator-App's build, unchanged and beside its licence; exported apps do not carry it. For plugin authors,
+  `assetActions` adds such an action to the panel (`@webarkit/studio-plugin-api` 1.14.0).
 
 ### Changed
 
