@@ -40,6 +40,7 @@ git switch -c <type>/<n>-<slug> origin/dev
 - Run `npm run typecheck`, `npm test`, `npm run build`, `npm run check:agents` and, when the preview changes, `npm run test:e2e` (long: run it in the background).
 - Run the matching reviewer: `graph-reviewer`, `tracking-reviewer`, or both.
 - Check each acceptance criterion of the issue and keep the evidence for the PR description.
+- Save every test output you cite, failing or passing, outside the worktree, in the folder the maintainer names. Ignored files are lost when the worktree is removed (#222).
 
 ## 5. Open the PR
 

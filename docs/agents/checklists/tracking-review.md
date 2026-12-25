@@ -10,7 +10,7 @@ Use this checklist for a diff that touches tracking:
 - `tests/integration/`
 
 It is tool-agnostic. The Claude Code agent `.claude/agents/tracking-reviewer.md` runs
-it, and any other tool can run it from a prompt ("review `git diff dev...HEAD`
+it, and any other tool can run it from a prompt ("run `git fetch origin`, then review `git diff origin/dev...HEAD`
 against `docs/agents/checklists/tracking-review.md`"). [`AGENTS.md`](../../../AGENTS.md)
 wins on conflict.
 

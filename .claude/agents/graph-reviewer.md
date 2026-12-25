@@ -12,7 +12,7 @@ Before reviewing, read:
 - `AGENTS.md`
 - `docs/agents/checklists/graph-review.md`
 
-Then inspect the diff you are given (default: `git diff dev...HEAD`, plus uncommitted changes from `git diff HEAD`) and go through the checklist in order. For format changes, compare `src/nodes/catalog.ts` before and after key by key: node types, input and output names, socket types, param names, kinds, `select` options and the meaning of defaults. A renamed key shows up as a removal plus an addition.
+Then run `git fetch origin` and inspect the diff you are given (default: `git diff origin/dev...HEAD`, plus uncommitted changes from `git diff HEAD`). Never compare with the local `dev`, which can be many commits behind. If the fetch fails, say so in the report, with the date of the `origin/dev` you used (`git log -1 --format=%cd origin/dev`). Go through the checklist in order. For format changes, compare `src/nodes/catalog.ts` before and after key by key: node types, input and output names, socket types, param names, kinds, `select` options and the meaning of defaults. A renamed key shows up as a removal plus an addition.
 
 For each format change you find, check that all four are present: the `GRAPH_VERSION` bump in `src/core/graph.ts`, its migration in `src/core/migrations.ts` with a test that an older document opens, updated `public/graphs/`, and a `CHANGELOG.md` line under `## [Unreleased]`. A missing one is **Blocking**.
 

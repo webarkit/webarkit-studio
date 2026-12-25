@@ -28,5 +28,6 @@ Refines the root [`AGENTS.md`](../../AGENTS.md) for this folder and never contra
   - **The context:** a touch test runs in one with `hasTouch: true` and `isMobile: true`, and first asserts that `matchMedia('(pointer: coarse)')` matches, so a pass cannot come from a mouse layout.
   - **No mouse:** it never falls back to mouse events.
   - **Why CDP:** Playwright's `Touchscreen` has only `tap(x, y)`, and its own documentation says it "is limited to emulating tap gestures". A drag is driven with `Input.dispatchTouchEvent` (`touchStart`, `touchMove`, `touchEnd`) through `page.context().newCDPSession(page)`.
+  - **Pointer capture:** a CDP tap still clicks a link when an element around it captures the pointer, because Chromium makes the click from the tap gesture. A touch test cannot show that bug: show it failing with a separate mouse test, and keep the touch test as a guard (#229).
   - **A pen** is `Input.dispatchMouseEvent` with `pointerType: 'pen'`. Check that the page received pen pointer events before checking what they did.
   - **The 150 ms hold:** `touchDrag` holds still 150 ms before lifting. Without it, the next CDP tap on a menu entry gets pointer events but no `click`, for a cause not known. It is a test artifact: on a Galaxy Tab S9 and an Oppo A72, a fast drag released without stopping, then a tap on an entry, works (#193's device check).
