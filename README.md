@@ -1094,8 +1094,8 @@ The source of truth for the roadmap is
 - [x] Node selection and macros in the editor
 - [x] Scene nodes on both engines (geometry, mesh, materials, lights, shadows, environment), with a conformance suite
 
-**Phase 5 — Authoring tools (v0.5.0; [#224](https://github.com/webarkit/webarkit-studio/issues/224) has the full list)**
-- [ ] A scene view with a preview camera, scene helpers
+**Phase 5 — Authoring tools (released in [v0.5.0](https://github.com/webarkit/webarkit-studio/releases/tag/v0.5.0); [#224](https://github.com/webarkit/webarkit-studio/issues/224) has the full list)**
+- [x] A scene view with a preview camera ([#217](https://github.com/webarkit/webarkit-studio/issues/217)), scene helpers ([#216](https://github.com/webarkit/webarkit-studio/issues/216))
 - [x] Near / far on AR Camera ([#218](https://github.com/webarkit/webarkit-studio/issues/218))
 - [x] Fog ([#219](https://github.com/webarkit/webarkit-studio/issues/219))
 - [x] Custom geometry ([#220](https://github.com/webarkit/webarkit-studio/issues/220))
