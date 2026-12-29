@@ -104,6 +104,55 @@ Pose filters and found / lost state are kept per marker. Select Marker reads a
 tracker-agnostic `trackingResult`, so a future `webarkit.nftTracker` will plug
 into the same nodes.
 
+## Scene view
+
+The **AR / Scene** switch above the preview runs the graph without a camera or a printed marker. It shows the
+graph as it would look on a found marker, seen from a camera that orbits the marker.
+
+### Using it
+
+- **Scene** applies at the next Run. Switching while a graph runs restarts it in the other mode.
+- **The gestures**, in Scene view only:
+  - drag with the mouse or one finger to orbit;
+  - pinch with two fingers, or use the wheel, to zoom.
+  There is no pan.
+- **The marker menu** picks the marker the view looks at. It acts like moving the phone to another poster: the
+  old marker is lost (its `onLost` fires) and the new one is found (`onFound`).
+- **Found** switches the chosen marker between found and lost by hand, to try the graph's found / lost logic.
+- **Reset view** goes back to the view the marker opens with.
+- **What it keeps:** the view survives Reload. Another document, or a page refresh, starts from the default
+  view.
+
+### How it differs from AR
+
+- **The frame is 4:3**, the shape of the AR view's 640 × 480 camera frame, whatever the size of the panel. The
+  projection has the same aspect. Content is framed as it will be in AR, and the frame and the projection
+  cannot drift apart. This departs from #217's point 4, which asked for the canvas to follow the panel's size.
+- **The marker's size** comes from its dataset, as the tracker computes it. A dataset whose dpi cannot be
+  measured is drawn at an assumed 72 dpi. The controller node says so: in AR the size may differ.
+- **The simulated tracker** gives the pose and the projection of the orbit camera, with the near and far
+  planes of the tracker's Settings. It applies no lost delay, no pose filter and none of the other tracking
+  settings: lost fires as soon as Found is off. An AR Camera with its override on draws with its own
+  planes, but the orbit's distance limits still follow the tracker's, so content beyond its far plane is clipped.
+- **Fog** (`scene.fog`) uses the view depth of the camera that draws, so orbiting away fades the content toward the fog's colour.
+- **One marker at a time:** markers have no positions relative to each other, so the view shows only the
+  chosen one.
+- **Lights left on the scene root follow the camera**, as in AR, where the root is camera space (see
+  [Lights and spaces](#lights-and-spaces)). A light wired to an anchor stays with the marker.
+- **What it refuses:** a plugin's node with a required `video` input runs in Scene view only if its plugin
+  gives a simulated tracker for it (`simulatedTrackers`, [docs/plugins.md](docs/plugins.md)). Without one, the
+  run is refused, naming the node. The scene view does not read `.zft` datasets: use their `.iset`, `.fset`
+  and `.fset3`.
+
+### The helpers' colours
+
+The scene helpers are drawn on the Scene view's grey background (`#3a3d42`) as well as over the camera
+image:
+- **The grid's default colour**, `#909090`, keeps a contrast of 3 or more on both that background and white
+  paper.
+- **The axes** keep the RGB convention: X red, Y green, Z blue. Their colours are fixed, so the blue Z axis
+  stands out little on the background.
+
 ## Tests and benchmarks
 
 ```bash
@@ -251,6 +300,12 @@ then on another wires them. A wire dropped on the empty canvas, with a mouse or 
 finger, opens a menu of the nodes it can connect to; picking one adds it there,
 wired.
 
+While a wire is picked, by a drag or by a tap, the sockets it can reach get a ring
+and a larger dot, and the others fade; its own socket turns light. An input that
+takes one wire and has one is reachable too: the drop replaces its wire, and its
+tooltip says so. Escape cancels the wire; a wire detached from an input is then
+removed, and one undo brings it back.
+
 ### GitHub Pages
 
 The GitHub Pages project publishes the app with no credential: the export
@@ -376,7 +431,8 @@ position = [0, 0, 40 + height * Math.sin(t * Math.PI)];
   - `run on-change`: run only when an input or a param changed (the default, `run every-frame`, runs every frame).
 
   Sockets are values only: `number`, `boolean`, `vector2`, `vector3`,
-  `quaternion`, `color`, `matrix4`, `event`. A script never touches a renderer,
+  `quaternion`, `color`, `matrix4`, `event`, and `meshData` as an output only
+  (see [Custom geometry](#custom-geometry)). A script never touches a renderer,
   so it runs the same on both. A mistake in the header shows on the node with
   its line, and the node then has no ports.
 - **Params:** an `in` of a `number`, `boolean`, `vector3` or `color` also gets a
@@ -501,7 +557,8 @@ uses), and on nothing of the studio:
 
 The first version writes the nodes of "Pinball · Three.js" (camera, the jsartoolkitNFT camera
 parameters, dataset, settings and controller, the One Euro filter, Select Marker, Three.js renderer,
-scene, AR camera, light, mesh and geometry, anchor, AR view, Inspector and Tracking stats) and glTF models. A
+scene, AR camera, light, mesh and geometry, anchor, AR view, Inspector and Tracking stats, and the
+`helper.*` nodes as a comment only, refused with Show in exported apps on) and glTF models. A
 graph with any other node (math, logic, actions, scripts, `page.*`, `ui.*`, Babylon.js…) is refused,
 with the list of those nodes: export a Standalone app for it. The controller's Threaded and Auto
 builds are refused too, as they need a cross-origin isolated page. Plugins write their own nodes'
@@ -571,7 +628,18 @@ both renderers, and its status lists the clips. Compressed models (Draco,
 KTX2, meshopt) are not supported on Three.js; Babylon.js decodes them with
 decoders it downloads from its CDN, so prefer uncompressed models.
 
-Before you upload a dataset made from a new image, check that it will track:
+**Generate NFT dataset…** makes a dataset from a JPEG or a PNG, in the browser: pick the image, set the resolution
+you print it at and how many points to track, and the panel adds the three files as an asset, then rates how well it
+will track. The image itself is not kept.
+
+- **Time:** on a tablet or a phone, about 15 minutes for a 3.4-megapixel image and 30 for 6.7. A desktop computer
+  is faster. Keep the page open, in front, and the screen on. **Cancel**, or opening a project,
+  stops the work.
+- **Limit:** 6.7 megapixels (such as 2315 × 2896), the largest size measured on a tablet and a phone. For a larger
+  image, use the NFT-Marker-Creator-App.
+- **Resolution:** the field starts from the one the file states, rounded to a whole number, or from 150 dpi.
+
+To rate a dataset made elsewhere before you upload it:
 
 ```bash
 npm run trackability -- path/to/marker        # its .fset3 and .fset: detection points, coverage,
@@ -649,7 +717,7 @@ Key decisions:
 
 Node types are `<namespace>.<name>`, with the wrapped library as namespace:
 `jsartoolkitNFT.controller`, `three.renderer`, `babylon.renderer`. Built-ins
-use functional namespaces (`scene.*`, `geometry.*`, `filter.*`, `tracking.*`, `debug.*`,
+use functional namespaces (`scene.*`, `geometry.*`, `filter.*`, `tracking.*`, `debug.*`, `helper.*`,
 `output.*`, `source.*`, `math.*`, `color.*`, `logic.*`, `action.*`, `page.*`, `ui.*`).
 `macro` is reserved for the macro node, whose ports come from its definition in the
 graph (#140). **`webarkit.*` is reserved** for the webarkit/webarkit packages, so a future
@@ -683,6 +751,60 @@ hemispheric light's parent, so both are re-oriented from the parent each
 frame. Intensities and colours use the Three.js scale: the Babylon.js adapter
 renders on `PBRMaterial`, as Three.js on `MeshStandardMaterial`, and maps
 them so the same graph looks alike on both.
+
+### Fog
+
+`scene.fog` gives a scene one fog, linear (`start`, `end`) or exp2 (`density`), in millimetres of view depth. With tone
+mapping off (the studio's default) the two renderers draw the same picture (Babylon.js's fog is translated to Three.js's formulas by the
+adapter). With ACES on, a coloured object keeps the two renderers' tone-curve difference (#137), which the fog does not
+remove.
+- **It fades toward the fog's colour**, not toward the camera video, which is under the canvas.
+- **Not fogged:** the Shadow Catcher and the helpers.
+- **Not reached:** a Babylon.js Node Material (its graph decides) and three.js Render Script (its own renderer and
+  scene). A three.js Script's objects live in the studio's Three.js scene, so they are fogged as Three.js fogs them,
+  unless the script's materials set `fog: false` (or the script sets its own scene fog).
+- **A glTF model with OpenPBR materials** is translated too: Babylon.js's `OpenPBRMaterial` gets the same fog as a PBR
+  material.
+- **One per scene:** a second one on the same scene makes Run refuse the graph.
+- **An `end` at or below `start`** is moved to `start` + 1 mm, and the node says so.
+
+### Custom geometry
+
+`geometry.custom` draws one triangle mesh given as data: a `meshData` value on its input, or its `json` param (live),
+the same on Three.js and Babylon.js. The "Custom Geometry" demo draws a ribbon a script computes, in vertex colours.
+A `meshData` value is plain data, in millimetres in the marker's frame, its fields plain arrays (a typed array such as
+a `Float32Array` is refused):
+
+```js
+{
+  positions: [x, y, z, …], // required: 3 per vertex, at least 3 vertices
+  indices: [a, b, c, …],   // optional: 3 per triangle, each 0 to the vertex count − 1
+  normals: [x, y, z, …],   // optional: 3 per vertex, used as given
+  uvs: [u, v, …],          // optional: 2 per vertex
+  colors: [r, g, b, …],    // optional: 3 (RGB) or 4 (RGBA) per vertex
+}
+```
+
+- **Lengths:** every element is a finite number. Without `indices`, each 3 vertices are a triangle, so the vertex
+  count is a multiple of 3. A triangle is front-facing when it is counter-clockwise seen from its front.
+- **Colours are linear 0–1**, unlike the studio's other colours (sRGB); values outside are clamped. They multiply the
+  mesh's colour (white shows them as they are), and RGBA blends.
+- **At most** 100 000 vertices and 300 000 indices.
+- **Missing normals** are computed by the core (area-weighted, as Three.js's `computeVertexNormals`; flat per face
+  without `indices`), so both renderers shade the same.
+- **It rests on the marker by its bounds**, as the other shapes do: with Mesh's *Rest* on, its lowest vertex is at z 0.
+- **A valid value on the input wins** over `json`, which the editor then shows disabled.
+- **An invalid value** is reported on the node and in the log: an invalid input hands back to `json`, and when that is
+  invalid too the last good shape is kept (an empty geometry if there was none). Run refuses a graph whose `json` is
+  invalid while the input is unwired, naming the node and the problem.
+- **From a script:** a Script's header declares `out shape meshData` (an output only) and its code assigns the object
+  to `shape`. A large value costs: each time the script runs, its output is validated, compared with the last and
+  copied. Use `run on-change`, or compute it once (the demo's script has no inputs and runs on change: once). An
+  invalid output is reported on the Script node and not sent, so Custom Geometry keeps the script's last valid shape.
+- **A large `json`** is saved in the graph, as every param is: a graph too large for the browser's storage is not
+  autosaved (save it to a file).
+- **The source code export** writes the `json` shape as a `BufferGeometry`, with the core's normals, and refuses a
+  Custom Geometry whose input is wired.
 
 ### Execution model
 
@@ -755,7 +877,7 @@ Planned split once the format stabilises (npm workspaces):
 | `three.renderer` | ✅ ⚡ | → renderer, info (*antialias*, *power preference*, *preserve drawing buffer*, *stencil* recreate it; ⚡ *max pixel ratio*, *tone mapping*, *exposure*, *output colour space*) |
 | `babylon.renderer` | ✅ ⚡ | → renderer, info (*antialias*, *power preference*, *preserve drawing buffer*, *stencil* recreate it; ⚡ *max pixel ratio*, *tone mapping* on / off, *tone mapping type*, *exposure*) |
 | `scene.scene` | ✅ | renderer → scene |
-| `scene.arCamera` | ✅ | projection → camera |
+| `scene.arCamera` | ✅ ⚡ | projection → camera, fov (override: its own near / far) |
 | `scene.light` | ✅ ⚡ | scene, color? → sceneObject (directional / hemisphere / ambient / point / spot; position, target, distance, spot angle and penumbra; point and spot intensity in candela at 1 m; directional and spot cast shadows, map size and bias) |
 | `scene.mesh` | ✅ ⚡ | scene, geometry, position?, rotation?, scale?, color?, material? → sceneObject (rests on the marker; position, rotation, scale per axis, spin; a default PBR material, alpha below 1 is transparent; a connected material replaces it and sets the colour aside; casts and receives shadows; connected inputs override the params) |
 | `babylon.nodeMaterial` | ✅ | scene → material (a Babylon.js Node Material from a `.json` saved by the Node Material Editor; Babylon.js only: refused in a Three.js scene; exposed inputs not mapped yet; a texture named by URL is refused) |
@@ -768,11 +890,13 @@ Planned split once the format stabilises (npm workspaces):
 | `geometry.torus` | ✅ ⚡ | scene → geometry (radius, tube, detail; the ring in XY) |
 | `geometry.torusKnot` | ✅ ⚡ | scene → geometry (radius, tube, p, q, detail) |
 | `geometry.capsule` | ✅ ⚡ | scene → geometry (radius, total height, detail; along Z) |
+| `geometry.custom` | ✅ ⚡ | scene, meshData? → geometry (a triangle mesh from a meshData value or the `json` param; vertex colours; see [Custom geometry](#custom-geometry)) |
 | `three.script` | ✅ ⚡ | scene, the inputs its script's header declares → sceneObject (a three.js script builds a group on the marker; Three.js only; asks before running a script from someone else; see "three.js Script") |
 | `three.renderScript` | ✅ ⚡ | video, pose, found, projection, markerInfo, the inputs its script's header declares → — (a three.js script with its own renderer, scene and camera over the video; asks before running a script from someone else; see "three.js Render Script") |
 | `scene.gltf` | ✅ ⚡ | scene, position?, rotation? → sceneObject (glTF / GLB model, URL or upload; scale, rotation, position; autoplay of its first clip; casts and receives shadows; connected position and rotation override the params) |
 | `scene.shadowCatcher` | ✅ ⚡ | scene, markerInfo? → sceneObject (a plane on the marker showing only the shadows cast on it; width, depth, opacity; the marker's size when markerInfo is wired) |
 | `scene.environment` | ✅ ⚡ | scene → sceneObject (image-based lighting and reflections, never drawn; neutral (a soft room made offline) or an uploaded `.hdr`; intensity and rotation; camera space, or following the marker when wired into a Marker Anchor; one per scene) |
+| `scene.fog` | ✅ ⚡ | scene, color?, start?, end?, density? → — (the fog of the scene: linear or exp2, in the fog's colour; one per scene; not on the Shadow Catcher or the helpers) |
 | `scene.anchor` | ✅ | scene, pose, found?, markerInfo?, children[]? → sceneObject |
 | `scene.group` | ✅ ⚡ | scene, children[]?, position?, rotation?, scale? → sceneObject (moves, turns, scales and hides its children together; position mm, rotation degrees X then Y then Z, scale per axis; connected inputs override the params; an object has one parent) |
 | `output.arView` | ✅ | scene, camera, video, objects[]? → |
@@ -825,13 +949,16 @@ Planned split once the format stabilises (npm workspaces):
 | `debug.inspector` | ✅ | any → (value shown in the node) |
 | `debug.stats` | ✅ ⚡ | stats? → (fps, process ms, latency; optional overlay on the AR view) |
 | `debug.trace` | ✅ ⚡ | trace → (records while *Recording* is on, downloads a JSONL trace) |
+| `helper.axes` | ✅ ⚡ | scene → sceneObject (the marker axes, X red, Y green, Z blue; *length*; studio only unless *Show in exported apps*) |
+| `helper.grid` | ✅ ⚡ | scene → sceneObject (a grid on the marker plane, a line every *step* through the origin, out to the largest multiple of it within half the *size*; *color*; at most 401 lines a direction; studio only unless *Show in exported apps*) |
+| `helper.markerOutline` | ✅ ⚡ | scene, markerInfo → sceneObject (the marker's rectangle; its own *center* must match the anchor's; *color*; studio only unless *Show in exported apps*) |
+| `helper.bounds` | ✅ ⚡ | scene, object → sceneObject (the box of an object in its parent's frame; wire it into the same parent; *color*; studio only unless *Show in exported apps*) |
 | `jsartoolkitNFT.datasetZft` | planned | → NFT dataset (`.zft`) |
 | `webarkit.cvBackend` | planned | → cvBackend (jsfeatNext / PureCV, @webarkit/cv-backend-spec) |
 | `webarkit.target` | planned | → wnftTarget (`.wnft`) |
 | `webarkit.nftTracker` | planned | video, cvBackend, target, filter? → pose, found, … |
 | `filter.ema`, `filter.kalman` | planned | → poseFilter |
 | `scene.text`, `scene.video` | planned | scene → sceneObject |
-| AR Camera near / far override | planned | renderer-side override, for trackers that do not own their planes |
 | `playcanvas.renderer`, `aframe.renderer` | idea | → renderer |
 | `debug.featurePoints` | planned | → overlay |
 
@@ -908,7 +1035,9 @@ worker (`createNFTTrackerWorker` from `@webarkit/jsartoolkit-nft/client`,
   the tracker's.
 - Near / far are in marker units (mm). Controller Settings defaults to
   10 mm / 10 m; without a settings node the library planes (0.1 / 1000) are used,
-  so content farther than 1 m from the camera is clipped.
+  so content farther than 1 m from the camera is clipped. An AR Camera with its
+  override on replaces them in the projection it gives the renderer; the tracker keeps its own. Render Script
+  takes the tracker's projection directly, so AR Camera's override does not reach it.
 - The data-oriented API proposal,
   [jsartoolkitNFT#720](https://github.com/webarkit/jsartoolkitNFT/issues/720)
   (`docs/proposals/`), is still open upstream; 1.15.0 ships its tracker facade,
@@ -965,10 +1094,20 @@ The source of truth for the roadmap is
 - [x] Node selection and macros in the editor
 - [x] Scene nodes on both engines (geometry, mesh, materials, lights, shadows, environment), with a conformance suite
 
-**Phase 5 — Authoring tools and interaction (v0.5.0)**
-- [ ] Near / far on AR Camera, a preview camera, scene helpers, fog, custom geometry
-- [ ] NFT dataset generation from an uploaded image
-- [ ] Touch and mouse interaction with meshes and markers
+**Phase 5 — Authoring tools (released in [v0.5.0](https://github.com/webarkit/webarkit-studio/releases/tag/v0.5.0); [#224](https://github.com/webarkit/webarkit-studio/issues/224) has the full list)**
+- [x] A scene view with a preview camera ([#217](https://github.com/webarkit/webarkit-studio/issues/217)), scene helpers ([#216](https://github.com/webarkit/webarkit-studio/issues/216))
+- [x] Near / far on AR Camera ([#218](https://github.com/webarkit/webarkit-studio/issues/218))
+- [x] Fog ([#219](https://github.com/webarkit/webarkit-studio/issues/219))
+- [x] Custom geometry ([#220](https://github.com/webarkit/webarkit-studio/issues/220))
+- [x] NFT dataset generation from an image ([#221](https://github.com/webarkit/webarkit-studio/issues/221))
+- [x] Compatible sockets highlighted while wiring ([#222](https://github.com/webarkit/webarkit-studio/issues/222))
+
+**Phase 6 — Interaction (v0.6.0)**
+- [ ] Touch and mouse interaction with meshes and markers, through `@webarkit/ar-interaction` (its own repository) and its studio plugin
+- [ ] The author's page shell around the AR view ([#94](https://github.com/webarkit/webarkit-studio/issues/94))
+
+The plan of 2026-11-05 had one Phase 5, "Authoring tools and interaction" (v0.5.0). On 2026-12-04 it was split into
+Phase 5 and Phase 6.
 
 **Unscheduled**
 - [ ] WebARKit integration ([#4](https://github.com/webarkit/webarkit-studio/issues/4)): no phase and no version; it starts when webarkit/webarkit publishes `@webarkit/nft-tracker`

@@ -6,6 +6,55 @@ The project is in its prototype stage: versions follow SemVer, and 0.x releases 
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-26
+
+### Added
+
+- Scene helpers (#216): `helper.axes`, `helper.grid`, `helper.markerOutline` and `helper.bounds` draw the marker axes, a grid, the
+  marker's rectangle and the box of an object as 1 px lines, the same on Three.js and Babylon.js. They show in the studio only,
+  unless "Show in exported apps" is on. `helper` is a reserved namespace. The source code export writes them as a comment, and
+  refuses one with that on: export a Standalone app for it. For plugin authors, a code emitter may now leave an output out: a port that takes several skips it (`@webarkit/studio-plugin-api` 1.11.0). A new demo, "Helpers", shows the marker outline, its axes and the bounds of a box.
+- Scene view (#217): an AR / Scene switch above the preview runs the graph with no camera and no printed marker, seen
+  from a camera that orbits the marker: drag or one finger orbits, the wheel or a pinch zooms. A marker menu picks the
+  marker, a Found switch fires its found and lost events by hand, and Reset view goes back to the first view. The frame is
+  4:3, as the AR view's camera frame. For plugin authors, `simulatedTrackers` gives a controller node a simulated tracker
+  for the scene view; a node with a required `video` input and none is refused there (`@webarkit/studio-plugin-api` 1.12.0).
+- AR Camera's near / far (#218): with Override planes on, its own near and far planes replace the tracker's in the projection
+  it gives the renderer, live; an invalid pair is ignored and named on the node. A new `fov` output, also shown on the node,
+  gives the camera's vertical field of view in degrees. Graphs saved before open with the override off and draw as before.
+  The source code export writes the override's planes.
+- Fog (#219): `scene.fog` fades a scene's content toward the fog's colour with the distance from the camera, linear or exp2,
+  the same picture on Three.js and Babylon.js with tone mapping off, glTF models with OpenPBR materials included. One per scene; the Shadow Catcher and the helpers are not fogged. A new Fog demo
+  shows a sphere that turns whiter as the camera moves away. The source code export writes it (a fog with an input wired is
+  refused by name).
+- Custom geometry (#220): `geometry.custom` draws a triangle mesh from a `meshData` value (positions, and optional indices,
+  normals, uvs and RGB or RGBA vertex colours, linear 0–1) on its input, or from its live `json` param, the same on
+  Three.js and Babylon.js; missing normals are computed, the mesh rests on the marker by its bounds, and an invalid value
+  is reported on the node. A Script may output one (`out shape meshData`). The source code export writes the `json`
+  shape (a wired input is refused by name). A new Custom Geometry demo draws a ribbon a script computes, in vertex colours.
+  For plugin authors, Mesh Data is a new core socket type, a studio internal (`@webarkit/studio-plugin-api` 1.13.0).
+- NFT dataset generation (#221): "Generate NFT dataset…" in the assets panel makes a dataset from a JPEG or a PNG of up to
+  6.7 megapixels, in the browser, with progress and Cancel, then rates how well it will track. It runs the
+  NFT-Marker-Creator-App's build, unchanged and beside its licence; exported apps do not carry it. For plugin authors,
+  `assetActions` adds such an action to the panel (`@webarkit/studio-plugin-api` 1.14.0).
+- Wiring highlight (#222): while a wire is picked, by a drag or by a tap, the sockets it can reach stand out with a ring and
+  a larger dot and the others fade; the tooltip of an input that has a wire says the drop replaces it.
+
+### Changed
+
+- Wiring (#222): Escape cancels a picked wire, and no longer unselects then; a wire from a node to itself is refused in the
+  editor (a graph with one could not be opened again); each wire made is an undo step of its own.
+
+### Fixed
+
+- A wire dropped on an input that takes one wire and already has one deleted that wire and made none (#222); now it replaces
+  it, as one undo step.
+
+### Security
+
+- The dev server (`npm run dev`) no longer lets others on the same network run code on the machine: Vite goes from 8.3.5 to
+  8.3.8 (CVE-2026-140097, #223). Run `npm install` to get it. Exported apps were not affected.
+
 ## [0.4.2] - 2026-12-03
 
 ### Added

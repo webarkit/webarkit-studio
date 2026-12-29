@@ -1,6 +1,6 @@
 {
   "name": "webarkit-studio",
-  "version": "0.4.2",
+  "version": "0.5.0",
   "private": true,
   "description": "WebARKit Studio: node-based WebAR authoring tool (Rete.js + JsartoolkitNFT)",
   "license": "LGPL-3.0-or-later",
@@ -44,6 +44,7 @@
     "@modelcontextprotocol/server": "2.4.0",
     "@webarkit/camera-view": "^0.1.0",
     "@webarkit/jsartoolkit-nft": "^1.16.0",
+    "@webarkit/nft-marker-creator-app": "0.4.0",
     "acorn": "8.19.0",
     "fflate": "^0.8.3",
     "jpeg-js": "^0.4.4",
@@ -61,7 +62,7 @@
   },
   "devDependencies": {
     "@babylonjs/materials": "9.30.0",
-    "@microsoft/api-extractor": "7.60.1",
+    "@microsoft/api-extractor": "7.61.0",
     "@modelcontextprotocol/client": "2.4.0",
     "@playwright/test": "^1.64.1",
     "@types/node": "^26.6.5",
@@ -73,6 +74,11 @@
     "vite": "^8.3.5",
     "vitest": "5.0.5",
     "yaml": "^2.9.1"
+  },
+  "overrides": {
+    "@webarkit/nft-marker-creator-app": {
+      "sharp": "0.35.6"
+    }
   },
   "type": "module"
 }

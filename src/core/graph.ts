@@ -8,8 +8,10 @@ import { NODE_CATALOG, type NodeDefinition } from '../nodes/catalog';
 import { compareVersions, isVersion, LOADED_PLUGINS } from './plugins';
 import { effectiveDefinition, isScriptType } from './script';
 import { engineProblems, ownPort } from './engine';
+import { ONE_FOG } from './fog';
 import { socketsCompatible } from './sockets';
 import { checkMacros, flattenGraph, type MacroDefinitions } from './macros';
+import { meshDataFromJson } from './mesh-data';
 
 export const GRAPH_FORMAT = 'webarkit-studio/graph';
 /** Format id used by the prototype when it was called WebAR-Studio; still accepted on load. */
@@ -232,6 +234,18 @@ export function validateGraph(
     // The engine rule (#138): a node of one engine in a scene of the other never runs. A work in progress may hold it,
     // as it may hold two parents; Run, the exports and the MCP server refuse it.
     problems.push(...engineProblems(g, nodes, catalog));
+    // One fog per scene (#219): the adapters hold one fog a scene. Read by the core type, not a catalog flag, which
+    // would add a field to NodeDefinition, which the plugin API exports. A scene is keyed by the output a fog is wired to:
+    // one reached through a script node's own declared `scene` output is not followed.
+    const fogOf = new Map<string, string>();
+    for (const e of g.edges) {
+      const fog = nodes.get(e.to.node);
+      if (fog?.type !== 'scene.fog' || e.to.port !== 'scene') continue;
+      const scene = portKey(e.from.node, e.from.port);
+      const first = fogOf.get(scene);
+      if (first === undefined) fogOf.set(scene, fog.id);
+      else problems.push(`node ${fog.id} (${effectiveDefinition(fog, catalog)?.label ?? fog.type}): its scene (${e.from.node}.${e.from.port}) already has a fog (${first}): ${ONE_FOG}`);
+    }
   }
 
   for (const n of g.nodes) {
@@ -240,6 +254,13 @@ export function validateGraph(
     // A script's text is run (#35): never anything but text, whose String() would be read differently by each part.
     if (isScriptType(n.type, catalog) && n.params && Object.hasOwn(n.params, 'script') && typeof n.params.script !== 'string') {
       problems.push(`node ${n.id} (${def.label}): param "script" must be text`);
+    }
+    // geometry.custom (#220): with its meshData input unwired, the json param is what it draws, so Run refuses one that is
+    // not a mesh. Keyed on the core type, as the one-fog rule is. A work in progress may hold it, and a wired input wins.
+    if (!unfinished && n.type === 'geometry.custom' && !inputUse.has(portKey(n.id, 'meshData'))) {
+      const json = n.params && Object.hasOwn(n.params, 'json') ? n.params.json : Object.hasOwn(def.params, 'json') ? def.params.json.default : undefined;
+      const read = meshDataFromJson(json);
+      if ('problem' in read) problems.push(`node ${n.id} (${def.label}): param "json": ${read.problem}`);
     }
     for (const [key, spec] of Object.entries(def.params)) {
       // A select holds one of its options' values; anything else was never valid, only unchecked (#110).

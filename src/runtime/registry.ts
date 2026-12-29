@@ -7,8 +7,9 @@ import type { NodeFactory } from './types';
 import { cameraSource, imageSource, videoFileSource } from './nodes/sources';
 import { oneEuroFilter } from './nodes/filters';
 import { babylonRenderer, threeRenderer } from './nodes/renderers';
-import { anchor, arCamera, environment, geometryNode, gltf, group, light, materialNode, mesh, sceneNode, shadowCatcher, textureNode } from './nodes/scene';
+import { anchor, arCamera, environment, fog, geometryNode, gltf, group, light, materialNode, mesh, sceneNode, shadowCatcher, textureNode } from './nodes/scene';
 import { GEOMETRY_TYPES } from '../core/geometry';
+import { customGeometry } from './nodes/custom-geometry';
 import { arView } from './nodes/ar-view';
 import {
   add,
@@ -47,6 +48,7 @@ import { threeRenderScript } from './nodes/three-render-script';
 import { nodeMaterialNode } from './nodes/babylon-node-material';
 import { button, colorPicker, select, slider, toggle as uiToggle } from './nodes/ui';
 import { inspector, statsNode, traceNode } from './nodes/debug';
+import { helperAxes, helperBounds, helperGrid, helperMarkerOutline } from './nodes/helpers';
 import { selectMarkerNode } from './nodes/tracking';
 
 export const NODE_REGISTRY: Record<string, NodeFactory> = {
@@ -66,9 +68,12 @@ export const NODE_REGISTRY: Record<string, NodeFactory> = {
   'scene.texture': textureNode,
   'scene.shadowCatcher': shadowCatcher,
   'scene.environment': environment,
+  'scene.fog': fog,
   'scene.group': group,
   // The geometry.* nodes (#132), one per shape of the core's GEOMETRY_TYPES: a new shape is one entry there.
   ...Object.fromEntries(Object.entries(GEOMETRY_TYPES).map(([type, shape]) => [type, geometryNode(shape)])),
+  // geometry.custom (#220): its spec comes from a meshData value, not params, so it has its own factory.
+  'geometry.custom': customGeometry,
   'scene.gltf': gltf,
   'scene.anchor': anchor,
   'output.arView': arView,
@@ -130,4 +135,8 @@ export const NODE_REGISTRY: Record<string, NodeFactory> = {
   'debug.inspector': inspector,
   'debug.stats': statsNode,
   'debug.trace': traceNode,
+  'helper.axes': helperAxes,
+  'helper.grid': helperGrid,
+  'helper.markerOutline': helperMarkerOutline,
+  'helper.bounds': helperBounds,
 };

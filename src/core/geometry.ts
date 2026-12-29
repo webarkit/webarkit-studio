@@ -8,6 +8,7 @@
  * area, its triangles degenerate), a whole segment count, no capsule shorter than its two caps.
  */
 import type { Vec3 } from './math';
+import { meshNormals, type MeshData } from './mesh-data';
 
 export interface BoxSpec {
   shape: 'box';
@@ -66,7 +67,20 @@ export interface CapsuleSpec {
   /** Segments around Z; each cap has detail / 4 rows. */
   detail: number;
 }
-export type GeometrySpec = BoxSpec | SphereSpec | CylinderSpec | PlaneSpec | TorusSpec | TorusKnotSpec | CapsuleSpec;
+/**
+ * A triangle mesh given as data (#220, geometry.custom): a meshData value read by readMeshData() (src/core/mesh-data.ts),
+ * in marker space (mm). Its normals are always present: given, or computed by the core, so both engines draw the same.
+ */
+export interface CustomSpec {
+  shape: 'custom';
+  positions: number[];
+  indices?: number[];
+  normals: number[];
+  uvs?: number[];
+  /** RGB or RGBA per vertex, linear 0–1. */
+  colors?: number[];
+}
+export type GeometrySpec = BoxSpec | SphereSpec | CylinderSpec | PlaneSpec | TorusSpec | TorusKnotSpec | CapsuleSpec | CustomSpec;
 export type GeometryShape = GeometrySpec['shape'];
 
 export interface Bounds {
@@ -74,7 +88,30 @@ export interface Bounds {
   max: Vec3;
 }
 
-/** The shape of each geometry.* node type (#132). */
+/**
+ * A custom spec from a meshData value (#220): new arrays, and the core's normals where none are given. readMeshData()
+ * already gives normals; a MeshData built elsewhere gets them here.
+ */
+export function customSpec(data: MeshData): CustomSpec {
+  const spec: CustomSpec = {
+    shape: 'custom',
+    positions: [...data.positions],
+    normals: data.normals ? [...data.normals] : meshNormals(data.positions, data.indices),
+  };
+  if (data.indices) spec.indices = [...data.indices];
+  if (data.uvs) spec.uvs = [...data.uvs];
+  if (data.colors) spec.colors = [...data.colors];
+  return spec;
+}
+
+/** A custom spec with no vertices (#220): what geometry.custom draws before any valid data. Frozen: shared by every reader. */
+export const EMPTY_CUSTOM: CustomSpec = Object.freeze({
+  shape: 'custom',
+  positions: Object.freeze([]) as unknown as number[],
+  normals: Object.freeze([]) as unknown as number[],
+});
+
+/** The shape of each geometry.* node type (#132). geometry.custom (#220) is not one: its spec comes from data, not params. */
 export const GEOMETRY_TYPES: Readonly<Record<string, GeometryShape>> = Object.freeze({
   'geometry.box': 'box',
   'geometry.sphere': 'sphere',
@@ -96,6 +133,8 @@ export function geometrySpec(shape: GeometryShape, p: Record<string, unknown>): 
     torus: () => ({ shape: 'torus', radius: n('radius'), tube: n('tube'), detail: n('detail') }),
     torusKnot: () => ({ shape: 'torusKnot', radius: n('radius'), tube: n('tube'), p: n('p'), q: n('q'), detail: n('detail') }),
     capsule: () => ({ shape: 'capsule', radius: n('radius'), height: n('height'), detail: n('detail') }),
+    // geometry.custom has its own factory (#220) and is not in GEOMETRY_TYPES: from params alone it is empty.
+    custom: () => EMPTY_CUSTOM,
   };
   return normalizeGeometry(specs[shape]());
 }
@@ -156,6 +195,9 @@ export function normalizeGeometry(spec: GeometrySpec): GeometrySpec {
       const radius = size(spec.radius, 1);
       return { shape: 'capsule', radius, height: Math.max(size(spec.height, 2 * radius), 2 * radius), detail: segments(spec.detail, 16, 4, 4, 256) };
     }
+    case 'custom':
+      // Already made safe by readMeshData() (src/core/mesh-data.ts): passed through as it is.
+      return spec;
   }
 }
 
@@ -179,7 +221,25 @@ export function geometryBounds(given: GeometrySpec): Bounds {
       return torusKnotBounds(spec);
     case 'capsule':
       return centred(spec.radius, spec.radius, spec.height / 2);
+    case 'custom':
+      return customBounds(spec.positions);
   }
+}
+
+/** The minimum and maximum of a custom mesh's positions, per axis; no vertices give zero bounds (it rests at 0). */
+function customBounds(positions: readonly number[]): Bounds {
+  if (positions.length < 3) return { min: [0, 0, 0], max: [0, 0, 0] };
+  const min: Vec3 = [Infinity, Infinity, Infinity];
+  const max: Vec3 = [-Infinity, -Infinity, -Infinity];
+  // An indexed loop, never Math.min(...positions): 300 000 arguments overflow the stack.
+  for (let i = 0; i + 2 < positions.length; i += 3) {
+    for (let k = 0; k < 3; k++) {
+      const c = positions[i + k];
+      if (c < min[k]) min[k] = c;
+      if (c > max[k]) max[k] = c;
+    }
+  }
+  return { min, max };
 }
 
 const centred = (x: number, y: number, z: number): Bounds => ({ min: [-x, -y, -z], max: [x, y, z] });

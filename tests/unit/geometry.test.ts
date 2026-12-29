@@ -1,7 +1,7 @@
 // The core's geometry (#132): normalized specs, bounding boxes in marker space, and how far a mesh is lifted to rest
 // on the marker. The engines' own vertices are compared with these bounds in tests/unit/conformance/geometry-shapes.test.ts.
 import { describe, expect, it } from 'vitest';
-import { GEOMETRY_TYPES, geometryBounds, geometrySpec, MAX_SIZE, MAX_WINDING, MIN_SIZE, normalizeGeometry, restLift, type Bounds, type GeometrySpec } from '../../src/core/geometry';
+import { customSpec, EMPTY_CUSTOM, GEOMETRY_TYPES, geometryBounds, geometrySpec, MAX_SIZE, MAX_WINDING, MIN_SIZE, normalizeGeometry, restLift, type Bounds, type GeometrySpec } from '../../src/core/geometry';
 import { GRAPH_VERSION } from '../../src/core/graph';
 import { loadUnfinishedGraphDocument } from '../../src/core/migrations';
 import { transformMatrix } from '../../src/core/math';
@@ -45,6 +45,13 @@ describe('geometryBounds: each shape, its axes in marker space', () => {
 
   it('capsule: the total height along Z (the maintainer ruling), its radius around it', () => {
     close(geometryBounds({ shape: 'capsule', radius: 5, height: 30, detail: 16 }), [-5, -5, -15], [5, 5, 15]);
+  });
+
+  it('custom (#220): the minimum and maximum of its positions, per axis; no vertices give zero bounds', () => {
+    const spec = customSpec({ positions: [-4, 2, 3, 10, -6, 7, 1, 8, -2] });
+    expect(geometryBounds(spec)).toEqual({ min: [-4, -6, -2], max: [10, 8, 7] });
+    expect(geometryBounds(EMPTY_CUSTOM)).toEqual({ min: [0, 0, 0], max: [0, 0, 0] });
+    expect(normalizeGeometry(spec)).toEqual(spec);
   });
 });
 
@@ -126,6 +133,14 @@ describe('restLift: the lift that rests a mesh on the marker', () => {
 
   it('brings down a shape that sits above its origin', () => {
     expect(restLift({ min: [0, 0, 5], max: [0, 0, 9] }, 1)).toBe(-5);
+  });
+
+  it('rests a custom mesh (#220) on its lowest vertex, as a box on its bottom', () => {
+    const custom = geometryBounds(customSpec({ positions: [0, 0, -12, 10, 0, 5, 0, 10, 20] }));
+    expect(restLift(custom, 1)).toBe(12);
+    expect(restLift(custom, 2)).toBe(24);
+    expect(restLift(geometryBounds(customSpec({ positions: [0, 0, 3, 10, 0, 3, 0, 10, 9] })), 1)).toBe(-3);
+    expect(restLift(geometryBounds(EMPTY_CUSTOM), 1)).toBe(0);
   });
 
   it('gives the torus knot of scene.primitive 80 its real lift, 21.22 mm, where scene.primitive lifted by 40', () => {

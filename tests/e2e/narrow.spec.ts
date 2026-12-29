@@ -2,6 +2,8 @@ import { readFile } from 'node:fs/promises';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { DEMOS } from '../../src/app/demos';
 import { openStudio, pickDemo, run } from './helpers';
+import { withoutCamera } from './camera';
+import { touchDrag, touchTap, type Point } from './touch';
 
 // #182: below 900 px the studio shows one panel at a time, behind the Nodes, Graph, Properties and Preview tabs.
 // Layout checks measure the elements: no constant depends on a font (tests/e2e/AGENTS.md).
@@ -12,7 +14,8 @@ const PANELS: Record<Tab, string[]> = {
   nodes: ['.palette'],
   graph: ['#editor'],
   properties: ['#inspector'],
-  preview: ['#stage', '#log'],
+  // The Scene view's bar (#217) is a row of its own above the stage.
+  preview: ['#scene-bar', '#stage', '#log'],
 };
 const TABS = Object.keys(PANELS) as Tab[];
 
@@ -41,7 +44,8 @@ async function expectShown(page: Page, name: Tab) {
     await expect(panel).toBeVisible();
     const b = await box(panel);
     expect(inside(b, view), `${sel} lies inside the window: ${JSON.stringify(b)}`).toBe(true);
-    expect(b.width).toBeGreaterThanOrEqual(380);
+    // The panels a user works in are at least 380 px wide; the Scene view's bar is a row of controls (#217).
+    if (sel !== '#scene-bar') expect(b.width).toBeGreaterThanOrEqual(380);
     const hit = await panel.evaluate((el) => {
       const r = el.getBoundingClientRect();
       const at = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
@@ -706,7 +710,6 @@ const TOUCH_GRAPH = {
   ],
   edges: [],
 };
-type Point = { x: number; y: number };
 type SavedDoc = {
   name?: string;
   nodes: Array<{ id: string; type: string }>;
@@ -770,35 +773,6 @@ async function emptyCanvasPoint(page: Page): Promise<Point> {
   });
   expect(at, 'an empty point on the canvas').not.toBeNull();
   return at!;
-}
-
-/**
- * A finger drag: real touch events through CDP (Playwright's touchscreen only taps), which Chromium turns into
- * pointer events with `pointerType: 'touch'`. Never mouse events: a touch test that passes with a mouse proves
- * nothing about a finger.
- */
-async function touchDrag(page: Page, from: Point, to: Point, steps = 10) {
-  const cdp = await page.context().newCDPSession(page);
-  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: from.x, y: from.y }] });
-  for (let i = 1; i <= steps; i++) {
-    const t = i / steps;
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t }] });
-  }
-  // The finger rests before it lifts. Observed, cause unknown: lifted on its last move, the next CDP tap, on a menu
-  // entry, gives touchstart, pointerdown, pointerup and touchend but no mousedown or click, so nothing is picked; no
-  // pointercancel and no scroll, and waiting 1.5 s before the tap does not help. Resting 150 ms first, it clicks.
-  await page.waitForTimeout(150);
-  await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: to.x, y: to.y }] });
-  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-  await cdp.detach();
-}
-
-/** A finger tap through CDP. */
-async function touchTap(page: Page, at: Point) {
-  const cdp = await page.context().newCDPSession(page);
-  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: at.x, y: at.y }] });
-  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-  await cdp.detach();
 }
 
 /**
@@ -1032,5 +1006,31 @@ test.describe("a mouse at the suite's viewport: no socket hit area (#193)", () =
     await expect(page.locator('.context-menu')).toBeVisible();
     await page.keyboard.press('Escape');
     expect((await savedDoc(page)).edges).toEqual([]);
+  });
+});
+
+test.describe('narrow layout on a short landscape screen, at 640 × 320 (#217)', () => {
+  test.use({ viewport: { width: 640, height: 320 } });
+
+  test('Scene view on the Preview tab keeps a few lines of the log in the window, with no page scroll (#217)', async ({ page }) => {
+    test.setTimeout(120_000);
+    await withoutCamera(page);
+    await openStudio(page);
+    await pickDemo(page, 'pinball-helpers');
+    await tab(page, 'preview').click();
+    await page.click('#view-scene');
+    await expect(page.locator('#view-scene')).toHaveAttribute('aria-checked', 'true');
+    await run(page);
+    await expect(page.locator('.ar-view.scene')).toHaveCount(1, { timeout: 30_000 });
+    const m = await page.evaluate(() => {
+      const log = document.querySelector<HTMLElement>('#log')!;
+      const style = getComputedStyle(log);
+      const line = parseFloat(style.lineHeight) || 1.2 * parseFloat(style.fontSize);
+      return { top: log.getBoundingClientRect().top, line, height: innerHeight, over: document.documentElement.scrollHeight - innerHeight, scrollY };
+    });
+    expect(m.top, `the log's top ${m.top} lies inside the window`).toBeLessThan(m.height);
+    // A few lines: three of the log's own.
+    expect(m.height - m.top, `the log shows ${m.height - m.top} px, three lines are ${3 * m.line}`).toBeGreaterThanOrEqual(3 * m.line);
+    expect({ scrollY: m.scrollY, over: m.over }, 'the page does not scroll').toEqual({ scrollY: 0, over: 0 });
   });
 });

@@ -12,6 +12,7 @@
  * (@webarkit/nft-tracker, @webarkit/cv-backend-*).
  */
 import type { SocketType } from '../core/sockets';
+import { MAX_MESH_INDICES, MAX_MESH_VERTICES } from '../core/mesh-data';
 
 export interface PortSpec {
   type: SocketType;
@@ -686,10 +687,18 @@ export const CORE_NODES: NodeDefinition[] = [
     label: 'AR Camera',
     category: 'scene',
     provider: 'core',
-    description: 'Camera driven by the tracker projection (camera intrinsics). Near / far planes: planned.',
+    description:
+      "Camera driven by the tracker projection (camera intrinsics). Override on: its near / far planes replace the tracker's " +
+      "(Controller Settings' near / far then apply only to the tracker). In Scene view the orbit's distance limits still follow " +
+      "the tracker's planes, so content beyond this far plane is clipped. The field of view (vertical, degrees) is shown and " +
+      "output, never set: a value other than the physical camera's would misplace content against the video.",
     inputs: { projection: { type: 'projection', label: 'Projection' } },
-    outputs: { camera: { type: 'camera', label: 'Camera' } },
-    params: {},
+    outputs: { camera: { type: 'camera', label: 'Camera' }, fov: { type: 'number', label: 'Field of view (°)' } },
+    params: {
+      override: { kind: 'boolean', label: 'Override planes', default: false, live: true },
+      near: { kind: 'number', label: 'Near plane (mm)', default: 10, min: 0.1, max: 1000, step: 1, live: true },
+      far: { kind: 'number', label: 'Far plane (mm)', default: 10000, min: 1, max: 100000, step: 100, live: true },
+    },
   },
   {
     type: 'scene.light',
@@ -889,6 +898,36 @@ export const CORE_NODES: NodeDefinition[] = [
     },
   },
   {
+    type: 'scene.fog',
+    label: 'Fog',
+    category: 'scene',
+    provider: 'core',
+    description:
+      "Fades the scene's content toward the fog's colour with the distance from the camera that draws, not toward the " +
+      'camera video, which is under the canvas. Linear follows smoothstep(start, end, depth) on the view depth; Exp2 is ' +
+      '1 - exp(-(density x depth)^2). An end at or below the start is moved to start + 1 mm. In Scene view, orbiting away ' +
+      'fades the content too. Not fogged: the Shadow Catcher and the helpers. Not reached by the fog: Babylon.js Node ' +
+      "Material (its graph decides) and three.js Render Script (its own renderer and scene). A three.js Script's objects " +
+      'are fogged as Three.js fogs them, unless its materials set fog: false. glTF models with OpenPBR materials are ' +
+      'fogged with the translated formula too. ' +
+      "With tone mapping on, coloured objects keep the two renderers' tone-curve difference. One per scene.",
+    inputs: {
+      scene: { type: 'scene', label: 'Scene' },
+      color: { type: 'color', label: 'Color', optional: true },
+      start: { type: 'number', label: 'Start (mm)', optional: true },
+      end: { type: 'number', label: 'End (mm)', optional: true },
+      density: { type: 'number', label: 'Density (1/mm)', optional: true },
+    },
+    outputs: {},
+    params: {
+      mode: { kind: 'select', label: 'Mode', default: 'linear', options: { Linear: 'linear', Exp2: 'exp2' }, live: true },
+      color: { kind: 'color', label: 'Color', default: '#ffffff', live: true },
+      start: { kind: 'number', label: 'Start (mm)', default: 100, min: 0, max: 100000, step: 10, live: true },
+      end: { kind: 'number', label: 'End (mm)', default: 1000, min: 0, max: 100000, step: 10, live: true },
+      density: { kind: 'number', label: 'Density (1/mm)', default: 0.002, min: 0, max: 1, step: 0.0005, live: true },
+    },
+  },
+  {
     type: 'scene.anchor',
     label: 'Marker Anchor',
     category: 'scene',
@@ -1029,6 +1068,34 @@ export const CORE_NODES: NodeDefinition[] = [
       radius: { kind: 'number', label: 'Radius (mm)', default: 15, min: 0, max: 1000, step: 1, live: true },
       height: { kind: 'number', label: 'Height (Z, total, mm)', default: 60, min: 0, max: 1000, step: 1, live: true },
       detail: { kind: 'number', label: 'Detail', default: 16, min: 4, max: 256, step: 4, live: true },
+    },
+  },
+  {
+    type: 'geometry.custom',
+    label: 'Custom Geometry',
+    category: 'geometry',
+    provider: 'core',
+    description:
+      'A triangle mesh given as data, in mm in marker space: a meshData value on its input, or the JSON param. ' +
+      'The value is an object of plain arrays (not typed arrays): positions (x, y, z per vertex, at least 3 vertices), optional indices (3 per triangle, ' +
+      'each 0 to the vertex count − 1; without them, each 3 vertices are a triangle), normals (3 per vertex, computed ' +
+      'when absent), uvs (2 per vertex) and colors (RGB or RGBA per vertex, linear 0–1 unlike the studio\'s other ' +
+      `colours, clamped). At most ${MAX_MESH_VERTICES} vertices and ${MAX_MESH_INDICES} indices. A valid value on the input ` +
+      'wins over the param. An invalid value is reported on the node: an invalid input lets the param apply, and when ' +
+      'both are invalid the last good shape is kept (none yet: an empty geometry). A mesh made from it rests on the marker by its bounds, as with the other shapes.',
+    inputs: {
+      scene: { type: 'scene', label: 'Scene' },
+      meshData: { type: 'meshData', label: 'Mesh Data', optional: true, overrides: ['json'] },
+    },
+    outputs: { geometry: { type: 'geometry', label: 'Geometry' } },
+    params: {
+      // A 40 mm square on the marker plane, facing +Z: two triangles, counter-clockwise seen from above.
+      json: {
+        kind: 'string',
+        label: 'JSON',
+        default: '{"positions":[-20,-20,0,20,-20,0,20,20,0,-20,20,0],"indices":[0,1,2,0,2,3]}',
+        live: true,
+      },
     },
   },
 
@@ -1683,6 +1750,74 @@ export const CORE_NODES: NodeDefinition[] = [
     inputs: { value: { type: 'any', label: 'Value' } },
     outputs: {},
     params: {},
+  },
+  {
+    type: 'helper.axes',
+    label: 'Axes',
+    category: 'debug',
+    provider: 'core',
+    description:
+      'The marker axes, from the anchor\'s origin (the marker\'s centre when the anchor\'s Center is on): X red, Y green, Z blue, each Length mm long. Wire it into a Marker Anchor\'s children. ' +
+      'Studio only unless Show in exported apps is on. Drawn 1 px wide (no width), opaque, not fogged and not tone-mapped.',
+    inputs: { scene: { type: 'scene', label: 'Scene' } },
+    outputs: { object: { type: 'sceneObject', label: 'Helper' } },
+    params: {
+      length: { kind: 'number', label: 'Length (mm)', default: 100, min: 0.1, max: 10000, step: 1, live: true },
+      inExport: { kind: 'boolean', label: 'Show in exported apps', default: false, live: true },
+    },
+  },
+  {
+    type: 'helper.grid',
+    label: 'Grid',
+    category: 'debug',
+    provider: 'core',
+    description:
+      'A grid on the marker plane, centred on the anchor\'s origin (the marker\'s centre when the anchor\'s Center is on), a line every Step mm through the origin, out to the largest ' +
+      'multiple of the step within half the Size. A step above half the size is lowered to half the size; at most 401 lines a direction, a smaller step is raised. ' +
+      'Either way the node says which step it drew at. Wire it into a Marker Anchor\'s children. ' +
+      'Studio only unless Show in exported apps is on. Drawn 1 px wide (no width), opaque, not fogged and not tone-mapped.',
+    inputs: { scene: { type: 'scene', label: 'Scene' } },
+    outputs: { object: { type: 'sceneObject', label: 'Helper' } },
+    params: {
+      size: { kind: 'number', label: 'Size (mm)', default: 400, min: 1, max: 10000, step: 10, live: true },
+      step: { kind: 'number', label: 'Step (mm)', default: 20, min: 0.1, max: 1000, step: 0.1, live: true },
+      color: { kind: 'color', label: 'Color', default: '#909090', live: true },
+      inExport: { kind: 'boolean', label: 'Show in exported apps', default: false, live: true },
+    },
+  },
+  {
+    type: 'helper.markerOutline',
+    label: 'Marker Outline',
+    category: 'debug',
+    provider: 'core',
+    description:
+      'The marker\'s rectangle, from the size of the Marker info wired in; hidden while there is none. Its own Center decides where it ' +
+      'lies: it must match the Center of the Marker Anchor it is wired into (it never reads the anchor\'s). ' +
+      'Studio only unless Show in exported apps is on. Drawn 1 px wide (no width), opaque, not fogged and not tone-mapped.',
+    inputs: { scene: { type: 'scene', label: 'Scene' }, markerInfo: { type: 'markerInfo', label: 'Marker info' } },
+    outputs: { object: { type: 'sceneObject', label: 'Helper' } },
+    params: {
+      center: { kind: 'boolean', label: 'Center', default: true, live: true },
+      color: { kind: 'color', label: 'Color', default: '#ff00ff', live: true },
+      inExport: { kind: 'boolean', label: 'Show in exported apps', default: false, live: true },
+    },
+  },
+  {
+    type: 'helper.bounds',
+    label: 'Bounds',
+    category: 'debug',
+    provider: 'core',
+    description:
+      'The box around an object, in its parent\'s frame, redrawn when it changes; hidden while the object has no mesh. A group\'s box is ' +
+      'that of the meshes in it. A skinned model gives its bind pose and its morph targets count at full weight: the box ' +
+      'does not follow the skeleton or the morph weights. Wire it into the same parent as the object it measures. ' +
+      'Studio only unless Show in exported apps is on. Drawn 1 px wide (no width), opaque, not fogged and not tone-mapped.',
+    inputs: { scene: { type: 'scene', label: 'Scene' }, object: { type: 'sceneObject', label: 'Object' } },
+    outputs: { object: { type: 'sceneObject', label: 'Box' } },
+    params: {
+      color: { kind: 'color', label: 'Color', default: '#00ffff', live: true },
+      inExport: { kind: 'boolean', label: 'Show in exported apps', default: false, live: true },
+    },
   },
   {
     type: 'debug.trace',

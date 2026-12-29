@@ -4,6 +4,9 @@
  * matches in the label rank above matches in the type, the category or
  * provider, then the description. Among label matches, the word covering
  * more of a shorter label wins ("cam" → Camera before Camera Params).
+ *
+ * Also the groups and the order of the nodes, one for the palette and the
+ * menu of a dropped wire (#213).
  */
 import { MATH_SUBCATEGORIES, type NodeCategory, type NodeDefinition } from '../nodes/catalog';
 
@@ -36,6 +39,51 @@ export const SUBCATEGORY_ORDER: Partial<Record<NodeCategory, readonly string[]>>
  * (#140: a macro is made from a selection).
  */
 export const addable = (def: NodeDefinition) => def.type !== 'macro';
+
+/** A subgroup of a group (#197): the nodes of one `subcategory` label, in catalog order. */
+export interface NodeSubgroup {
+  label: string;
+  /** Its key in the palette's stored state: `<category>/<label>`. */
+  key: string;
+  defs: NodeDefinition[];
+}
+
+/** A group: the addable nodes of one category, the loose ones (no `subcategory`) first, then its subgroups. */
+export interface NodeGroup {
+  category: NodeCategory;
+  loose: NodeDefinition[];
+  subgroups: NodeSubgroup[];
+}
+
+/**
+ * The nodes as the palette groups them, and as the drop menu orders them (#213): in `CATEGORY_ORDER`, with only the
+ * addable nodes and no empty group. A blank `subcategory` is none: the node is loose. Subgroups come in
+ * `SUBCATEGORY_ORDER`, then the others (a plugin's own) in the order their first node appears. Labels come from
+ * definitions: they are kept in a `Map`, never as object keys, so `__proto__` is a label like any other.
+ */
+export function groupByCategory(defs: NodeDefinition[]): NodeGroup[] {
+  const groups: NodeGroup[] = [];
+  for (const category of CATEGORY_ORDER) {
+    const inGroup = defs.filter((d) => d.category === category && addable(d));
+    if (!inGroup.length) continue;
+    const loose: NodeDefinition[] = [];
+    const byLabel = new Map<string, NodeDefinition[]>();
+    for (const def of inGroup) {
+      const label = def.subcategory;
+      if (typeof label !== 'string' || label.trim() === '') {
+        loose.push(def);
+        continue;
+      }
+      const members = byLabel.get(label);
+      if (members) members.push(def);
+      else byLabel.set(label, [def]);
+    }
+    const order = (Object.hasOwn(SUBCATEGORY_ORDER, category) ? SUBCATEGORY_ORDER[category] : undefined) ?? [];
+    const labels = [...order.filter((label) => byLabel.has(label)), ...[...byLabel.keys()].filter((label) => !order.includes(label))];
+    groups.push({ category, loose, subgroups: labels.map((label) => ({ label, key: `${category}/${label}`, defs: byLabel.get(label)! })) });
+  }
+  return groups;
+}
 
 /** Lower-case words, split on punctuation and camelCase ("ARControllerNFT" → ar, controller, nft). */
 export const words = (text: string) =>

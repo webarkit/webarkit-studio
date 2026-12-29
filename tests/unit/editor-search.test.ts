@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { MATH_SUBCATEGORIES, NODE_CATALOG } from '../../src/nodes/catalog';
-import { CATEGORY_ORDER, SUBCATEGORY_ORDER, searchNodes } from '../../src/editor/node-search';
+import { MATH_SUBCATEGORIES, NODE_CATALOG, type NodeDefinition } from '../../src/nodes/catalog';
+import { CATEGORY_ORDER, SUBCATEGORY_ORDER, groupByCategory, searchNodes } from '../../src/editor/node-search';
 
 const defs = Object.values(NODE_CATALOG);
 const types = (query: string) => searchNodes(query, defs).map((d) => d.type);
@@ -52,7 +52,12 @@ describe('node search', () => {
   });
 
   it('matches the type namespace', () => {
-    expect(types('three').sort()).toEqual(['three.renderScript', 'three.renderer', 'three.script']);
+    // A description may mention "three" (scene.fog's does); the namespace and label matches rank above it.
+    const all = defs.map((d) => d.type).filter((t) => t.startsWith('three.')).sort();
+    expect(all.length).toBeGreaterThanOrEqual(3);
+    const result = types('three');
+    expect(result.slice(0, all.length).sort()).toEqual(all);
+    for (const t of all) expect(result, t).toContain(t);
   });
 
   it('requires every word to match: category plus label', () => {
@@ -84,6 +89,24 @@ describe('node search', () => {
     // Each category once, and every category the catalog uses (NodeCategory has no runtime list of its own).
     expect(new Set(CATEGORY_ORDER).size).toBe(CATEGORY_ORDER.length);
     expect([...new Set(defs.map((d) => d.category))].sort()).toEqual([...CATEGORY_ORDER].sort());
+  });
+
+  it('groups a node whose subcategory is blank with the loose ones (#213)', () => {
+    const node = (type: string, subcategory?: string): NodeDefinition => ({
+      type,
+      label: type,
+      category: 'scene',
+      provider: 'Acme',
+      description: '',
+      inputs: {},
+      outputs: {},
+      params: {},
+      ...(subcategory === undefined ? {} : { subcategory }),
+    });
+    const [tools, empty, blank, loose] = [node('acme.tools', 'Tools'), node('acme.empty', ''), node('acme.blank', ' '), node('acme.loose')];
+    expect(groupByCategory([tools, empty, blank, loose])).toEqual([
+      { category: 'scene', loose: [empty, blank, loose], subgroups: [{ label: 'Tools', key: 'scene/Tools', defs: [tools] }] },
+    ]);
   });
 
   it('orders the math subgroups as MATH_SUBCATEGORIES (#197)', () => {

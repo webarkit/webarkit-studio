@@ -1,0 +1,242 @@
+{
+  "geometry.box": {
+    "spec": {
+      "shape": "box",
+      "width": 60,
+      "depth": 60,
+      "height": 60
+    },
+    "digest": {
+      "positions": {
+        "type": "Float32Array",
+        "length": 72,
+        "sha256": "c766717700a87d2fbaa88def1461f0b29f0406184bbe118ebf40bbdd7335ea2b"
+      },
+      "normals": {
+        "type": "Float32Array",
+        "length": 72,
+        "sha256": "cf38d80691f04d52b9686807b830aec77584c7ecdc0ceed56144923548dd5593"
+      },
+      "uvs": {
+        "type": "Float32Array",
+        "length": 48,
+        "sha256": "9acbda3fe508de1f96b8f061ef5888cfba15a3e6ae752467e73665e4dfe3182a"
+      },
+      "indices": {
+        "type": "Uint32Array",
+        "length": 36,
+        "sha256": "a18f75b0d192c61ed3067f7ec680ab3d45edc3033ae8d4f96318d90ef3d6d425"
+      }
+    }
+  },
+  "geometry.sphere": {
+    "spec": {
+      "shape": "sphere",
+      "radius": 40,
+      "detail": 32
+    },
+    "digest": {
+      "positions": {
+        "type": "Float32Array",
+        "length": 1683,
+        "sha256": "e2491bff7c6f39be73a1d34516be2543ac1f417e551c637c49b54fc87da7541b"
+      },
+      "normals": {
+        "type": "Float32Array",
+        "length": 1683,
+        "sha256": "d36e2baf73069e642df00f1d3cacf74baa12cab4bed7bb4b6161c5555540dbbb"
+      },
+      "uvs": {
+        "type": "Float32Array",
+        "length": 1122,
+        "sha256": "5bba1d7173244324b8e88a96dbda7db533c54b6048f3dbde36b19c76f761d041"
+      },
+      "indices": {
+        "type": "Uint32Array",
+        "length": 2880,
+        "sha256": "fd02daf3d90a167e2a187a506749cc25507b0a9a7acc99178035ecea60ceba8d"
+      }
+    }
+  },
+  "geometry.cylinder": {
+    "spec": {
+      "shape": "cylinder",
+      "radiusTop": 20,
+      "radiusBottom": 20,
+      "height": 60,
+      "detail": 32
+    },
+    "digest": {
+      "positions": {
+        "type": "Float32Array",
+        "length": 588,
+        "sha256": "83bcbcb5cb196942553a40035e1c866813b26aee9bae6327b2649aef02e38ff5"
+      },
+      "normals": {
+        "type": "Float32Array",
+        "length": 588,
+        "sha256": "d87224ad48cc7015c1295a0f856f1d19b6ad0b1b13ea0132c1414bf3d884be0b"
+      },
+      "uvs": {
+        "type": "Float32Array",
+        "length": 392,
+        "sha256": "d936eee9865f822e94b72975ca7f68ad280f376e1ccd154e9f8aa15f83edcae1"
+      },
+      "indices": {
+        "type": "Uint32Array",
+        "length": 384,
+        "sha256": "85ff3efd6110b9b06e2b59163930ee994d577eac0fc27b2feaeb32a08813d453"
+      }
+    }
+  },
+  "geometry.plane": {
+    "spec": {
+      "shape": "plane",
+      "width": 80,
+      "depth": 80
+    },
+    "digest": {
+      "positions": {
+        "type": "Float32Array",
+        "length": 12,
+        "sha256": "43a70f70288081627a37499a5fc715d9d9e734b0be0589d0e18346c1c1787f62"
+      },
+      "normals": {
+        "type": "Float32Array",
+        "length": 12,
+        "sha256": "796f0b940d4268e7d9ccbd67f52dca773c768e372dae64d3c1b1caf59e6c8247"
+      },
+      "uvs": {
+        "type": "Float32Array",
+        "length": 8,
+        "sha256": "f3a0a46301c6859e5b64beadee234c4eeec1dec8c4735dc7bf40ea09e762e189"
+      },
+      "indices": {
+        "type": "Uint32Array",
+        "length": 6,
+        "sha256": "18689a54c1ff754be58500b2ed77a6c75b025be96f6d01fef89c42da1c953f34"
+      }
+    }
+  },
+  "geometry.torus": {
+    "spec": {
+      "shape": "torus",
+      "radius": 30,
+      "tube": 10,
+      "detail": 32
+    },
+    "digest": {
+      "positions": {
+        "type": "Float32Array",
+        "length": 3267,
+        "sha256": "5f64e7593dcc4c91676e9d48dc6bde1b280c48ac6011181cfb92e7f23709c3f2"
+      },
+      "normals": {
+        "type": "Float32Array",
+        "length": 3267,
+        "sha256": "42c2369bc9849bf932f313f37c4bcc1a246b0a70b4ba8ee852a356dc0487b97e"
+      },
+      "uvs": {
+        "type": "Float32Array",
+        "length": 2178,
+        "sha256": "0a0308567afaf672f282233371a90acc85a41cf0dd6c239db054be20bcb68e69"
+      },
+      "indices": {
+        "type": "Uint32Array",
+        "length": 6144,
+        "sha256": "30d4edf6c2047c2b7d3e4c35949928f62d11b6e6569287731d169178a6b7192f"
+      }
+    }
+  },
+  "geometry.torusKnot": {
+    "spec": {
+      "shape": "torusKnot",
+      "radius": 27,
+      "tube": 8,
+      "p": 2,
+      "q": 3,
+      "detail": 100
+    },
+    "digest": {
+      "positions": {
+        "type": "Float32Array",
+        "length": 5151,
+        "sha256": "96d241db9aecd3db6dc7787a818736746dc088a2febcbbadac632a5864633244"
+      },
+      "normals": {
+        "type": "Float32Array",
+        "length": 5151,
+        "sha256": "90944261998cac9ed8b3da31b09373130a011e8aaf00261fa99426123b982253"
+      },
+      "uvs": {
+        "type": "Float32Array",
+        "length": 3434,
+        "sha256": "396350c9ae9da757cddea4a7ad7ffeca6b0d2257ea4f1c969c586e5a4bca2141"
+      },
+      "indices": {
+        "type": "Uint32Array",
+        "length": 9600,
+        "sha256": "ee1b78cab8e1f76b48716bef8472bdc9559b8e38faceb0333c37a1112c784a74"
+      }
+    }
+  },
+  "geometry.capsule": {
+    "spec": {
+      "shape": "capsule",
+      "radius": 15,
+      "height": 60,
+      "detail": 16
+    },
+    "digest": {
+      "positions": {
+        "type": "Float32Array",
+        "length": 510,
+        "sha256": "4dcab4c60c4d8d9e5e254c83845649ccf4d0f6a898a9d8c9d1f662c3eef26449"
+      },
+      "normals": {
+        "type": "Float32Array",
+        "length": 510,
+        "sha256": "224624206e7dbd11b659996ea770c2c3c0b9a80c463f179bb58ecbf80840de0d"
+      },
+      "uvs": {
+        "type": "Float32Array",
+        "length": 340,
+        "sha256": "58ea704f14e511896bee20d1d592778936a63922bef74eaad7e490b058f1b8f5"
+      },
+      "indices": {
+        "type": "Uint32Array",
+        "length": 864,
+        "sha256": "750fda2fddcdbf231981e4a517f023e41b5062349270bb430ea3fff4e757b3b6"
+      }
+    }
+  },
+  "scene.shadowCatcher plane": {
+    "spec": {
+      "shape": "plane",
+      "width": 300,
+      "depth": 300
+    },
+    "digest": {
+      "positions": {
+        "type": "Float32Array",
+        "length": 12,
+        "sha256": "47695c9bae64bdb8f95b999ce87d192bdf583591687acf35f8472929b0089aea"
+      },
+      "normals": {
+        "type": "Float32Array",
+        "length": 12,
+        "sha256": "796f0b940d4268e7d9ccbd67f52dca773c768e372dae64d3c1b1caf59e6c8247"
+      },
+      "uvs": {
+        "type": "Float32Array",
+        "length": 8,
+        "sha256": "f3a0a46301c6859e5b64beadee234c4eeec1dec8c4735dc7bf40ea09e762e189"
+      },
+      "indices": {
+        "type": "Uint32Array",
+        "length": 6,
+        "sha256": "18689a54c1ff754be58500b2ed77a6c75b025be96f6d01fef89c42da1c953f34"
+      }
+    }
+  }
+}

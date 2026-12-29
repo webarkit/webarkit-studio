@@ -10,7 +10,7 @@
  * the docs).
  */
 import jpeg from 'jpeg-js';
-import pinballThree from '../../public/graphs/pinball-three.json';
+import pinballThree from '../../public/graphs/pinball-three.json' with { type: 'json' };
 import { assetRef } from '../../src/core/assets';
 import type { GraphDocument } from '../../src/core/graph';
 import type { StoredAsset } from '../../src/assets/asset';

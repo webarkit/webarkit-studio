@@ -389,10 +389,14 @@ test.describe('editor', () => {
   test('the palette filter hides nodes that do not match', async ({ page }) => {
     await loadDemo(page, 'pinball-three');
     await page.fill('#palette-search', 'babylon');
-    // The Babylon.js nodes: the renderer and the Node Material (#138).
-    await expect(page.locator('#palette button:visible')).toHaveCount(2);
+    // The Babylon.js nodes: the renderer and the Node Material (#138). The filter also matches a description (Fog's
+    // names Babylon.js, #219), so the test checks what is shown and what is hidden rather than an exact count.
     await expect(page.locator('#palette button:visible', { hasText: 'Babylon.js Renderer' })).toHaveCount(1);
     await expect(page.locator('#palette button:visible', { hasText: 'Babylon.js Node Material' })).toHaveCount(1);
+    for (const hidden of ['Three.js Renderer', 'Marker Anchor']) {
+      await expect(page.locator('#palette button', { hasText: hidden }).first()).toBeHidden();
+    }
+    await expect.poll(async () => page.locator('#palette button:visible').count()).toBeLessThan(5);
   });
 });
 

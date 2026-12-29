@@ -16,6 +16,16 @@ function videoValue(element: HTMLImageElement | HTMLVideoElement, width: number,
 
 export const LOAD_HINT = 'missing file, unsupported format, or a cross-origin server without CORS headers';
 
+/**
+ * The scene view's stand-in for every `source.*` node (#217): no camera and no file, so no video. It touches nothing
+ * (no `navigator`, no `document`).
+ */
+export const sourceStub: NodeFactory = () => ({
+  init() {
+    return { video: undefined };
+  },
+});
+
 /** source.camera — opens the device camera. */
 export const cameraSource: NodeFactory = (params) => {
   let stream: MediaStream | null = null;

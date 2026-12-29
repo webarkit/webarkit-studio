@@ -3,6 +3,7 @@ import {
   DEFAULT_TRACKABILITY,
   checkTrackability,
   formatTrackability,
+  measureMarker,
   parseFset,
   parseFset3,
 } from '../../plugins/jsartoolkit-nft/trackability';
@@ -209,5 +210,22 @@ describe('trackability check', () => {
       expect(text).toContain(label);
     }
     expect(text).toMatch(/texture/i);
+  });
+});
+
+describe('measureMarker', () => {
+  it('gives the same marker as checkTrackability, with a dpi', () => {
+    const dataset = goodDataset();
+    expect(measureMarker(dataset.fset3)).toEqual(checkTrackability(dataset).marker);
+    expect(measureMarker(dataset.fset3).dpi).toBe(127);
+  });
+
+  it('gives the same marker as checkTrackability, and a null dpi, when no point has a position in millimetres', () => {
+    // writeFset3 places every point at x / dpi: a point at x = -1 has mmX = -0.5 / dpi * 25.4, which is not above 0.
+    const fset3 = writeFset3({ images: IMAGES, points: [{ x: -1, y: 10 }, { x: -2, y: 20 }], dpi: 127 });
+    const dataset = { fset3, fset: writeFset([{ points: [] }]) };
+    const marker = measureMarker(fset3);
+    expect(marker).toEqual(checkTrackability(dataset).marker);
+    expect(marker).toEqual({ widthPx: 400, heightPx: 400, dpi: null, widthMm: null, heightMm: null });
   });
 });

@@ -23,7 +23,7 @@ const RESOLUTIONS = [
 ];
 
 const GOOD_PLUGIN = `
-import type { AssetKindDefinition, DatasetCheck, HeadlessTracker, NodeDefinition, NodeFactory, StudioPlugin, VirtualAssetOrigin } from '${NAME}';
+import type { AssetAction, AssetKindDefinition, DatasetCheck, HeadlessTracker, NodeDefinition, NodeFactory, StudioPlugin, VirtualAssetOrigin } from '${NAME}';
 
 const origin: VirtualAssetOrigin = 'https://assets.webarkit.invalid';
 const assetKinds: AssetKindDefinition[] = [{ id: 'acmeMarker', label: 'Acme marker', extensions: ['mk1', 'mk2'], alternative: 'pack' }];
@@ -39,6 +39,18 @@ const nodes: NodeDefinition[] = [
     params: { url: { kind: 'string', label: 'URL', default: 'data/m', asset: 'acmeMarker' } },
   },
 ];
+const makeMarker: AssetAction = {
+  label: 'Make a marker…',
+  kind: 'acmeMarker',
+  extensions: ['jpg', 'png'],
+  params: { dpi: { kind: 'number', label: 'dpi', default: 150, min: 1 } },
+  async prepare(file) { return { params: { dpi: 300 }, describe: ({ dpi }) => file.name + ' at ' + String(dpi) }; },
+  async run(file, { params, signal, progress }) {
+    signal.throwIfAborted();
+    progress(0.5, 'half way at ' + String(params.dpi));
+    return { files: { mk1: file, mk2: new Blob([]) }, report: 'made' };
+  },
+};
 const tracker: NodeFactory = () => ({ async init() { return { result: { markers: [], time: 0 } as never }; } });
 export const check: DatasetCheck = { check: (dataset) => ({ dataset, verdict: 'good' }) };
 export type Tracker = HeadlessTracker;
@@ -51,6 +63,7 @@ const plugin: StudioPlugin = {
   factories: { 'acme.tracker': tracker },
   sockets: [{ id: 'acme.marker', label: 'Acme marker', color: '#ffb74d' }],
   assetKinds,
+  assetActions: [makeMarker],
   exportFiles: [{ kind: 'module', module: 'plugins/acme/index.ts' }],
 };
 export default plugin;
@@ -63,6 +76,7 @@ const BAD_PLUGINS: Record<string, string> = {
   'a wrong field type': `const p: StudioPlugin = { id: 'a', version: 1, apiVersion: 1, nodes: [], factories: {} };`,
   'a socket without its plugin prefix': `const p: StudioPlugin = { id: 'a', version: '1.0.0', apiVersion: 1, nodes: [], factories: {}, sockets: [{ id: 'marker', label: 'm', color: '#000' }] };`,
   'a param of an unknown kind': `const p: NodeDefinition['params'] = { x: { kind: 'nope', label: 'x', default: 1 } };`,
+  'an asset action with a text param': `const p: NonNullable<AssetAction['params']> = { x: { kind: 'string', label: 'x', default: '' } };`,
   'a wrong virtual origin': `const p: VirtualAssetOrigin = 'https://elsewhere.invalid';`,
   'a core socket that does not exist': `const p: CoreSocketType = 'nope';`,
 };
@@ -143,7 +157,7 @@ describe('the plugin API package', () => {
   }
 
   it.each(Object.entries(BAD_PLUGINS))('refuses %s', (_name, body) => {
-    const result = typecheck(COMPILERS['TypeScript 7'], RESOLUTIONS[0], `import type { CoreSocketType, NodeDefinition, StudioPlugin, VirtualAssetOrigin } from '${NAME}';\nexport ${body}\n`);
+    const result = typecheck(COMPILERS['TypeScript 7'], RESOLUTIONS[0], `import type { AssetAction, CoreSocketType, NodeDefinition, StudioPlugin, VirtualAssetOrigin } from '${NAME}';\nexport ${body}\n`);
     expect(result.code, result.out).not.toBe(0);
     expect(result.out).toMatch(/plugin\.ts\(2,/);
   }, 60_000);

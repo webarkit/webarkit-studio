@@ -39,7 +39,7 @@ button:disabled { opacity: 0.4; cursor: default; }
 .palette { border-right: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; background: var(--panel); }
 /* Node buttons scroll; the assets panel stays visible at the bottom of the column. */
 #palette { flex: 1; min-height: 0; overflow: auto; padding: 0 10px 10px; }
-#assets-panel { flex: none; max-height: 40%; overflow: auto; padding: 0 10px 10px; border-top: 1px solid var(--border); }
+#assets-panel { position: relative; flex: none; max-height: 40%; overflow: auto; padding: 0 10px 10px; border-top: 1px solid var(--border); }
 .palette h3 { margin: 12px 0 6px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
 .palette button small { display: block; font-size: 10px; color: var(--muted); }
 .asset-list { list-style: none; margin: 6px 0 0; padding: 0; }
@@ -48,6 +48,22 @@ button:disabled { opacity: 0.4; cursor: default; }
 .asset small { grid-column: 1; font-size: 10px; color: var(--muted); }
 .asset .asset-remove { grid-row: 1 / span 2; grid-column: 2; width: auto; margin: 0; padding: 0 6px; border: none; background: transparent; color: var(--muted); font-size: 16px; }
 .asset .asset-remove:hover { color: var(--accent); }
+/* A plugin's asset action (#221): the form, the progress and the report. Its long texts wrap or scroll in place, never the panel. */
+.asset-job { margin: 6px 0; padding: 6px; border: 1px solid var(--border); border-radius: 6px; min-width: 0; }
+.asset-job[hidden] { display: none; }
+.asset-job-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; margin-bottom: 4px; }
+.asset-job label { display: block; font-size: 11px; color: var(--muted); margin-bottom: 4px; }
+.asset-job label > * { display: block; width: 100%; margin-top: 2px; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 4px; padding: 3px 6px; font: inherit; }
+.asset-job-about, .asset-error { margin: 4px 0; font-size: 11px; white-space: pre-line; overflow-wrap: anywhere; }
+.asset-job-about { color: var(--muted); }
+.asset-error { color: var(--accent); }
+.asset-job-buttons { display: flex; gap: 4px; }
+.asset-job progress { display: block; width: 100%; }
+.asset-job-stage { display: flex; justify-content: space-between; gap: 6px; margin: 4px 0; font-size: 11px; color: var(--muted); }
+/* Only for screen readers: the job shows the same. Placed in the panel, which clips it: against the page, it would make the page scroll. */
+.asset-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.asset-job-clock { font-variant-numeric: tabular-nums; }
+.asset-report { margin: 4px 0; overflow-x: auto; font: 10.5px/1.45 ui-monospace, monospace; white-space: pre; user-select: text; }
 .toolbar #graph-name { width: 16ch; min-width: 6ch; flex-shrink: 1; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px; font: inherit; }
 .palette input[type='search'] { width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px; font: inherit; }
 .palette button[hidden], .palette-group[hidden], .palette-subgroup[hidden] { display: none; }
@@ -88,6 +104,19 @@ button:disabled { opacity: 0.4; cursor: default; }
 .preview { border-left: 1px solid var(--border); display: flex; flex-direction: column; background: var(--panel); }
 .stage { background: #000; min-height: 200px; display: flex; align-items: center; justify-content: center; }
 .stage .hint { color: var(--muted); }
+/* The Scene view (#217): its bar is one row above the stage; gestures on the stage orbit, so touch does not scroll it. */
+.scene-bar { flex: none; display: flex; align-items: center; gap: 6px; height: 36px; padding: 0 8px; border-bottom: 1px solid var(--border); overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }
+.scene-bar > *, .scene-bar .menu > summary { flex-shrink: 0; white-space: nowrap; }
+.scene-bar [hidden] { display: none; }
+.scene-bar button, .scene-bar .menu > summary { padding: 3px 8px; }
+.view-switch { display: flex; }
+.view-switch > button { border-radius: 0; }
+.view-switch > button:first-child { border-radius: 6px 0 0 6px; }
+.view-switch > button:last-child { border-radius: 0 6px 6px 0; margin-left: -1px; }
+.view-switch > button[aria-checked='true'], #scene-found[aria-checked='true'] { border-color: var(--accent); color: #fff; }
+#scene-found[aria-checked='false'] { color: var(--muted); text-decoration: line-through; }
+.scene-bar .menu-items button[aria-current='true'] { font-weight: 600; }
+#stage.scene-mode { touch-action: none; }
 .log { flex: 1; margin: 0; padding: 10px; overflow: auto; font: 11px/1.5 ui-monospace, monospace; color: var(--muted); white-space: pre-wrap; }
 
 .cat-source { --c: var(--cat-source); }
@@ -131,6 +160,17 @@ button:disabled { opacity: 0.4; cursor: default; }
 @media (pointer: coarse) {
   .studio-node .socket { position: relative; }
   .studio-node .socket::before { content: ''; position: absolute; left: 50%; top: 50%; width: 36px; height: 24px; transform: translate(-50%, -50%); }
+}
+/*
+ * While a wire is picked (#222): the sockets it can reach, the others, and its own. The larger dot's margin gives back
+ * the 4 px it grows by, so its centre, the label and the wires' ends stay put. No `transform`: `:hover` uses it.
+ * No rule sets a transition today: the reduced-motion one guards against one being added.
+ */
+.studio-node .socket[data-wire='target'] { width: 20px; height: 20px; margin: -2px; box-shadow: 0 0 0 3px var(--text); }
+.studio-node .socket[data-wire='away'] { opacity: 0.35; }
+.studio-node .socket[data-wire='from'] { background: var(--text); border-color: var(--socket-color); }
+@media (prefers-reduced-motion: reduce) {
+  .studio-node .socket[data-wire] { transition: none; }
 }
 .studio-node .params { margin: 4px 10px; padding: 6px 0; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
 .studio-node .param { display: grid; grid-template-columns: 80px 1fr; align-items: center; gap: 6px; margin: 3px 0; color: var(--muted); }
@@ -259,24 +299,29 @@ svg.connection path.pseudo { stroke-dasharray: 6 4; }
   .tabs > button { flex: 1 1 0; min-width: 0; border: none; border-radius: 0; background: transparent; color: var(--muted); border-bottom: 2px solid transparent; }
   .tabs > button[aria-selected='true'] { color: var(--text); border-bottom-color: var(--accent); }
 
-  .layout { grid-template-columns: 100%; grid-template-rows: auto 1fr; height: calc(100% - 44px - 36px); }
+  /* The Preview tab's rows: the Scene view's bar (#217), the stage, the log. The other panels span all three. */
+  .layout { grid-template-columns: 100%; grid-template-rows: auto auto 1fr; height: calc(100% - 44px - 36px); }
   .preview { display: contents; }
-  .palette, .editor-pane, #inspector { grid-column: 1; grid-row: 1 / span 2; min-height: 0; }
-  #stage { grid-column: 1; grid-row: 1; }
+  .palette, .editor-pane, #inspector { grid-column: 1; grid-row: 1 / span 3; min-height: 0; }
+  .scene-bar { grid-column: 1; grid-row: 1; background: var(--panel); }
+  /* On a short window the stage gives up its 200 px minimum so a few lines of the log stay in view: the numbers of the
+     .ar-view bound below (#217). */
+  #stage { grid-column: 1; grid-row: 2; min-height: min(200px, calc(100svh - 44px - 36px - 36px - 4.5em)); }
   /*
    * The AR frame is as wide as the stage, at the video's aspect: in landscape that is taller than the layout, which
    * the page would scroll and the frame cover the tab bar. It keeps a few lines of the log below it and narrows,
    * centred, to fit (ar-frame.ts gives its aspect as --ar-frame-aspect). In portrait the bound is wider than the
    * window and changes nothing. svh: the window with the browser's bars shown, so a phone never scrolls.
    */
-  #stage .ar-view { max-width: calc((100svh - 44px - 36px - 4.5em) * var(--ar-frame-aspect, 1000)); }
-  #log { grid-column: 1; grid-row: 2; min-height: 0; background: var(--panel); }
+  #stage .ar-view { max-width: calc((100svh - 44px - 36px - 36px - 4.5em) * var(--ar-frame-aspect, 1000)); }
+  #log { grid-column: 1; grid-row: 3; min-height: 0; background: var(--panel); }
   .palette { border-right: none; }
   #inspector { max-height: none; border-bottom: none; background: var(--panel); }
 
   .layout:not([data-tab='nodes']) .palette,
   .layout:not([data-tab='graph']) .editor-pane,
   .layout:not([data-tab='properties']) #inspector,
+  .layout:not([data-tab='preview']) .scene-bar,
   .layout:not([data-tab='preview']) #stage,
   .layout:not([data-tab='preview']) #log { visibility: hidden; }
 

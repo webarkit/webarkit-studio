@@ -22,8 +22,13 @@ import type { ParamValue } from './graph';
 import { everyNode, MACRO_TYPE, macroInstanceDefinition, type MacroDefinitions } from './macros';
 import type { CoreSocketType } from './sockets';
 
-/** Value sockets a script may use: no renderer types, so a script runs the same on every renderer. */
-export const SCRIPT_VALUE_SOCKETS = ['number', 'boolean', 'vector2', 'vector3', 'quaternion', 'color', 'matrix4', 'event'] as const;
+/**
+ * Value sockets a script may use: no renderer types, so a script runs the same on every renderer. `meshData` (#220) is
+ * an output type only: plain data a script computes for geometry.custom, read by the core's readMeshData().
+ */
+export const SCRIPT_VALUE_SOCKETS = ['number', 'boolean', 'vector2', 'vector3', 'quaternion', 'color', 'matrix4', 'event', 'meshData'] as const;
+/** Sockets a header may declare as `out` only. */
+const OUTPUT_ONLY_SOCKETS: readonly ScriptSocket[] = ['meshData'];
 export type ScriptSocket = (typeof SCRIPT_VALUE_SOCKETS)[number];
 
 /**
@@ -70,6 +75,8 @@ const DEFAULTS: Record<ScriptSocket, ParamValue | undefined> = {
   color: '#ffffff',
   matrix4: [...IDENTITY_MATRIX],
   event: undefined,
+  // Never an input (OUTPUT_ONLY_SOCKETS): listed for the exhaustive record only.
+  meshData: undefined,
 };
 const LENGTHS: Partial<Record<ScriptSocket, number>> = { vector2: 2, vector3: 3, quaternion: 4 };
 
@@ -152,9 +159,11 @@ export function parseScriptHeader(text: string): { header: ScriptHeader; errors:
 
     const [socket, ...options] = rest;
     if (!(SCRIPT_VALUE_SOCKETS as readonly string[]).includes(socket)) {
-      return fail(`unknown socket "${socket ?? ''}" (a script takes ${[...SCRIPT_VALUE_SOCKETS].sort().join(', ')})`);
+      const outOnly = OUTPUT_ONLY_SOCKETS.length ? `; ${OUTPUT_ONLY_SOCKETS.join(', ')} as out only` : '';
+      return fail(`unknown socket "${socket ?? ''}" (a script takes ${[...SCRIPT_VALUE_SOCKETS].sort().join(', ')}${outOnly})`);
     }
     const s = socket as ScriptSocket;
+    if (keyword === 'in' && OUTPUT_ONLY_SOCKETS.includes(s)) return fail(`${s} is an output type only: "in ${name} ${s}" is not an input`);
     if (keyword === 'out') {
       if (options.length) return fail(`an output has no options: ${options.join(' ')}`);
       declared.set(name, line);
@@ -209,6 +218,8 @@ function parseDefault(socket: ScriptSocket, value: string): ParamValue | string 
       return 'a matrix4 input has no default (the identity)';
     case 'event':
       return 'an event input has no default';
+    case 'meshData':
+      return 'meshData is an output type only';
   }
 }
 

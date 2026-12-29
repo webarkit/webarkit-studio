@@ -13,7 +13,7 @@ Before reviewing, read:
 - `docs/agents/checklists/tracking-review.md`
 - `plugins/jsartoolkit-nft/nft-session.ts`, `plugins/jsartoolkit-nft/nodes.ts` (the controller) and `plugins/jsartoolkit-nft/virtual-fetch.ts` as they are after the change
 
-Then inspect the diff you are given (default: `git diff dev...HEAD`, plus uncommitted changes from `git diff HEAD`) and go through the checklist in order.
+Then run `git fetch origin` and inspect the diff you are given (default: `git diff origin/dev...HEAD`, plus uncommitted changes from `git diff HEAD`). Never compare with the local `dev`, which can be many commits behind. If the fetch fails, say so in the report, with the date of the `origin/dev` you used (`git log -1 --format=%cd origin/dev`). Go through the checklist in order.
 
 Pay most attention to where logic lands. The tracker runs in the facade's own worker (`createNFTTrackerWorker`); the only code of ours there is `virtual-fetch.ts`. State, per-marker bookkeeping, filtering, found / lost logic or matrix maths added to it, or a custom worker or protocol, is **Blocking**, with the suggestion to move it into `NftSession`, where the Node integration tests cover it. Reimplementing what the facade already does (lost timer, filter, lens, projection) is **Blocking** too.
 

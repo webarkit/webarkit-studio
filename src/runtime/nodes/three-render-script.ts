@@ -15,7 +15,7 @@ import type * as THREE from 'three';
 import type { ParamValue } from '../../core/graph';
 import { markerMatrix, markerOffset } from '../../core/math';
 import { nodeScriptText, scriptHeaderOf, type ScriptHeader } from '../../core/script';
-import { mountArFrame, type ArFrame } from '../ar-frame';
+import { panelFrame, videoFrame, type ArFrame, type FrameMount } from '../ar-frame';
 import { eventWatcher } from '../events';
 import { applyArProjection, placeOnMarker } from '../renderers/three-ar';
 import { disposeObject3D } from '../renderers/three-dispose';
@@ -51,7 +51,8 @@ function compile(text: string): Compiled {
   return { header, make: compileScript<() => Hooks>([], body, firstLine, scriptLines(text)), firstLine };
 }
 
-export const threeRenderScript: NodeFactory = (params, ctx) => {
+/** three.renderScript on a frame: the video's (`threeRenderScript`) or the scene view's panel (`panelThreeRenderScript`, #217). */
+export const makeThreeRenderScript = (mount: FrameMount): NodeFactory => (params, ctx) => {
   let lib: typeof THREE | null = null;
   let renderer: THREE.WebGLRenderer | null = null;
   let scene: THREE.Scene | null = null;
@@ -127,7 +128,7 @@ export const threeRenderScript: NodeFactory = (params, ctx) => {
   return {
     async init(i) {
       inputs = i;
-      const video = i.video as VideoValue;
+      const video = i.video as VideoValue | undefined;
       const three = (await import('three')) as typeof THREE;
       if (disposed) return {}; // stopped while three.js loaded: mount nothing
       lib = three;
@@ -136,7 +137,7 @@ export const threeRenderScript: NodeFactory = (params, ctx) => {
       camera = new lib.Camera();
       camera.matrixAutoUpdate = false; // at the origin, looking down −Z: the tracker's camera
       const r = renderer;
-      frame = mountArFrame(ctx.stage, video, canvas, (w, h) => r.setSize(w, h, false));
+      frame = mount(ctx.stage, video, canvas, (w, h) => r.setSize(w, h, false));
       if (load()) {
         for (const [name, watch] of Object.entries(watchers)) watch(i[name]);
         build();
@@ -190,3 +191,6 @@ export const threeRenderScript: NodeFactory = (params, ctx) => {
     },
   };
 };
+
+export const threeRenderScript = makeThreeRenderScript(videoFrame);
+export const panelThreeRenderScript = makeThreeRenderScript(panelFrame);

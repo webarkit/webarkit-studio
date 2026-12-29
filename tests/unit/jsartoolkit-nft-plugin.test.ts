@@ -8,6 +8,8 @@ import { CORE_NODES, NODE_CATALOG } from '../../src/nodes/catalog';
 import config from '../../webarkit-studio.config';
 import plugin from '../../plugins/jsartoolkit-nft';
 import { isolationError, workerOptions } from '../../plugins/jsartoolkit-nft/nodes';
+import { GENERATOR_DIR, GENERATOR_FILES } from '../../plugins/jsartoolkit-nft/generator-files';
+import { generatorFile } from '../../plugins/jsartoolkit-nft/vite';
 import { workerFiles, workerShim } from '../../plugins/jsartoolkit-nft/worker-files';
 import type { GraphNode } from '../../src/core/graph';
 import { version } from '@webarkit/jsartoolkit-nft/package.json';
@@ -72,6 +74,33 @@ describe('jsartoolkitNFT plugin (#12)', () => {
   it('offers its files in the upload picker, with the built-in ones', () => {
     expect(uploadAccept()).toBe('.iset,.fset,.fset3,.glb,.gltf,image/*,video/*,audio/*,.dat,.hdr');
     expect(uploadHint()).toBe('Images, videos, sounds, .hdr environments, glTF / GLB models and NFT datasets (select the .iset, .fset and .fset3 files together)');
+  });
+
+  it('has an assets panel action that makes a dataset from an image (#221)', () => {
+    expect(plugin.assetActions?.map((a) => [a.label, a.kind])).toEqual([['Generate NFT dataset…', 'nftDataset']]);
+  });
+
+  it("serves the generator's build and licence unchanged, with our worker and a notice, in a folder of its version (#221)", async () => {
+    const own = (path: string) => readFileSync(`node_modules/@webarkit/nft-marker-creator-app/${path}`);
+    const { version: generator } = JSON.parse(own('package.json').toString('utf8'));
+    expect(GENERATOR_DIR).toBe(`nft-marker-creator/${generator}/`);
+    expect([...GENERATOR_FILES].sort()).toEqual(['LICENSE', 'NOTICE.txt', 'NftMarkerCreator_ES6_wasm.js', 'worker.js']);
+    const served = async (path: string) => Buffer.from((await generatorFile(path))!);
+    expect((await served('NftMarkerCreator_ES6_wasm.js')).equals(own('build/NftMarkerCreator_ES6_wasm.js'))).toBe(true);
+    expect((await served('LICENSE')).equals(own('LICENSE'))).toBe(true);
+    const notice = (await served('NOTICE.txt')).toString('utf8');
+    for (const text of [generator, 'LGPL-3.0', 'https://github.com/webarkit/NFT-Marker-Creator-App', 'https://github.com/webarkit/WebARKitLib/tree/', 'Independent JPEG Group']) expect(notice).toContain(text);
+    expect((await served('worker.js')).toString('utf8')).toContain('./NftMarkerCreator_ES6_wasm.js');
+    expect(await generatorFile('other.js')).toBeNull();
+  });
+
+  it('never exports the generator (#221)', () => {
+    const generator = plugin.exportFiles!.filter((f) => ('module' in f ? f.module : f.from).match(/generator|nft-marker-creator/));
+    expect(generator.map((f) => [f.kind, 'module' in f && f.module, f.needed?.([])])).toEqual([['module', 'plugins/jsartoolkit-nft/dataset-generator.ts', false]]);
+  });
+
+  it('serves the generation worker unbundled: it imports types only (#221)', () => {
+    expect(imports('plugins/jsartoolkit-nft/dataset-worker.ts').every((i) => i.type)).toBe(true);
   });
 
   it('is listed by every demo graph that uses it', () => {

@@ -50,8 +50,26 @@ describe('parseScriptHeader (#35)', () => {
   });
 
   it('allows vector2 and quaternion beside the sockets the issue lists, and no renderer socket', () => {
-    expect([...SCRIPT_VALUE_SOCKETS].sort()).toEqual(['boolean', 'color', 'event', 'matrix4', 'number', 'quaternion', 'vector2', 'vector3']);
-    expect(parseScriptHeader(header(['in s scene'])).errors).toEqual([{ line: 2, message: 'unknown socket "scene" (a script takes boolean, color, event, matrix4, number, quaternion, vector2, vector3)' }]);
+    expect([...SCRIPT_VALUE_SOCKETS].sort()).toEqual(['boolean', 'color', 'event', 'matrix4', 'meshData', 'number', 'quaternion', 'vector2', 'vector3']);
+    expect(parseScriptHeader(header(['in s scene'])).errors).toEqual([
+      { line: 2, message: 'unknown socket "scene" (a script takes boolean, color, event, matrix4, meshData, number, quaternion, vector2, vector3; meshData as out only)' },
+    ]);
+  });
+
+  it('takes meshData as an output only (#220): an input of it is refused, naming the type', () => {
+    const { header: h, errors } = parseScriptHeader(header(['out shape meshData'], 'shape = { positions: [0, 0, 0, 1, 0, 0, 0, 1, 0] };'));
+    expect(errors).toEqual([]);
+    expect(h.outputs).toEqual([{ name: 'shape', socket: 'meshData', line: 2 }]);
+    expect(effectiveDefinition({ type: 'script.lite', params: { script: header(['out shape meshData'], '') } })!.outputs.shape).toEqual({ type: 'meshData', label: 'shape' });
+    expect(parseScriptHeader(header(['in shape meshData'])).errors).toEqual([{ line: 2, message: 'meshData is an output type only: "in shape meshData" is not an input' }]);
+    expect(parseScriptHeader(header(['in shape meshData d=1'])).errors).toEqual([{ line: 2, message: 'meshData is an output type only: "in shape meshData" is not an input' }]);
+    expect(parseScriptHeader(header(['out shape meshData d=1'])).errors).toEqual([{ line: 2, message: 'an output has no options: d=1' }]);
+  });
+
+  it('three.script and three.renderScript take no out lines, so no meshData output either (#220): the message names the node', () => {
+    const withOut = header(['out shape meshData'], '');
+    expect(scriptHeaderOf(withOut, 'three.script').errors).toEqual([{ line: 2, message: 'three.js Script has no out lines' }]);
+    expect(scriptHeaderOf(withOut, 'three.renderScript').errors).toEqual([{ line: 2, message: `${NODE_CATALOG['three.renderScript'].label} has no out lines` }]);
   });
 
   it('a script without a header comment has no ports, and no error', () => {

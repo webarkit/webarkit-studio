@@ -45,7 +45,7 @@ export const NODES: NodeDefinition[] = [
     provider: 'JsartoolkitNFT',
     description:
       "Tracker settings that affect NFT tracking, applied live with the tracker's configure(): detection, " +
-      'log level, near / far (which also update the projection), the lost grace period and the AR2 tracking parameters ' +
+      'log level, near / far (which also update the projection; an AR Camera with its override on replaces them), the lost grace period and the AR2 tracking parameters ' +
       '(search size 0 = the build default).',
     inputs: {},
     outputs: { settings: { type: 'jsartoolkitNFT.settings', label: 'Settings' } },

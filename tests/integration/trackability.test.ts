@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { checkTrackability } from '../../plugins/jsartoolkit-nft/trackability';
+import { checkTrackability, measureMarker } from '../../plugins/jsartoolkit-nft/trackability';
 import { KUVA, PINBALL } from '../helpers/nft-node';
 import { gridPoints, writeFset, writeFset3 } from '../helpers/nft-dataset';
 
@@ -25,6 +25,13 @@ describe.skipIf(!haveAssets)('trackability of the example datasets', () => {
     expect(report.verdict, JSON.stringify(report.checks)).toBe('good');
     // 893 × 1117 px at 120 dpi: the size the facade reports (TargetInfo.widthMm).
     expect(report.marker).toEqual({ widthPx: 893, heightPx: 1117, dpi: 120, widthMm: 189, heightMm: 236.4 });
+  });
+
+  it('measures the same marker as the full check, for pinball and kuva', () => {
+    for (const base of [PINBALL, KUVA]) {
+      const dataset = read(base);
+      expect(measureMarker(dataset.fset3)).toEqual(checkTrackability(dataset).marker);
+    }
   });
 
   it('rates kuva as good', () => {

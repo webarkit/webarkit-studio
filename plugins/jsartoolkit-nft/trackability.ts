@@ -309,6 +309,31 @@ export function validateThresholds(t: TrackabilityThresholds): void {
   }
 }
 
+/** The size of the largest reference image of a parsed .fset3, the one rule for `measureMarker()` and `checkTrackability()`. */
+function markerOf(fset3: Fset3): TrackabilityReport['marker'] {
+  const base = fset3.images[0];
+  // Points the generator could not place (non-finite) are not features.
+  const largest = fset3.points.filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.mmX) && p.image === 0);
+  // The dataset does not store its dpi; recover it from the millimetre positions, truncated as the core does.
+  const measured = median(largest.filter((p) => p.mmX > 0).map((p) => (25.4 * (p.x + 0.5)) / p.mmX));
+  const dpi = measured === null ? null : Math.trunc(round(measured, 3));
+  return {
+    widthPx: base.width,
+    heightPx: base.height,
+    dpi,
+    widthMm: dpi ? round((base.width / dpi) * 25.4, 1) : null,
+    heightMm: dpi ? round((base.height / dpi) * 25.4, 1) : null,
+  };
+}
+
+/**
+ * Only the marker's size from a .fset3, with none of the checks (which include a quadratic repetition check): what the
+ * scene view needs (#217). It is the `marker` of `checkTrackability()`.
+ */
+export function measureMarker(fset3: Uint8Array): TrackabilityReport['marker'] {
+  return markerOf(parseFset3(fset3));
+}
+
 export function checkTrackability(
   dataset: { fset3: Uint8Array; fset: Uint8Array },
   thresholds: TrackabilityThresholds = DEFAULT_TRACKABILITY,
@@ -349,18 +374,9 @@ export function checkTrackability(
     return { id, label: LABELS[id], value: values[id], limits: l, direction, status: rate(values[id], l, direction), hint: HINTS[id] };
   });
 
-  // The dataset does not store its dpi; recover it from the millimetre positions, truncated as the core does.
-  const measured = median(largest.filter((p) => p.mmX > 0).map((p) => (25.4 * (p.x + 0.5)) / p.mmX));
-  const dpi = measured === null ? null : Math.trunc(round(measured, 3));
   return {
     verdict: checks.some((c) => c.status === 'fail') ? 'poor' : checks.some((c) => c.status === 'warn') ? 'fair' : 'good',
-    marker: {
-      widthPx: base.width,
-      heightPx: base.height,
-      dpi,
-      widthMm: dpi ? round((base.width / dpi) * 25.4, 1) : null,
-      heightMm: dpi ? round((base.height / dpi) * 25.4, 1) : null,
-    },
+    marker: markerOf(fset3),
     checks,
   };
 }

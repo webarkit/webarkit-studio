@@ -22,6 +22,7 @@ import { renderContextMenu, type ContextMenuData, type MenuItem, type MenuSearch
 import { renderMinimap, type MinimapData } from './minimap-view';
 import { paramRow } from './param-editors';
 import { isScriptType } from '../core/script';
+import { wireKey } from './wiring';
 import { scriptControls, SCRIPT_OWN_PARAMS, type ScriptHandlers } from './script-ui';
 
 type Position = { x: number; y: number };
@@ -112,12 +113,15 @@ export class LitRenderPlugin extends Scope<never, [RenderSignal]> {
     const node = data.payload;
     const stop = (e: Event) => e.stopPropagation();
 
-    const socket = (side: Side, key: string, type: SocketType) =>
-      html`<span class="socket" data-side=${side} data-key=${key} title=${SOCKET_TYPES[type].label}
+    const socket = (side: Side, key: string, type: SocketType) => {
+      const id = wireKey({ nodeId: node.id, side, key });
+      const title = SOCKET_TYPES[type].label + (node.replaces.has(id) ? ' — the drop replaces its wire' : '');
+      return html`<span class="socket" data-side=${side} data-key=${key} data-wire=${node.wire.get(id) ?? nothing} title=${title}
         style="--socket-color:${SOCKET_TYPES[type].color}"></span>`;
+    };
 
     render(
-      html`<div class="studio-node ${node.selected ? 'selected' : ''} cat-${node.def.category}">
+      html`<div class="studio-node ${node.selected ? 'selected' : ''} cat-${node.def.category}" data-node-id=${node.id}>
         <div class="title">
           <span>${node.label}${node.def.provider !== 'core' ? html`<small>${node.def.provider}</small>` : nothing}</span>
           <button class="remove" title="Remove node" @pointerdown=${stop} @click=${() => this.opts.onRemoveNode(node)}>×</button>

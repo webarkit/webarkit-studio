@@ -121,8 +121,8 @@ export const artkNativeFilter: NodeFactory = () => ({
   },
 });
 
-const fired = (prev: EventValue, time: number, data?: unknown): EventValue => ({ count: prev.count + 1, time, data });
-const NOT_FIRED: EventValue = { count: 0, time: 0 };
+export const fired = (prev: EventValue, time: number, data?: unknown): EventValue => ({ count: prev.count + 1, time, data });
+export const NOT_FIRED: EventValue = { count: 0, time: 0 };
 
 /**
  * How long the tracker's worker may take to start (it compiles the WASM: several seconds on a

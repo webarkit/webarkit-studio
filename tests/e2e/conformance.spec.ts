@@ -15,12 +15,17 @@
 import { expect, test, type Page } from '@playwright/test';
 import { build } from 'esbuild';
 import { resolve } from 'node:path';
-import type { AdapterOp, Harness, SceneDesc, V3 } from './harness/conformance-harness';
+import type { AdapterOp, Harness, LinesDesc, OpenOptions, SceneDesc, V3 } from './harness/conformance-harness';
 import type { MaterialSpec, TextureSpec } from '../../src/core/material';
 import type { LightSpec } from '../../src/core/light';
 import type { EnvironmentSpec } from '../../src/core/environment';
-import type { GeometrySpec } from '../../src/core/geometry';
+import { customSpec, type GeometrySpec } from '../../src/core/geometry';
+import { readMeshData, type MeshData } from '../../src/core/mesh-data';
+import type { FogSpec } from '../../src/core/fog';
+import { axesSegments, gridSegments, HELPER_DEFAULTS, outlineSegments, type LineSpec } from '../../src/core/helpers';
 import { multiplyMatrices, nonZeroScale, transformMatrix, transformPoint } from '../../src/core/math';
+import { babylonFog, babylonPbrPixel, threeFog, threePixel } from '../unit/conformance/fog-model';
+import { AR_PROJECTION } from '../unit/conformance/ar-projection';
 
 const ENGINES = ['three', 'babylon'] as const;
 type Engine = (typeof ENGINES)[number];
@@ -46,16 +51,17 @@ test.beforeAll(async () => {
 /**
  * exactSrgb: Babylon.js's useExactSrgbConversions forced on or off; left out, the adapter's own, which is on since #131
  * (the translation the report asked for). The report's experiments of the approximate encode force it off.
+ * extra: the harness's other options (#219: `projection`, `fogTranslation`).
  */
-async function open(page: Page, engine: Engine, size = 128, exactSrgb?: boolean) {
+async function open(page: Page, engine: Engine, size = 128, exactSrgb?: boolean, extra: Omit<OpenOptions, 'exactSrgb'> = {}) {
   await page.setContent('<!doctype html><title>conformance</title><body style="margin:0">');
   await page.addScriptTag({ content: bundle });
   await page.evaluate(
-    async ([e, s, x]) => {
+    async ([e, s, x, o]) => {
       const w = window as never as { H: Harness; openConformance(e: string, s: number, o: object): Promise<Harness> };
-      w.H = await w.openConformance(e, s, { exactSrgb: x });
+      w.H = await w.openConformance(e, s, { ...o, exactSrgb: x });
     },
-    [engine, size, exactSrgb] as const,
+    [engine, size, exactSrgb, extra] as const,
   );
 }
 
@@ -73,10 +79,10 @@ async function shoot(page: Page, desc: SceneDesc, regions: Record<string, [numbe
 }
 
 /** Both engines' results, each from `run(engine)` in a fresh page; Babylon.js with exact sRGB (the adapter's own since #131). */
-async function onBoth<T>(page: Page, size: number, run: (engine: Engine) => Promise<T>, exactSrgb = true): Promise<Record<Engine, T>> {
+async function onBoth<T>(page: Page, size: number, run: (engine: Engine) => Promise<T>, exactSrgb = true, extra: Omit<OpenOptions, 'exactSrgb'> = {}): Promise<Record<Engine, T>> {
   const out = {} as Record<Engine, T>;
   for (const engine of ENGINES) {
-    await open(page, engine, size, exactSrgb);
+    await open(page, engine, size, exactSrgb, extra);
     out[engine] = await run(engine);
   }
   return out;
@@ -544,6 +550,10 @@ test.describe('conformance: SceneHandle (the adapters as the studio drives them)
     | { region: string; is: 'look' }
     /** #135, a control: per engine, the region differs by more than LOOK from the same region in frame `from`. */
     | { region: string; is: 'changed'; from: string; /** #195: only this engine; both when omitted. */ engine?: Engine }
+    /** #219: per engine, RGBA within SAME of the same region in frame `from` (fog that must not reach an object). */
+    | { region: string; is: 'unchanged'; from: string }
+    /** #220: per engine, RGB within SAME of `value` (a value pinned in the test: vertex colours read as linear). */
+    | { region: string; is: 'rgb'; value: number[] }
   ) & {
     /** The frame the rule reads: a `render` operation's `capture`; the final frame when omitted. */
     frame?: string;
@@ -551,6 +561,8 @@ test.describe('conformance: SceneHandle (the adapters as the studio drives them)
   interface Case {
     name: string;
     ops: AdapterOp[];
+    /** #219: the projection every render uses (column-major); the harness's 90° PROJECTION when omitted. */
+    projection?: readonly number[];
     regions?: Record<string, Region>;
     rules: Rule[];
     known?: {
@@ -680,8 +692,104 @@ test.describe('conformance: SceneHandle (the adapters as the studio drives them)
     parent ? { op: 'addChild', parent, child: id } : { op: 'addRoot', id },
   ];
 
+  /**
+   * #216: the group `g` the helpers' lines hang from, at (0.5, 0.5, −64): 1 px per mm there, and a line through the
+   * group's origin lies on a pixel centre (column 64, row 63).
+   */
+  const HELPER_GROUP: AdapterOp[] = [
+    { op: 'createGroup', id: 'g' },
+    { op: 'setPosition', id: 'g', position: [0.5, 0.5, -64] },
+    { op: 'addRoot', id: 'g' },
+  ];
+  /** A lines object `id` under `g`. */
+  const linesOps = (id: string, segments: LineSpec['segments'], color: string): AdapterOp[] => [
+    { op: 'createLines', id, spec: { segments, color } },
+    { op: 'addChild', parent: 'g', child: id },
+  ];
+  /** The three axes, one lines object each (a lines object has one colour), in the helpers' axis colours. */
+  const axesOps = (length: number): AdapterOp[] => {
+    const a = axesSegments(length);
+    return (['x', 'y', 'z'] as const).flatMap((k) => linesOps(`axis_${k}`, [a[k]], HELPER_DEFAULTS.axes[k]));
+  };
+
   /** #137: the centre of a 40 mm plane 80 mm away (px 48..79), and a corner of the canvas it leaves empty. */
   const TONE_REGIONS: Record<string, Region> = { centre: [60, 60, 8, 8], corner: [4, 4, 8, 8] };
+
+  // #219: fog through SceneHandle.setFog, tone mapping off. Babylon.js's fog is translated by the adapter's StudioFog
+  // plugin (src/runtime/renderers/babylon-fog.ts), so the same FogSpec is `same` on both engines; what it gives without
+  // the plugin is the "not equivalent" describes' (#215), and the probe below. An unlit plane of side 3d at d mm fills
+  // the 90° view; each case captures the frame before the fog, so `changed` shows the fog was drawn at all. The amounts
+  // stay mid-range where a case compares the mix (dense fog saturates to the fog colour on both, whatever the mix).
+  const fogLinear = (color: string, start: number, end: number): FogSpec => ({ mode: 'linear', color, start, end, density: 0.002 });
+  const fogExp2 = (color: string, density: number): FogSpec => ({ mode: 'exp2', color, start: 100, end: 1000, density });
+  const WHITE_LINEAR_SPEC = fogLinear('#ffffff', 100, 1000);
+  const WHITE_EXP2_SPEC = fogExp2('#ffffff', 0.002);
+  const COLOURED_FOG_SPEC = fogLinear('#3060c0', 100, 1000);
+  /** #808080 as the graph carries it (sRGB 0–1). */
+  const GREY_808080: [number, number, number] = [128 / 255, 128 / 255, 128 / 255];
+  const FOG_C: Region = [62, 62, 4, 4];
+  /** #215's off-axis regions, under the AR projection: the centre, the right edge, the top-right corner. */
+  const FOG_OFF_AXIS: Record<string, Region> = { c: FOG_C, edge: [122, 62, 4, 4], corner: [122, 2, 4, 4] };
+  /** An unlit plane `fp` of side 3d at d mm, in material `fm` (colour, opacity). */
+  const fogPlane = (d: number, color: [number, number, number], opacity = 1): AdapterOp[] => [
+    { op: 'createMaterial', id: 'fm', spec: mat({ color, opacity }) },
+    ...plane('fp', 3 * d, 3 * d, [0, 0, -d], 'fm'),
+  ];
+  /** The fogged plane's rules on `regions`: drawn and `same` before and in the fog, and `changed` by it. */
+  const fogRules = (regions: string[]): Rule[] =>
+    regions.flatMap((region): Rule[] => [
+      { frame: 'nofog', region, is: 'drawn' },
+      { frame: 'nofog', region, is: 'same' },
+      { region, is: 'drawn' },
+      { region, is: 'same' },
+      { region, is: 'changed', from: 'nofog' },
+    ]);
+  /** The ops of a fog case: its scene, the frame without fog, then the fog. */
+  const fogged = (scene: AdapterOp[], spec: FogSpec): AdapterOp[] => [...scene, { op: 'render', capture: 'nofog' }, { op: 'setFog', spec }];
+
+  // #220: custom geometry (geometry.custom's spec) through the adapters' createGeometry and setGeometry, never the
+  // harness's own VertexData ("conformance: custom geometry shown"). Each spec is a meshData value read by the core, as
+  // the node reads it (readMeshData, then customSpec): plain JSON, so it crosses page.evaluate. Its normals are the
+  // core's where none are given. Two meshes side by side, 80 mm away, at x −30 and +30 mm, show at px 40 and 88: a
+  // triangle of half side 20 mm covers px 24..56 (or 72..104) across and 48..80 down, and its regions L and R sit at
+  // its middle (the box of `box()` there too).
+  const meshSpec = (data: MeshData): GeometrySpec => {
+    const read = readMeshData(data);
+    if ('problem' in read) throw new Error(`meshData: ${read.problem}`);
+    return customSpec(read.data);
+  };
+  /** A triangle of half side h about the origin, in the XY plane, counter-clockwise seen from +Z (facing the camera). */
+  const triPositions = (h: number) => [-h, -h, 0, h, -h, 0, 0, h, 0];
+  const perVertex = (n: number, v: number[]) => [...Array(n)].flatMap(() => v);
+  const VCOLOUR = [0.5, 0.25, 0.75];
+  /** VCOLOUR read as linear and encoded for the sRGB output (#215: no translation on either engine). */
+  const VCOLOUR_PIXEL = [188, 137, 225];
+  const rgbTri = (h = 20, alpha?: number) => meshSpec({ positions: triPositions(h), indices: [0, 1, 2], colors: perVertex(3, alpha === undefined ? VCOLOUR : [...VCOLOUR, alpha]) });
+  /** A custom mesh `id` of `spec` at `at`, at the root, drawn with `material`, or its own material when omitted. */
+  const customOps = (id: string, spec: GeometrySpec, at: V3, material?: string): AdapterOp[] => [
+    { op: 'createGeometry', id: `${id}_g`, spec },
+    { op: 'createMesh', id, geometry: `${id}_g` },
+    { op: 'setPosition', id, position: at },
+    { op: 'addRoot', id },
+    ...(material ? [{ op: 'setMeshMaterial', mesh: id, material } as AdapterOp] : []),
+  ];
+  const SIDE_BY_SIDE: Record<string, Region> = { L: [38, 64, 4, 4], R: [86, 64, 4, 4] };
+  /** A triangle of half side 30 mm, 80 mm away, centred: px 40..88 down; its region C is inside it at any row 56..72. */
+  const CENTRED: Record<string, Region> = { C: [62, 66, 4, 4] };
+  const plainTri = (h = 30, dx = 0) => meshSpec({ positions: triPositions(h).map((v, i) => (i % 3 === 0 ? v + dx : v)), indices: [0, 1, 2] });
+  const encodeSrgb = (c: number) => 255 * (c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055);
+  /** The pixel of VCOLOUR under an unlit material of sRGB colour `material` (decoded, multiplied, encoded), times `alpha`. */
+  const tinted = (material: number[], alpha = 1) => material.map((m, i) => encodeSrgb(toLinear(255 * m) * VCOLOUR[i]) * alpha);
+  /** A directional light from the upper right front, aimed at the meshes 80 mm away (#220's lit cases). */
+  const SLANT_SUN: AdapterOp[] = lightOps({ kind: 'directional', color: '#ffffff', intensity: 1, position: [100, 50, 100], target: [0, 0, -80] }, 'sun');
+  /** #215's fan (tests/unit/conformance/custom-geometry.test.ts), × 6: three triangles sharing vertex 0, not in one plane. */
+  /**
+   * What row 6 measured (#220), Three.js and Babylon.js within 0.2 of each other: the fan's first triangle with flat
+   * normals (106 everywhere), and with the core's (brighter towards the shared vertex 0; near vertex 1 within LOOK).
+   */
+  const FAN_FLAT_PIXEL = { v0: [106, 106, 106], mid: [106, 106, 106], v1: [106, 106, 106] };
+  const FAN_SMOOTH_PIXEL = { v0: [126.6, 126.6, 126.6], mid: [121.4, 121.4, 121.4], v1: [112.4, 112.4, 112.4] };
+  const FAN = { positions: [0, 0, 0, 10, 0, 0, 0, 10, 0, -2, 0, 2, 0, -3, 3].map((v) => v * 6), indices: [0, 1, 2, 0, 2, 3, 0, 3, 4] };
 
   const CASES: Case[] = [
     ...(['box', 'sphere', 'torusKnot'] as const).map(
@@ -1616,6 +1724,544 @@ test.describe('conformance: SceneHandle (the adapters as the studio drives them)
         { region: 'centre', is: 'changed', from: 'plain' },
       ],
     },
+    // #216: the helpers' lines, drawn through SceneHandle.createLines. 128 px, antialias off, 1 px per mm at z −64
+    // (HELPER_GROUP), so the helpers' own coordinates stay as the nodes write them. `edges` reads a row that crosses
+    // the lines across their width (the grid's row 50 crosses only its vertical lines; a row along a line gives two).
+    {
+      name: 'helper lines, axes of length 40: each axis its own colour, 1 px (#216)',
+      ops: [...HELPER_GROUP, ...axesOps(40)],
+      regions: { x: [74, 63, 10, 1], y: [64, 34, 1, 10] },
+      rules: [
+        { region: 'x', is: 'drawn' },
+        { region: 'y', is: 'drawn' },
+        { region: 'x', is: 'same' },
+        { region: 'y', is: 'same' },
+        { row: 63, is: 'edges' },
+        { row: 40, is: 'edges' },
+        // Row 40 crosses only the Y axis: lit in green only if it is green (not channel 0, which row 63's X axis owns).
+        { row: 40, is: 'edges', channel: 1 },
+      ],
+    },
+    {
+      // The grid cases draw white, not HELPER_DEFAULTS.grid: `same` and `changed` read colour, and white keeps each
+      // channel at its brightest, well away from black, whatever the default grey.
+      name: 'helper lines, a grid of size 80 and step 20: five lines each way, 20 px apart (#216)',
+      ops: [...HELPER_GROUP, ...linesOps('grid', gridSegments(80, 20).segments, '#ffffff')],
+      regions: { line: [60, 83, 10, 1], gap: [66, 50, 16, 1] },
+      rules: [
+        { region: 'line', is: 'drawn' },
+        { region: 'line', is: 'same' },
+        { region: 'gap', is: 'empty' },
+        { row: 50, is: 'edges' },
+      ],
+    },
+    {
+      name: 'helper lines, a marker outline of 60 x 40, centred: a closed rectangle (#216)',
+      ops: [...HELPER_GROUP, ...linesOps('outline', outlineSegments(60, 40, true)!, HELPER_DEFAULTS.outline)],
+      regions: { top: [60, 43, 10, 1], inside: [50, 60, 10, 10] },
+      rules: [
+        { region: 'top', is: 'drawn' },
+        { region: 'top', is: 'same' },
+        { region: 'inside', is: 'empty' },
+        { row: 60, is: 'edges' },
+        { row: 43, is: 'edges' },
+      ],
+    },
+    {
+      // The mesh is hidden, so only the lines of its box draw: bounds() counts hidden meshes. The box is 1 mm thick, so
+      // its front and back edges fall on the same pixel.
+      name: 'helper lines, the bounds box of a hidden box mesh: its edges, 1 px (#216)',
+      ops: [
+        ...HELPER_GROUP,
+        { op: 'createGeometry', id: 'm_g', spec: { shape: 'box', width: 60, depth: 40, height: 1 } },
+        { op: 'createMesh', id: 'm', geometry: 'm_g' },
+        { op: 'addChild', parent: 'g', child: 'm' },
+        { op: 'setVisible', id: 'm', visible: false },
+        { op: 'bounds', id: 'm', into: 'g' },
+      ],
+      regions: { top: [60, 43, 10, 1], inside: [50, 60, 10, 10] },
+      rules: [
+        { region: 'top', is: 'drawn' },
+        { region: 'top', is: 'same' },
+        { region: 'inside', is: 'empty' },
+        { row: 60, is: 'edges' },
+        { row: 43, is: 'edges' },
+      ],
+    },
+    {
+      // setLines with more segments: the handle stays, the grid gets denser.
+      name: 'helper lines, a grid of step 20 then 10, live (setLines): the edges of a row follow (#216)',
+      ops: [
+        ...HELPER_GROUP,
+        ...linesOps('grid', gridSegments(80, 20).segments, '#ffffff'),
+        { op: 'render', capture: 'before' },
+        { op: 'setLines', id: 'grid', spec: { segments: gridSegments(80, 10).segments, color: '#ffffff' } },
+      ],
+      // `line` (row 83, y −20) is a line at both steps; `new` (row 73, y −10) is a gap at step 20 and a line at step 10,
+      // so a setLines that did nothing on both engines fails here.
+      regions: { line: [60, 83, 10, 1], new: [66, 73, 10, 1] },
+      rules: [
+        { frame: 'before', region: 'line', is: 'drawn' },
+        { frame: 'before', region: 'line', is: 'same' },
+        { frame: 'before', region: 'new', is: 'empty' },
+        { frame: 'before', row: 50, is: 'edges' },
+        { region: 'line', is: 'drawn' },
+        { region: 'line', is: 'same' },
+        { region: 'new', is: 'drawn' },
+        { region: 'new', is: 'changed', from: 'before' },
+        { row: 50, is: 'edges' },
+      ],
+    },
+    {
+      // The same segments, a new colour: the shape stays, the colour changes on both engines alike.
+      name: 'helper lines, an outline whose colour changes live (setLines), #ff00ff then #20a040 (#216)',
+      ops: [
+        ...HELPER_GROUP,
+        ...linesOps('outline', outlineSegments(60, 40, true)!, '#ff00ff'),
+        { op: 'render', capture: 'before' },
+        { op: 'setLines', id: 'outline', spec: { segments: outlineSegments(60, 40, true)!, color: '#20a040' } },
+      ],
+      regions: { top: [60, 43, 10, 1] },
+      rules: [
+        { frame: 'before', region: 'top', is: 'drawn' },
+        { frame: 'before', region: 'top', is: 'same' },
+        { frame: 'before', row: 60, is: 'edges' },
+        { region: 'top', is: 'drawn' },
+        { region: 'top', is: 'same' },
+        { row: 60, is: 'edges' },
+        { region: 'top', is: 'changed', from: 'before' },
+      ],
+    },
+
+    // #219: fog. #215's six: black in white fog, linear 100–1000 and exp2 0.002, at 200, 500 and 800 mm. Linear at
+    // 200 mm is the faintest: 9 levels on both, one above LOOK, so its `changed` still holds.
+    ...(
+      [
+        ['linear 100–1000', WHITE_LINEAR_SPEC],
+        ['exp2 0.002', WHITE_EXP2_SPEC],
+      ] as const
+    ).flatMap(([mode, spec]) =>
+      [200, 500, 800].map(
+        (d): Case => ({
+          name: `fog (setFog), ${mode}, black in white at ${d} mm: the same on both (#219)`,
+          ops: fogged(fogPlane(d, [0, 0, 0]), spec),
+          regions: { c: FOG_C },
+          rules: fogRules(['c']),
+        }),
+      ),
+    ),
+    {
+      name: 'fog (setFog), #808080 in #3060c0, linear 100–1000 at 500 mm: the same on both (#219)',
+      ops: fogged(fogPlane(500, GREY_808080), COLOURED_FOG_SPEC),
+      regions: { c: FOG_C },
+      rules: fogRules(['c']),
+    },
+    // Off-axis, under the studio's AR projection: Three.js fogs by view depth, Babylon.js's own fog by the radial
+    // distance (19 % more in the corner); the plugin uses the view depth.
+    ...(
+      [
+        ['linear 100–1000, black in white', WHITE_LINEAR_SPEC, [0, 0, 0]],
+        ['exp2 0.002, black in white', WHITE_EXP2_SPEC, [0, 0, 0]],
+        ['linear 100–1000, #808080 in #3060c0', COLOURED_FOG_SPEC, GREY_808080],
+      ] as const
+    ).map(
+      ([what, spec, color]): Case => ({
+        name: `fog (setFog), ${what} at 500 mm, off-axis (AR projection: centre, edge, corner): the same on both (#219)`,
+        projection: AR_PROJECTION,
+        ops: fogged(fogPlane(500, [...color]), spec),
+        regions: FOG_OFF_AXIS,
+        rules: fogRules(Object.keys(FOG_OFF_AXIS)),
+      }),
+    ),
+    {
+      // Through the adapter's createMaterial: its blending and premultiplied alpha under the plugin. A plane 500 mm wide
+      // at 500 mm (px 32..96): alpha 128, so its outline is read at alpha 64.
+      name: 'fog (setFog) on a half-transparent plane, #808080 at opacity 0.5 in #3060c0 linear 100–1000 at 500 mm: colour and alpha the same on both (#219)',
+      ops: fogged([{ op: 'createMaterial', id: 'fm', spec: mat({ color: GREY_808080, opacity: 0.5 }) }, ...plane('fp', 500, 500, [0, 0, -500], 'fm')], COLOURED_FOG_SPEC),
+      regions: { c: FOG_C },
+      rules: [
+        { frame: 'nofog', row: 64, is: 'edges', channel: 3, threshold: 64 },
+        { frame: 'nofog', region: 'c', is: 'alpha', value: 128 },
+        { frame: 'nofog', region: 'c', is: 'same' },
+        { row: 64, is: 'edges', channel: 3, threshold: 64 },
+        { region: 'c', is: 'alpha', value: 128 },
+        { region: 'c', is: 'same' },
+        { region: 'c', is: 'changed', from: 'nofog' },
+      ],
+    },
+    {
+      // #134's catcher and cube in dense fog (linear 50–250: the cube's front face at 150 mm half fogged, the catcher at
+      // 200 mm 84 %): the shadow reads as it did without fog, while the cube, fogged, changes.
+      name: 'fog (setFog) does not reach the shadow catcher: its shadow the same as without fog, the cube fogged, on both (#219)',
+      ops: fogged([...LIT_OPS, ...lightOps(SIDE_SUN), ...catcherOps(), ...STANDING_CUBE], fogLinear('#3060c0', 50, 250)),
+      regions: SHADOW_REGIONS,
+      rules: [
+        ...shadowRules().map((r): Rule => ({ ...r, frame: 'nofog' })),
+        // Before the final frame's `same`, so a fogged shadow fails on this rule, on either engine alone.
+        { region: 'S', is: 'unchanged', from: 'nofog' },
+        ...shadowRules(),
+        { region: 'C', is: 'changed', from: 'nofog' },
+      ],
+    },
+    {
+      // #216's outline at 64 mm in linear 10–150 fog (34 % there, if it reached them), in front of an unlit black plane at
+      // 200 mm, fully fogged: the control that the fog is on.
+      name: 'fog (setFog) does not reach lines (createLines): an outline the same as without fog, on both (#219)',
+      ops: fogged(
+        [
+          ...HELPER_GROUP,
+          ...linesOps('outline', outlineSegments(60, 40, true)!, '#ff00ff'),
+          { op: 'createMaterial', id: 'bg', spec: mat({ color: [0, 0, 0] }) },
+          ...plane('bgp', 600, 600, [0, 0, -200], 'bg'),
+        ],
+        fogLinear('#3060c0', 10, 150),
+      ),
+      regions: { top: [60, 43, 10, 1], bg: [10, 10, 4, 4] },
+      rules: [
+        { frame: 'nofog', region: 'top', is: 'drawn' },
+        { frame: 'nofog', region: 'top', is: 'same' },
+        { frame: 'nofog', region: 'bg', is: 'drawn' },
+        { region: 'top', is: 'drawn' },
+        // Before the final frame's `same`, so fogged lines fail on this rule, on either engine alone.
+        { region: 'top', is: 'unchanged', from: 'nofog' },
+        { region: 'top', is: 'same' },
+        { region: 'bg', is: 'drawn' },
+        { region: 'bg', is: 'changed', from: 'nofog' },
+      ],
+    },
+    // An OpenPBRMaterial (KHR_materials_openpbr's class, a PushMaterial, not a PBRBaseMaterial) made by the harness in
+    // the adapter's scene: the StudioFog plugin reaches it by class name. Three.js draws a MeshStandardMaterial. Black,
+    // with no light: the pixel is the fog alone, its amount and its colour.
+    ...(
+      [
+        ['black in white linear 100–1000', WHITE_LINEAR_SPEC],
+        ['black in white exp2 0.002', WHITE_EXP2_SPEC],
+        ['black in #3060c0 linear 100–1000', COLOURED_FOG_SPEC],
+      ] as const
+    ).map(
+      ([what, spec]): Case => ({
+        name: `fog (setFog) on an OpenPBR plane (Babylon.js OpenPBRMaterial, Three.js MeshStandardMaterial), ${what} at 500 mm: the same on both (#219)`,
+        ops: fogged([...fogPlane(500, [0, 0, 0]), { op: 'setOpenPbrMaterial', mesh: 'fp', color: [0, 0, 0] }], spec),
+        regions: { c: FOG_C },
+        rules: fogRules(['c']),
+      }),
+    ),
+    {
+      // #215 never measured a lit, coloured PBR material in fog: a rough red-brown plane under a directional light,
+      // in #3060c0 fog at 500 mm. The frame without fog is the lighting's own control (`same` there first).
+      name: 'fog (setFog) on a lit, coloured scene.material (PBR, a directional light), #3060c0 linear 100–1000 at 500 mm: the same on both (#219)',
+      ops: fogged([...SUN, { op: 'createMaterial', id: 'fm', spec: mat({ unlit: false, color: [0.75, 0.375, 0.25] }) }, ...plane('fp', 1500, 1500, [0, 0, -500], 'fm')], COLOURED_FOG_SPEC),
+      regions: { c: FOG_C },
+      rules: fogRules(['c']),
+    },
+    {
+      // A textured scene.material (the quadrants, unlit) in coloured fog: a plane 1200 mm square at 500 mm fills the
+      // view, a region in each quadrant.
+      name: 'fog (setFog) on a textured scene.material (the quadrants), #3060c0 linear 100–1000 at 500 mm: the same on both (#219)',
+      ops: fogged([{ op: 'createTexture', id: 't', source: 'quadrants', spec: tex() }, { op: 'createMaterial', id: 'fm', spec: mat(), map: 't' }, ...plane('fp', 1200, 1200, [0, 0, -500], 'fm')], COLOURED_FOG_SPEC),
+      regions: { tl: [30, 30, 4, 4], tr: [94, 30, 4, 4], bl: [30, 94, 4, 4], br: [94, 94, 4, 4] },
+      rules: fogRules(['tl', 'tr', 'bl', 'br']),
+    },
+    {
+      // #220: a coloured mesh under a shared scene.material draws with a copy of its own, flagged (Three.js
+      // vertexColors and transparent; Babylon.js hasVertexAlpha and ALPHABLEND), which writeMaterial would reset on a
+      // setMaterial. A box beside it is the opaque control.
+      name: 'custom geometry, RGBA alpha 0.5 under a shared scene.material at opacity 1, then a live setMaterial: still blended, the same on both (#220)',
+      ops: [
+        { op: 'createMaterial', id: 'sm', spec: mat() },
+        ...customOps('c', rgbTri(20, 0.5), [-30, 0, -80], 'sm'),
+        ...box('b', 30, [30, 0, -80]),
+        { op: 'addRoot', id: 'b' },
+        { op: 'render', capture: 'before' },
+        { op: 'setMaterial', id: 'sm', spec: mat({ color: [0.5, 1, 0.5] }) },
+      ],
+      regions: { c: SIDE_BY_SIDE.L, b: SIDE_BY_SIDE.R },
+      rules: [
+        { frame: 'before', region: 'b', is: 'drawn' },
+        { frame: 'before', region: 'c', is: 'alpha', value: 128 },
+        { frame: 'before', region: 'c', is: 'same' },
+        { frame: 'before', region: 'c', is: 'rgb', value: tinted([1, 1, 1], 0.5) },
+        { region: 'b', is: 'drawn' },
+        { region: 'c', is: 'alpha', value: 128 },
+        { region: 'c', is: 'same' },
+        { region: 'c', is: 'rgb', value: tinted([0.5, 1, 0.5], 0.5) },
+        { region: 'c', is: 'changed', from: 'before' },
+      ],
+    },
+    {
+      // #220: a map's alpha on an RGBA custom mesh at opacity 1. Three.js multiplies the map's alpha in whatever the
+      // material's transparency; Babylon.js reads it only with useAlphaFromAlbedoTexture, which the adapter sets on the
+      // mesh's copy of the shared material when its colours are RGBA. A quad of half side 30 mm, 80 mm away (px 40..88),
+      // vertex alpha 0.75, under a map whose centre half is cut out (px 52..76): row 64 crosses the quad's two edges and
+      // the cutout's two.
+      name: "custom geometry, RGBA vertex colours under a map with a cutout at opacity 1: the map's alpha counts, the same on both (#220)",
+      ops: [
+        { op: 'createTexture', id: 't', source: 'cutout', spec: tex() },
+        { op: 'createMaterial', id: 'sm', spec: mat(), map: 't' },
+        ...customOps(
+          'q',
+          meshSpec({
+            positions: [-30, -30, 0, 30, -30, 0, 30, 30, 0, -30, 30, 0],
+            indices: [0, 1, 2, 0, 2, 3],
+            uvs: [0, 0, 1, 0, 1, 1, 0, 1],
+            colors: perVertex(4, [...VCOLOUR, 0.75]),
+          }),
+          [0, 0, -80],
+          'sm',
+        ),
+      ],
+      regions: { rim: [43, 62, 4, 4], hole: [62, 62, 4, 4] },
+      rules: [
+        { row: 64, is: 'edges' },
+        { region: 'hole', is: 'alpha', value: 0 },
+        { region: 'rim', is: 'alpha', value: 191 },
+        { region: 'rim', is: 'rgb', value: tinted([1, 1, 1], 0.75) },
+        { region: 'rim', is: 'same' },
+        { region: 'hole', is: 'same' },
+      ],
+    },
+    {
+      // #220: one shared scene.material on a coloured custom mesh and a box. The box keeps the shared material
+      // itself, unflagged: it draws as it did before the custom mesh existed; a setMaterial reaches both.
+      name: 'custom geometry, one shared scene.material on an RGB custom mesh and a box: the box unchanged by it, both follow a setMaterial, the same on both (#220)',
+      ops: [
+        { op: 'createMaterial', id: 'sm', spec: mat({ color: [0.8, 0.6, 0.4] }) },
+        ...customOps('b', { shape: 'box', width: 30, depth: 30, height: 30 }, [30, 0, -80], 'sm'),
+        { op: 'render', capture: 'nocustom' },
+        ...customOps('c', rgbTri(), [-30, 0, -80], 'sm'),
+        { op: 'render', capture: 'custom' },
+        { op: 'setMaterial', id: 'sm', spec: mat({ color: [0.4, 0.6, 0.8] }) },
+      ],
+      regions: { c: SIDE_BY_SIDE.L, b: SIDE_BY_SIDE.R },
+      rules: [
+        { frame: 'nocustom', region: 'b', is: 'drawn' },
+        { frame: 'nocustom', region: 'b', is: 'same' },
+        { frame: 'custom', region: 'b', is: 'drawn' },
+        { frame: 'custom', region: 'c', is: 'drawn' },
+        { frame: 'custom', region: 'c', is: 'same' },
+        { frame: 'custom', region: 'c', is: 'rgb', value: tinted([0.8, 0.6, 0.4]) },
+        { frame: 'custom', region: 'b', is: 'same' },
+        { frame: 'custom', region: 'b', is: 'unchanged', from: 'nocustom' },
+        { region: 'b', is: 'drawn' },
+        { region: 'c', is: 'drawn' },
+        { region: 'b', is: 'same' },
+        { region: 'c', is: 'same' },
+        { region: 'c', is: 'rgb', value: tinted([0.4, 0.6, 0.8]) },
+        { region: 'b', is: 'changed', from: 'custom' },
+        { region: 'c', is: 'changed', from: 'custom' },
+      ],
+    },
+    {
+      name: 'custom geometry, a triangle counter-clockwise from +Z, side front: drawn, the same silhouette on both (#220)',
+      ops: [{ op: 'createMaterial', id: 'sm', spec: mat() }, ...customOps('t', plainTri(), [0, 0, -80], 'sm')],
+      regions: CENTRED,
+      rules: [{ region: 'C', is: 'drawn' }, { region: 'C', is: 'same' }, { row: 56, is: 'edges' }, { row: 72, is: 'edges' }],
+    },
+    {
+      // The adapters' winding: Babylon.js's indices are reversed per triangle (#215), so a clockwise one is a back face.
+      name: 'custom geometry, the same triangle given clockwise, side front: culled on both, a counter-clockwise one beside it drawn (#220)',
+      ops: [
+        { op: 'createMaterial', id: 'sm', spec: mat() },
+        ...customOps('cw', meshSpec({ positions: triPositions(20), indices: [0, 2, 1] }), [-30, 0, -80], 'sm'),
+        ...customOps('ccw', plainTri(20), [30, 0, -80], 'sm'),
+      ],
+      regions: SIDE_BY_SIDE,
+      rules: [{ region: 'L', is: 'empty' }, { region: 'R', is: 'drawn' }, { region: 'R', is: 'same' }],
+    },
+    {
+      // Babylon.js draws nothing unindexed (#215, "facing"): its adapter gives 0…n−1, reversed.
+      name: 'custom geometry, an unindexed triangle: drawn, the same silhouette on both (#220)',
+      ops: [{ op: 'createMaterial', id: 'sm', spec: mat() }, ...customOps('t', meshSpec({ positions: triPositions(30) }), [0, 0, -80], 'sm')],
+      regions: CENTRED,
+      rules: [{ region: 'C', is: 'drawn' }, { region: 'C', is: 'same' }, { row: 56, is: 'edges' }, { row: 72, is: 'edges' }],
+    },
+    {
+      name: 'custom geometry, RGB vertex colours (0.5, 0.25, 0.75), unlit: changed from a white triangle, the same on both (#220)',
+      ops: [
+        { op: 'createMaterial', id: 'sm', spec: mat() },
+        ...customOps('w', plainTri(), [0, 0, -80], 'sm'),
+        { op: 'render', capture: 'white' },
+        { op: 'setVisible', id: 'w', visible: false },
+        ...customOps('c', rgbTri(30), [0, 0, -80], 'sm'),
+      ],
+      regions: CENTRED,
+      rules: [
+        { frame: 'white', region: 'C', is: 'drawn' },
+        { frame: 'white', region: 'C', is: 'same' },
+        { region: 'C', is: 'drawn' },
+        { region: 'C', is: 'same' },
+        { region: 'C', is: 'changed', from: 'white' },
+      ],
+    },
+    {
+      // Colours are linear on both engines (#215): (0.5, 0.25, 0.75) is 188 / 137 / 225, not 128 / 64 / 191 (sRGB).
+      name: 'custom geometry, RGB vertex colours read as linear: 188 / 137 / 225 on both (#220)',
+      ops: [{ op: 'createMaterial', id: 'sm', spec: mat() }, ...customOps('c', rgbTri(30), [0, 0, -80], 'sm')],
+      regions: CENTRED,
+      rules: [{ region: 'C', is: 'drawn' }, { region: 'C', is: 'same' }, { region: 'C', is: 'rgb', value: VCOLOUR_PIXEL }],
+    },
+    {
+      // No normals given: the core computes them, area-weighted (meshNormals), and both adapters draw those. #215's fan
+      // at (−20, −20, −80): its first triangle (face normal +Z) covers px 48..96 across, 32..80 down. The shared vertex 0
+      // gets (0.20, 0.05, 0.98), vertex 2 (0.16, 0, 0.99), vertex 1 (0, 0, 1): a light grazing from +X (70° from the
+      // normal, intensity 3) brightens the first triangle near vertex 0 (v0) and at its middle (mid) against flat per-face
+      // normals, and barely near vertex 1 (v1). The control frame `flat` draws the same fan unindexed, where the core
+      // gives each face its own normal; `setGeometry` then gives the indexed fan with no normals.
+      name: "custom geometry, no normals (#215's fan), lit by a grazing directional light: the core's area-weighted normals, not flat ones, the same on both (#220)",
+      ops: [
+        ...lightOps({ kind: 'directional', color: '#ffffff', intensity: 3, position: [94, 0, -46], target: [0, 0, -80] }, 'sun'),
+        ...LIT_OPS,
+        ...customOps('fan', meshSpec({ positions: FAN.indices.flatMap((i) => FAN.positions.slice(3 * i, 3 * i + 3)) }), [-20, -20, -80], 'lit'),
+        { op: 'render', capture: 'flat' },
+        { op: 'setGeometry', id: 'fan_g', spec: meshSpec(FAN) },
+      ],
+      regions: { v0: [52, 72, 4, 4], mid: [62, 62, 4, 4], v1: [82, 72, 4, 4] },
+      rules: [
+        ...(['v0', 'mid', 'v1'] as const).flatMap((region): Rule[] => [
+          { frame: 'flat', region, is: 'drawn' },
+          { frame: 'flat', region, is: 'same' },
+          { frame: 'flat', region, is: 'rgb', value: FAN_FLAT_PIXEL[region] },
+          { region, is: 'drawn' },
+          { region, is: 'same' },
+          { region, is: 'rgb', value: FAN_SMOOTH_PIXEL[region] },
+        ]),
+        { region: 'v0', is: 'changed', from: 'flat' },
+        { region: 'mid', is: 'changed', from: 'flat' },
+      ],
+    },
+    {
+      // Normals given are used as given: the triangle with the core's (0, 0, 1), then the same positions with normals
+      // turned away from the light, (−0.6, 0, 0.8): it darkens on both.
+      name: 'custom geometry, normals given, lit: used as given, the same on both (#220)',
+      ops: [
+        ...SLANT_SUN,
+        ...LIT_OPS,
+        ...customOps('t', plainTri(), [0, 0, -80], 'lit'),
+        { op: 'render', capture: 'computed' },
+        { op: 'setGeometry', id: 't_g', spec: meshSpec({ positions: triPositions(30), indices: [0, 1, 2], normals: perVertex(3, [-0.6, 0, 0.8]) }) },
+      ],
+      regions: CENTRED,
+      rules: [
+        { frame: 'computed', region: 'C', is: 'drawn' },
+        { frame: 'computed', region: 'C', is: 'same' },
+        { region: 'C', is: 'drawn' },
+        { region: 'C', is: 'same' },
+        { region: 'C', is: 'changed', from: 'computed' },
+      ],
+    },
+    {
+      // The mesh's own material (createMesh's), lit: RGBA blends at alpha 0.5; an RGB mesh beside it stays opaque.
+      name: "custom geometry, RGBA alpha 0.5 on the mesh's own material, lit: blended, an RGB one opaque, the same on both (#220)",
+      ops: [...SLANT_SUN, ...customOps('c', rgbTri(20, 0.5), [-30, 0, -80]), ...customOps('o', rgbTri(20), [30, 0, -80])],
+      regions: SIDE_BY_SIDE,
+      rules: [
+        { region: 'R', is: 'drawn' },
+        { region: 'R', is: 'same' },
+        { region: 'L', is: 'alpha', value: 128 },
+        { region: 'L', is: 'same' },
+        { region: 'L', is: 'sameAlpha' },
+      ],
+    },
+    {
+      // uvs as given: a quad of 60 mm at 50 mm (px 26..102), uv (0, 0) at its (−, −) corner, the quadrants image the
+      // same way up as on a plane (#133). The plan names a data texture; the adapters' textures are images (createTexture),
+      // so the quadrants canvas stands in, each quadrant pinned so a flip both engines shared would not pass.
+      name: 'custom geometry, uvs with the quadrants texture, unlit: each quadrant where its uvs put it, the same on both (#220)',
+      ops: [
+        { op: 'createTexture', id: 'tx', source: 'quadrants', spec: tex() },
+        { op: 'createMaterial', id: 'sm', spec: mat(), map: 'tx' },
+        ...customOps('q', meshSpec({ positions: [-30, -30, 0, 30, -30, 0, 30, 30, 0, -30, 30, 0], indices: [0, 1, 2, 0, 2, 3], uvs: [0, 0, 1, 0, 1, 1, 0, 1] }), [0, 0, -50], 'sm'),
+      ],
+      regions: { tl: [36, 36, 8, 8], tr: [84, 36, 8, 8], bl: [36, 84, 8, 8], br: [84, 84, 8, 8] },
+      rules: (
+        [
+          ['tl', [255, 0, 0]],
+          ['tr', [0, 255, 0]],
+          ['bl', [0, 0, 255]],
+          ['br', [255, 255, 255]],
+        ] as const
+      ).flatMap(([region, value]): Rule[] => [{ region, is: 'drawn' }, { region, is: 'same' }, { region, is: 'rgb', value: [...value] }]),
+    },
+    {
+      // setGeometry on a running scene: the triangle moves from the left to the right of the mesh's origin.
+      name: 'custom geometry, a live setGeometry from one shape to another: the mesh follows, the same on both (#220)',
+      ops: [{ op: 'createMaterial', id: 'sm', spec: mat() }, ...customOps('t', plainTri(20, -30), [0, 0, -80], 'sm'), { op: 'render', capture: 'first' }, { op: 'setGeometry', id: 't_g', spec: plainTri(20, 30) }],
+      regions: SIDE_BY_SIDE,
+      rules: [
+        { frame: 'first', region: 'L', is: 'drawn' },
+        { frame: 'first', region: 'R', is: 'empty' },
+        { frame: 'first', region: 'L', is: 'same' },
+        { region: 'R', is: 'drawn' },
+        { region: 'L', is: 'empty' },
+        { region: 'R', is: 'same' },
+        { region: 'L', is: 'changed', from: 'first' },
+        { region: 'R', is: 'changed', from: 'first' },
+      ],
+    },
+    {
+      // A coloured mesh under a shared material draws with its copy; plain data gives it the shared material back.
+      name: "custom geometry, a live setGeometry from RGB to no colours under a shared scene.material: the material's own colour, the same on both (#220)",
+      ops: [
+        { op: 'createMaterial', id: 'sm', spec: mat({ color: [0.8, 0.6, 0.4] }) },
+        ...customOps('t', rgbTri(30), [0, 0, -80], 'sm'),
+        { op: 'render', capture: 'coloured' },
+        { op: 'setGeometry', id: 't_g', spec: plainTri() },
+      ],
+      regions: CENTRED,
+      rules: [
+        { frame: 'coloured', region: 'C', is: 'drawn' },
+        { frame: 'coloured', region: 'C', is: 'same' },
+        { frame: 'coloured', region: 'C', is: 'rgb', value: tinted([0.8, 0.6, 0.4]) },
+        { region: 'C', is: 'drawn' },
+        { region: 'C', is: 'same' },
+        { region: 'C', is: 'rgb', value: [204, 153, 102] },
+        { region: 'C', is: 'changed', from: 'coloured' },
+      ],
+    },
+    {
+      // geometry.custom's output before any valid data: no vertices (EMPTY_CUSTOM). readMeshData refuses it, so the
+      // spec is written as the core's constant is. On its own material and on a shared one, beside a drawn box.
+      name: 'custom geometry, an empty geometry beside a box: nothing drawn where it is, the box drawn, no throw, on both (#220)',
+      ops: [
+        { op: 'createMaterial', id: 'sm', spec: mat() },
+        ...customOps('e', { shape: 'custom', positions: [], normals: [] }, [-30, 0, -80]),
+        ...customOps('es', { shape: 'custom', positions: [], normals: [] }, [-30, 0, -80], 'sm'),
+        ...box('b', 30, [30, 0, -80]),
+        { op: 'addRoot', id: 'b' },
+      ],
+      regions: SIDE_BY_SIDE,
+      rules: [{ region: 'L', is: 'empty' }, { region: 'R', is: 'drawn' }, { region: 'R', is: 'same' }],
+    },
+    {
+      // One RGBA mesh that overlaps itself: two parallel quads, the near one (red, 20 mm half side, at the mesh's origin)
+      // first in index order, the far one (blue, 30 mm, 20 mm behind) after it; at 60 mm both cover the region O. If both
+      // blend, the far one is drawn over the near one: (64, 0, 128) at alpha 191 (0.5 + 0.5 × 0.5); if the near one wrote
+      // depth, the far one is rejected: (128, 0, 0) at 128. A box beside them is the opaque control.
+      name: 'custom geometry, one RGBA mesh at alpha 0.5 overlapping itself, far triangles after near ones: both blend, the same on both (#220)',
+      ops: [
+        { op: 'createMaterial', id: 'sm', spec: mat() },
+        ...customOps(
+          'm',
+          meshSpec({
+            positions: [-20, -20, 0, 20, -20, 0, 20, 20, 0, -20, 20, 0, -30, -30, -20, 30, -30, -20, 30, 30, -20, -30, 30, -20],
+            indices: [0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7],
+            colors: [...perVertex(4, [1, 0, 0, 0.5]), ...perVertex(4, [0, 0, 1, 0.5])],
+          }),
+          [0, 0, -60],
+          'sm',
+        ),
+        ...box('b', 20, [45, 0, -80]),
+        { op: 'addRoot', id: 'b' },
+      ],
+      regions: { O: [60, 60, 8, 8], b: [102, 62, 4, 4] },
+      rules: [
+        { region: 'b', is: 'drawn' },
+        { region: 'O', is: 'same' },
+        { region: 'O', is: 'sameAlpha' },
+        { region: 'O', is: 'alpha', value: 191 },
+        { region: 'O', is: 'rgb', value: [64, 0, 128] },
+      ],
+    },
   ];
 
   const FINAL = 'final';
@@ -1635,7 +2281,7 @@ test.describe('conformance: SceneHandle (the adapters as the studio drives them)
       const n = (needs[frameOf(r)] ??= { rows: [], ids: [] });
       if ('row' in r) n.rows.push([r.row, r.channel ?? 3]);
       if ('bounds' in r) n.ids.push(r.bounds);
-      if ('is' in r && r.is === 'changed') needs[r.from] ??= { rows: [], ids: [] };
+      if ('is' in r && (r.is === 'changed' || r.is === 'unchanged')) needs[r.from] ??= { rows: [], ids: [] };
     }
     return onBoth(
       page,
@@ -1659,6 +2305,8 @@ test.describe('conformance: SceneHandle (the adapters as the studio drives them)
           },
           [c.ops, c.regions ?? {}, needs, FINAL] as const,
         ),
+      true,
+      c.projection ? { projection: [...c.projection] } : {},
     );
   };
 
@@ -1718,6 +2366,18 @@ test.describe('conformance: SceneHandle (the adapters as the studio drives them)
           const now = r[engine].regions[rule.region];
           expect(maxDiff(now, before!), `${engine} ${rule.region}${at} against "${rule.from}": ${before} → ${now}`).toBeGreaterThan(LOOK);
         }
+      } else if (rule.is === 'unchanged') {
+        for (const engine of ENGINES) {
+          const before = all[engine][rule.from]?.regions[rule.region];
+          expect(before, `${engine}: frame "${rule.from}" was read`).toBeDefined();
+          const now = r[engine].regions[rule.region];
+          expect(Math.max(maxDiff(now, before!), Math.abs(now[3] - before![3])), `${engine} ${rule.region}${at} against "${rule.from}": ${before} → ${now}`).toBeLessThanOrEqual(SAME);
+        }
+      } else if (rule.is === 'rgb') {
+        for (const engine of ENGINES) {
+          const v = r[engine].regions[rule.region];
+          expect(maxDiff(v, rule.value), `${engine} ${rule.region}${at} ${rgb(v)}, expected ${rule.value}`).toBeLessThanOrEqual(SAME);
+        }
       } else if (rule.is === 'sameAlpha') expect(Math.abs(b[3] - t[3]), `${rule.region}${at} alpha: ${t[3]} / ${b[3]}`).toBeLessThanOrEqual(SAME);
       else expect(Math.max(maxDiff(b, t), Math.abs(b[3] - t[3])), `${rule.region}${at}: ${t} / ${b}`).toBeLessThanOrEqual(SAME);
     }
@@ -1734,7 +2394,7 @@ test.describe('conformance: SceneHandle (the adapters as the studio drives them)
       if (kinds.has('empty') && !kinds.has('drawn')) throw new Error(`case "${c.name}", frame "${frame}": an empty rule needs a drawn one in the same frame`);
     }
     for (const r of [...c.rules, ...(c.known?.rules ?? [])])
-      for (const f of [frameOf(r), ...('is' in r && r.is === 'changed' ? [r.from] : [])])
+      for (const f of [frameOf(r), ...('is' in r && (r.is === 'changed' || r.is === 'unchanged') ? [r.from] : [])])
         if (f !== FINAL && !captures.includes(f)) throw new Error(`case "${c.name}": no render captures frame "${f}"`);
     test(c.known ? `pinned: ${c.name}` : c.name, async ({ page }) => {
       const r = await measure(page, c);
@@ -2530,26 +3190,377 @@ test.describe('conformance: environment (an .hdr written by the test, flat scanl
   });
 });
 
+/**
+ * Fog in the browser (#129, #215): what each engine draws, against the model of tests/unit/conformance/fog-model.ts.
+ * Three.js mixes the fog after the sRGB encode (threePixel); Babylon.js PBR mixes in linear, with the fog factor and the
+ * fog colour decoded, before its image processing encodes (babylonPbrPixel). The harness gives each engine the fog
+ * colour as the engine expects it: Three.js a hex, Babylon.js the sRGB Color3, which BindFogParameters decodes itself.
+ * Read at the centre of the harness's symmetric 90° view, 4 × 4 px, where Babylon's radial distance is the depth
+ * within 0.1 %. Tolerance: 1 level per channel (the model, not a residual).
+ * Since #219 the adapter translates Babylon.js's fog (the StudioFog plugin): these describes open it with
+ * fogTranslation false, so they still show Babylon.js's own fog, as #129 and #215 measured it.
+ */
+const FOG_CENTRE: [number, number, number, number] = [62, 62, 4, 4];
+type Fog = NonNullable<SceneDesc['fog']>;
+const hexChannels = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+/** The fog amount (0..1) each engine computes at distance d on the axis. */
+function fogAmount(engine: Engine, fog: Fog, d: number): number {
+  if (fog.mode === 'linear') return engine === 'three' ? threeFog.linear(d, fog.near!, fog.far!) : babylonFog.linear(d, fog.near!, fog.far!);
+  if (fog.mode === 'exp2') return engine === 'three' ? threeFog.exp2(d, fog.density!) : babylonFog.exp2(d, fog.density!);
+  throw new Error('exp: Babylon.js only');
+}
+/** The model's pixel (8-bit sRGB, RGB) of an unlit object of colour `object` at d mm in `fog`, on each engine. */
+function fogModel(engine: Engine, fog: Fog, object: string, d: number): number[] {
+  const a = fogAmount(engine, fog, d);
+  const f = hexChannels(fog.color);
+  return hexChannels(object).map((o, i) => 255 * (engine === 'three' ? threePixel(o, f[i], a) : babylonPbrPixel(o, f[i], 1 - a)));
+}
+/** An unlit plane filling the view at d mm. */
+const fogScene = (d: number, fog: Fog, color = '#000000'): SceneDesc => ({ size: 128, objects: [{ ...FILL, size: 3 * d, position: [0, 0, -d], material: { kind: 'basic', color } }], lights: [], fog });
+const fmt = (v: number[]) => v.map((x) => x.toFixed(1)).join('/');
+/** Babylon.js without the adapter's fog translation (#219): its own fog. */
+const UNTRANSLATED = { fogTranslation: false } as const;
+/** Each engine within 1 level of its model on every channel; the measured and model values logged. */
+async function expectFogModel(page: Page, label: string, d: number, fog: Fog, color = '#000000') {
+  const r = await onBoth(page, 128, () => shoot(page, fogScene(d, fog, color), { c: FOG_CENTRE }), true, UNTRANSLATED);
+  for (const engine of ENGINES) {
+    const model = fogModel(engine, fog, color, d);
+    console.log(`fog ${label} ${engine}: measured ${fmt(rgb(r[engine].c))}, model ${fmt(model)}, alpha ${r[engine].c[3]}`);
+    expect(r[engine].c[3], `${engine} drawn`).toBeGreaterThanOrEqual(250);
+    for (let i = 0; i < 3; i++) expect(Math.abs(r[engine].c[i] - model[i]), `${engine} channel ${i}: measured ${fmt(rgb(r[engine].c))}, model ${fmt(model)}`).toBeLessThanOrEqual(1);
+  }
+  return r;
+}
+
+const WHITE_LINEAR: Fog = { mode: 'linear', color: '#ffffff', near: 100, far: 1000 };
+const WHITE_EXP2: Fog = { mode: 'exp2', color: '#ffffff', density: 0.002 };
+
 test.describe('conformance: fog in the browser (centre of the view)', () => {
-  // A black unlit plane at depth d in white fog: the pixel is the fog as each engine blends it. Three.js mixes after the
-  // sRGB encode (so the pixel is f · 255), Babylon.js before it (fogFragment before pbrBlockImageProcessing).
-  const at = (d: number, fog: SceneDesc['fog']): SceneDesc => ({ size: 128, objects: [{ ...FILL, size: 3 * d, position: [0, 0, -d], material: { kind: 'basic', color: '#000000' } }], lights: [], fog });
-  const smooth = (t: number) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
-  const cases: Array<{ name: string; d: number; fog: SceneDesc['fog']; three: number; babylon: number }> = [
-    { name: 'linear 100–1000, 200 mm', d: 200, fog: { mode: 'linear', color: '#ffffff', near: 100, far: 1000 }, three: 255 * smooth(100 / 900), babylon: 133 },
-    { name: 'linear 100–1000, 500 mm', d: 500, fog: { mode: 'linear', color: '#ffffff', near: 100, far: 1000 }, three: 255 * smooth(400 / 900), babylon: 222 },
-    { name: 'exp2 0.002, 200 mm', d: 200, fog: { mode: 'exp2', color: '#ffffff', density: 0.002 }, three: 255 * (1 - Math.exp(-0.16)), babylon: 150 },
-    { name: 'exp2 0.002, 500 mm', d: 500, fog: { mode: 'exp2', color: '#ffffff', density: 0.002 }, three: 255 * (1 - Math.exp(-1)), babylon: 242 },
+  // #129's four cases: a black unlit plane in white fog. #129 measured Babylon.js at 133, 222, 150 and 242 and could not
+  // explain it; the model (Babylon PBR decodes the fog factor, fogFragment.js) gives 133.0, 222.1, 149.8 and 242.1.
+  const cases: Array<{ name: string; d: number; fog: Fog }> = [
+    { name: 'linear 100–1000, 200 mm', d: 200, fog: WHITE_LINEAR },
+    { name: 'linear 100–1000, 500 mm', d: 500, fog: WHITE_LINEAR },
+    { name: 'exp2 0.002, 200 mm', d: 200, fog: WHITE_EXP2 },
+    { name: 'exp2 0.002, 500 mm', d: 500, fog: WHITE_EXP2 },
   ];
   for (const c of cases) {
-    test(`${c.name}: Three.js follows its formula after the encode; Babylon.js pinned, not equivalent`, async ({ page }) => {
-      const r = await onBoth(page, 128, () => shoot(page, at(c.d, c.fog), { c: CENTRE }));
-      expect(Math.abs(r.three.c[0] - c.three), `three ${r.three.c[0]}`).toBeLessThanOrEqual(SAME);
-      expect(Math.abs(r.babylon.c[0] - c.babylon), `babylon ${r.babylon.c[0]}`).toBeLessThanOrEqual(SAME);
+    test(`${c.name}: each engine follows its model (Three.js after the encode, Babylon.js with the factor decoded); not equivalent`, async ({ page }) => {
+      const r = await expectFogModel(page, c.name, c.d, c.fog);
       expect(Math.abs(r.babylon.c[0] - r.three.c[0])).toBeGreaterThan(LOOK);
     });
   }
 });
+
+test.describe('conformance: fog, three distances', () => {
+  for (const [mode, fog] of [
+    ['linear 100–1000', WHITE_LINEAR],
+    ['exp2 0.002', WHITE_EXP2],
+  ] as const) {
+    for (const d of [200, 500, 800]) {
+      test(`${mode}, ${d} mm, black in white fog: each engine within 1 level of its model; not equivalent`, async ({ page }) => {
+        const r = await expectFogModel(page, `${mode} ${d} mm`, d, fog);
+        // Across engines, more than LOOK apart at every distance (the smallest gap, 800 mm: 223 / 250 linear, 235 / 254 exp2).
+        expect(maxDiff(r.babylon.c, r.three.c), `${rgb(r.three.c)} / ${rgb(r.babylon.c)}`).toBeGreaterThan(LOOK);
+      });
+    }
+  }
+
+  test('#808080 in #3060c0 fog (linear 100–1000), 500 mm: each engine within 1 level of its model; not equivalent, the difference across engines reported', async ({ page }) => {
+    const r = await expectFogModel(page, 'coloured', 500, { mode: 'linear', color: '#3060c0', near: 100, far: 1000 }, '#808080');
+    const diff = rgb(r.babylon.c).map((v, i) => v - r.three.c[i]);
+    console.log(`fog coloured: Babylon.js − Three.js ${fmt(diff)}`);
+    test.info().annotations.push({ type: 'fog coloured, Babylon.js − Three.js', description: fmt(diff) });
+    expect(maxDiff(r.babylon.c, r.three.c), `Babylon.js − Three.js ${fmt(diff)}`).toBeGreaterThan(LOOK);
+  });
+
+  test('the transparent clear colour stays transparent under fog', async ({ page }) => {
+    // A half-transparent #808080 plane covering the centre (500 mm wide at 500 mm: px 32..96) in #3060c0 fog. The
+    // fog is mixed into drawn fragments only, so the corner, where nothing is drawn, keeps the clear colour's alpha, and
+    // the plane keeps its own (128 at opacity 0.5) on both. A test of the clear colour and of alpha, not of the fog's colour.
+    const fog: Fog = { mode: 'linear', color: '#3060c0', near: 100, far: 1000 };
+    const desc: SceneDesc = { size: 128, objects: [{ ...FILL, size: 500, position: [0, 0, -500], material: { kind: 'basic', color: '#808080', opacity: 0.5 } }], lights: [], fog };
+    const r = await onBoth(page, 128, () => shoot(page, desc, { object: FOG_CENTRE, corner: [0, 0, 16, 16] }), true, UNTRANSLATED);
+    for (const engine of ENGINES) {
+      console.log(`fog transparent ${engine}: object ${r[engine].object.map((x) => x.toFixed(1)).join('/')}, corner ${r[engine].corner.map((x) => x.toFixed(1)).join('/')}`);
+      expect(Math.abs(r[engine].object[3] - 128), `${engine}: the object's alpha ${r[engine].object[3]}, its opacity 0.5`).toBeLessThanOrEqual(SAME);
+      expect(r[engine].corner[3], `${engine}: no fog where nothing is drawn`).toBeLessThanOrEqual(2);
+    }
+  });
+});
+
+/**
+ * Fog through the adapter (#219; #215's experiment, now the adapter's StudioFog plugin, src/runtime/renderers/babylon-fog.ts).
+ * The tone-mapping-off cases are entries of the SceneHandle table; what stays here needs three pages per test: Three.js,
+ * Babylon.js as the adapter makes it (the plugin on), and Babylon.js with fogTranslation false, the control: the
+ * plugin-on result must be `same` (SAME) as Three.js, or as the ACES model below, the plugin-off one must not, so a case
+ * cannot pass because the plugin did nothing.
+ * Off-axis: the studio's AR projection (tests/unit/conformance/ar-projection.ts, a 640 × 480 video) on the square
+ * canvas, read at the centre, the right edge and the top-right corner, where Babylon.js's radial distance exceeds the
+ * view depth by up to 19 % (radialOverDepth). The plane is flat at d, so Three.js's view depth is d at every pixel.
+ */
+interface FogOpen {
+  fogTranslation?: boolean;
+  toneMapping?: 'aces';
+  projection?: number[];
+}
+async function openFog(page: Page, engine: Engine, opts: FogOpen) {
+  await page.setContent('<!doctype html><title>conformance</title><body style="margin:0">');
+  await page.addScriptTag({ content: bundle });
+  await page.evaluate(
+    async ([e, o]) => {
+      const w = window as never as { H: Harness; openConformance(e: string, s: number, o: object): Promise<Harness> };
+      w.H = await w.openConformance(e, 128, { exactSrgb: true, ...o });
+    },
+    [engine, opts] as const,
+  );
+}
+type FogRun = 'three' | 'babylon' | 'babylonOff';
+const FOG_RUNS: FogRun[] = ['three', 'babylon', 'babylonOff'];
+/** Three.js, Babylon.js with the plugin and Babylon.js without it (fogTranslation false), each in a fresh document (the same page) with `opts`. */
+async function fogRuns<T>(page: Page, opts: FogOpen, run: () => Promise<T>): Promise<Record<FogRun, T>> {
+  const out = {} as Record<FogRun, T>;
+  for (const r of FOG_RUNS) {
+    await openFog(page, r === 'three' ? 'three' : 'babylon', { ...opts, fogTranslation: r !== 'babylonOff' });
+    out[r] = await run();
+  }
+  return out;
+}
+const OFF_AXIS: Record<string, [number, number, number, number]> = { c: FOG_CENTRE, edge: [122, 62, 4, 4], corner: [122, 2, 4, 4] };
+
+/** Every region (all logged first): drawn on all three runs, Babylon.js with the plugin `same` as Three.js, without it not. */
+function expectTranslated(label: string, r: Record<FogRun, Record<string, number[]>>) {
+  for (const k of Object.keys(r.three)) {
+    const on = maxDiff(r.babylon[k], r.three[k]);
+    const off = maxDiff(r.babylonOff[k], r.three[k]);
+    console.log(`fogT ${label} [${k}]: three ${fmt(rgb(r.three[k]))}, babylon+plugin ${fmt(rgb(r.babylon[k]))} (Δ ${on.toFixed(1)}), babylon ${fmt(rgb(r.babylonOff[k]))} (Δ ${off.toFixed(1)})`);
+    test.info().annotations.push({ type: `fogT ${label} [${k}]`, description: `three ${fmt(rgb(r.three[k]))}, plugin ${fmt(rgb(r.babylon[k]))}, off ${fmt(rgb(r.babylonOff[k]))}` });
+  }
+  for (const k of Object.keys(r.three)) {
+    const on = maxDiff(r.babylon[k], r.three[k]);
+    const off = maxDiff(r.babylonOff[k], r.three[k]);
+    for (const run of FOG_RUNS) expect(r[run][k][3], `${run} drawn at ${k}`).toBeGreaterThanOrEqual(250);
+    expect(off, `${k}: control, Babylon.js without the plugin differs from Three.js`).toBeGreaterThan(SAME);
+    expect(on, `${k}: Babylon.js with the plugin, ${fmt(rgb(r.babylon[k]))}, against Three.js, ${fmt(rgb(r.three[k]))}`).toBeLessThanOrEqual(SAME);
+  }
+}
+
+const COLOURED_FOG: Fog = { mode: 'linear', color: '#3060c0', near: 100, far: 1000 };
+const TRANSLATED_CASES: Array<{ name: string; d: number; fog: Fog; color: string }> = [
+  ...[200, 500, 800].map((d) => ({ name: `linear 100–1000, ${d} mm, black in white`, d, fog: WHITE_LINEAR, color: '#000000' })),
+  ...[200, 500, 800].map((d) => ({ name: `exp2 0.002, ${d} mm, black in white`, d, fog: WHITE_EXP2, color: '#000000' })),
+  { name: 'linear 100–1000, 500 mm, #808080 in #3060c0', d: 500, fog: COLOURED_FOG, color: '#808080' },
+];
+const OFF_AXIS_CASES = [TRANSLATED_CASES[1], TRANSLATED_CASES[4], TRANSLATED_CASES[6]];
+
+/** The harness's fog as the adapter's FogSpec (src/core/fog.ts). */
+const fogSpecOf = (fog: Fog): FogSpec => ({ mode: fog.mode === 'exp2' ? 'exp2' : 'linear', color: fog.color, start: fog.near ?? 100, end: fog.far ?? 1000, density: fog.density ?? 0.002 });
+/** Through the adapter: an unlit plane of side 3d at d mm in `color` (createMaterial and a plane mesh), and `fog` through setFog (none when null). */
+const fogPlaneOps = (d: number, fog: Fog | null, color: string): AdapterOp[] => [
+  { op: 'createMaterial', id: 'fm', spec: { color: hexChannels(color) as [number, number, number], metalness: 0, roughness: 1, emissive: [0, 0, 0], emissiveIntensity: 1, opacity: 1, side: 'front', unlit: true } },
+  { op: 'createGeometry', id: 'fp_g', spec: { shape: 'plane', width: 3 * d, depth: 3 * d } },
+  { op: 'createMesh', id: 'fp', geometry: 'fp_g' },
+  { op: 'setPosition', id: 'fp', position: [0, 0, -d] },
+  { op: 'addRoot', id: 'fp' },
+  { op: 'setMeshMaterial', mesh: 'fp', material: 'fm' },
+  ...(fog ? [{ op: 'setFog', spec: fogSpecOf(fog) } as AdapterOp] : []),
+];
+/** Builds `ops` through the adapter, renders once, and returns the RGBA averages of the regions asked for. */
+async function shootOps(page: Page, ops: AdapterOp[], regions: Record<string, [number, number, number, number]>): Promise<Record<string, number[]>> {
+  return page.evaluate(
+    async ([o, r]) => {
+      const H = (window as never as { H: Harness }).H;
+      await H.buildAdapterScene(o);
+      H.render();
+      return Object.fromEntries(Object.entries(r).map(([k, [x, y, w, h]]) => [k, H.region(x, y, w, h)]));
+    },
+    [ops, regions] as const,
+  );
+}
+
+/**
+ * With ACES on, a coloured object is not `same`, and the plugin is not the cause: the two engines' ACES curves differ on
+ * the object before the fog (the #808080 plane without fog: Three.js 141, Babylon.js 104), which #137 already treats as
+ * two looks the engines do not promise to share. The model, both engines mixing after the encode (threePixel):
+ *   Three.js   = T + (F − T)·a,   Babylon.js with the plugin = B + (F − B)·a,
+ * with T and B the tone-mapped object without fog, F the fog colour and a the amount (the same on both, Three.js's).
+ * So, exactly, Babylon.js = Three.js − (1 − a)·(T − B) per channel. At 500 mm in linear 100–1000, a = smoothstep(0.444)
+ * = 0.417: 102 − 0.583 × 37 = 80.4, measured 80 (#215). These cases assert that, with T and B read in the same test.
+ * A black object tone maps to black on both, so those cases are `same` with ACES on.
+ */
+const acesResidual = (c: { color: string }) => c.color !== '#000000';
+
+/** The ACES residual of a coloured object in fog: the model above, per region and channel, within SAME. */
+async function expectAcesResidual(page: Page, label: string, c: { d: number; fog: Fog; color: string }, opts: FogOpen, regions: Record<string, [number, number, number, number]>) {
+  const r = await fogRuns(page, opts, () => shootOps(page, fogPlaneOps(c.d, c.fog, c.color), regions));
+  const nf = await fogRuns(page, opts, () => shootOps(page, fogPlaneOps(c.d, null, c.color), regions));
+  const a = fogAmount('three', c.fog, c.d);
+  const predicted = (k: string) => [0, 1, 2].map((i) => r.three[k][i] - (1 - a) * (nf.three[k][i] - nf.babylon[k][i]));
+  for (const k of Object.keys(regions)) {
+    const p = predicted(k);
+    console.log(
+      `fogT ${label} [${k}]: three ${fmt(rgb(r.three[k]))}, babylon+plugin ${fmt(rgb(r.babylon[k]))}, predicted ${fmt(p)} (a ${a.toFixed(3)}; no fog: three ${fmt(rgb(nf.three[k]))}, babylon ${fmt(rgb(nf.babylon[k]))}), babylon without plugin ${fmt(rgb(r.babylonOff[k]))}`,
+    );
+    test.info().annotations.push({ type: `fogT ${label} [${k}]`, description: `three ${fmt(rgb(r.three[k]))}, plugin ${fmt(rgb(r.babylon[k]))}, predicted ${fmt(p)}, off ${fmt(rgb(r.babylonOff[k]))}` });
+  }
+  for (const k of Object.keys(regions)) {
+    const p = predicted(k);
+    for (const run of FOG_RUNS) expect(r[run][k][3], `${run} drawn at ${k}`).toBeGreaterThanOrEqual(250);
+    // The ACES gap itself, without fog: the plugin changes nothing there, and the engines differ.
+    expect(maxDiff(nf.babylon[k], nf.babylonOff[k]), `${k}: no fog, the plugin is a no-op`).toBeLessThanOrEqual(0);
+    expect(maxDiff(nf.babylon[k], nf.three[k]), `${k}: no fog, the ACES curves differ`).toBeGreaterThan(SAME);
+    // Control: without the plugin, Babylon.js is not the model.
+    expect(maxDiff(r.babylonOff[k], p), `${k}: control, Babylon.js without the plugin against the model`).toBeGreaterThan(SAME);
+    expect(maxDiff(r.babylon[k], p), `${k}: Babylon.js with the plugin, ${fmt(rgb(r.babylon[k]))}, against the model, ${fmt(p)}`).toBeLessThanOrEqual(SAME);
+  }
+}
+
+test.describe('conformance: fog through the adapter, ACES on (#219)', () => {
+  const aces = { toneMapping: 'aces' } as const;
+  for (const c of TRANSLATED_CASES) {
+    if (acesResidual(c)) {
+      test(`fog ${c.name}, centre: with the plugin, Babylon.js is Three.js less (1 − amount) of the ACES gap (#137), without it not`, async ({ page }) => {
+        await expectAcesResidual(page, `ACES ${c.name} centre`, c, aces, { c: FOG_CENTRE });
+      });
+      continue;
+    }
+    test(`fog ${c.name}, centre: Babylon.js with the plugin the same as Three.js, without it not`, async ({ page }) => {
+      const r = await fogRuns(page, aces, () => shootOps(page, fogPlaneOps(c.d, c.fog, c.color), { c: FOG_CENTRE }));
+      expectTranslated(`ACES ${c.name} centre`, r);
+    });
+  }
+  for (const c of OFF_AXIS_CASES) {
+    const opts = { ...aces, projection: [...AR_PROJECTION] };
+    if (acesResidual(c)) {
+      test(`fog ${c.name}, off-axis (AR projection: centre, edge, corner): with the plugin, Babylon.js is Three.js less (1 − amount) of the ACES gap (#137), without it not`, async ({ page }) => {
+        await expectAcesResidual(page, `ACES ${c.name} off-axis`, c, opts, OFF_AXIS);
+      });
+      continue;
+    }
+    test(`fog ${c.name}, off-axis (AR projection: centre, edge, corner): Babylon.js with the plugin the same as Three.js, without it not`, async ({ page }) => {
+      const r = await fogRuns(page, opts, () => shootOps(page, fogPlaneOps(c.d, c.fog, c.color), OFF_AXIS));
+      // A flat plane: Three.js fogs by view depth, the same at every pixel.
+      expect(maxDiff(r.three.corner, r.three.c), 'Three.js: corner as centre').toBeLessThanOrEqual(1);
+      expectTranslated(`ACES ${c.name} off-axis`, r);
+    });
+  }
+
+  test('fog control for ACES: the #808080 plane without fog, Three.js against Babylon.js (the tone curves alone)', async ({ page }) => {
+    const r = await fogRuns(page, aces, () => shootOps(page, fogPlaneOps(500, null, '#808080'), { c: FOG_CENTRE }));
+    const diff = maxDiff(r.babylon.c, r.three.c);
+    console.log(`fogT ACES no fog #808080: three ${fmt(rgb(r.three.c))}, babylon ${fmt(rgb(r.babylon.c))}, babylon without plugin ${fmt(rgb(r.babylonOff.c))} (Δ ${diff.toFixed(1)})`);
+    test.info().annotations.push({ type: 'fogT ACES no fog #808080', description: `three ${fmt(rgb(r.three.c))}, babylon ${fmt(rgb(r.babylon.c))}` });
+    // Without fog the plugin changes nothing.
+    expect(maxDiff(r.babylon.c, r.babylonOff.c)).toBeLessThanOrEqual(0);
+    // The engines' ACES curves differ on a mid grey (#137): the gap the fogged ACES cases carry.
+    expect(diff).toBeGreaterThan(SAME);
+  });
+});
+
+test.describe('conformance: fog, what the StudioFog plugin reaches (#219)', () => {
+  /** Builds `ops` through the adapter, then returns the centre and the probe of every drawn mesh. */
+  const probeRuns = (page: Page, ops: AdapterOp[]) =>
+    fogRuns(page, {}, () =>
+      page.evaluate(
+        async ([o, reg]) => {
+          const H = (window as never as { H: Harness }).H;
+          await H.buildAdapterScene(o);
+          H.render();
+          return { c: H.region(...reg), probe: H.fogProbe() };
+        },
+        [ops, FOG_CENTRE] as const,
+      ),
+    );
+
+  test('fog through the adapter: a black scene.primitive box (the adapter’s own PBRMaterial) in white linear fog at 500 mm', async ({ page }) => {
+    const d = 500;
+    const ops: AdapterOp[] = [
+      { op: 'createPrimitive', id: 'b', spec: { shape: 'box', size: 3 * d, color: '#000000' } },
+      { op: 'setPosition', id: 'b', position: [0, 0, -2.5 * d] },
+      { op: 'addRoot', id: 'b' },
+      { op: 'setFog', spec: fogSpecOf(WHITE_LINEAR) },
+    ];
+    const r = await probeRuns(page, ops);
+    console.log(`fogT adapter primitive probe: ${JSON.stringify(r.babylon.probe)}; without the plugin: ${JSON.stringify(r.babylonOff.probe)}`);
+    expect(r.babylon.probe.length).toBeGreaterThan(0);
+    for (const p of r.babylon.probe) expect(p, 'the plugin reached the adapter’s material').toMatchObject({ className: 'PBRMaterial', plugin: true, babylonMix: 0, pluginMarker: true, pluginMix: true });
+    expect(r.babylonOff.probe.length).toBeGreaterThan(0);
+    for (const p of r.babylonOff.probe) expect(p).toMatchObject({ plugin: false, babylonMix: 1, pluginMarker: false, pluginMix: false });
+    expectTranslated('adapter primitive', { three: { c: r.three.c }, babylon: { c: r.babylon.c }, babylonOff: { c: r.babylonOff.c } });
+  });
+
+  test('fog through the adapter: a black unlit glTF square (the loader’s materials) in white linear fog at 500 mm', async ({ page }) => {
+    const d = 500;
+    const ops: AdapterOp[] = [
+      { op: 'loadModel', id: 'm', gltf: unlitSquareGltf(1.5 * d) },
+      { op: 'setPosition', id: 'm', position: [0, 0, -d] },
+      { op: 'addRoot', id: 'm' },
+      { op: 'setFog', spec: fogSpecOf(WHITE_LINEAR) },
+    ];
+    const r = await probeRuns(page, ops);
+    console.log(`fogT glTF probe: ${JSON.stringify(r.babylon.probe)}; without the plugin: ${JSON.stringify(r.babylonOff.probe)}`);
+    expect(r.babylon.probe.length).toBeGreaterThan(0);
+    // Reached by the adapter's registration alone: nothing attaches the plugin to the loader's materials.
+    for (const p of r.babylon.probe) expect(p, 'the plugin reached the loader’s material').toMatchObject({ className: 'PBRMaterial', plugin: true, babylonMix: 0, pluginMarker: true, pluginMix: true });
+    // The probe's control: without the plugin it finds Babylon.js's own mix, once.
+    expect(r.babylonOff.probe.length).toBeGreaterThan(0);
+    for (const p of r.babylonOff.probe) expect(p).toMatchObject({ plugin: false, babylonMix: 1, pluginMarker: false, pluginMix: false });
+    expectTranslated('glTF unlit', { three: { c: r.three.c }, babylon: { c: r.babylon.c }, babylonOff: { c: r.babylonOff.c } });
+  });
+
+  test('fog through the adapter: a black OpenPBR plane (an OpenPBRMaterial the harness makes in the adapter’s scene; Three.js MeshStandardMaterial) in white linear fog at 500 mm', async ({ page }) => {
+    const ops: AdapterOp[] = [...fogPlaneOps(500, WHITE_LINEAR, '#000000'), { op: 'setOpenPbrMaterial', mesh: 'fp', color: [0, 0, 0] }];
+    const r = await probeRuns(page, ops);
+    console.log(`fogT OpenPBR probe: ${JSON.stringify(r.babylon.probe)}; without the plugin: ${JSON.stringify(r.babylonOff.probe)}`);
+    expect(r.babylon.probe.length).toBeGreaterThan(0);
+    for (const p of r.babylon.probe) expect(p, 'the plugin reached the OpenPBRMaterial').toMatchObject({ className: 'OpenPBRMaterial', plugin: true, babylonMix: 0, pluginMarker: true, pluginMix: true });
+    // The probe's control: without the plugin it finds Babylon.js's own mix, once.
+    expect(r.babylonOff.probe.length).toBeGreaterThan(0);
+    for (const p of r.babylonOff.probe) expect(p).toMatchObject({ className: 'OpenPBRMaterial', plugin: false, babylonMix: 1, pluginMarker: false, pluginMix: false });
+    expectTranslated('OpenPBR', { three: { c: r.three.c }, babylon: { c: r.babylon.c }, babylonOff: { c: r.babylonOff.c } });
+  });
+
+  test('fog: the plugin’s regex key replaces Babylon.js’s mix in the compiled shader of a PBRMaterial the harness makes in the adapter’s scene', async ({ page }) => {
+    await openFog(page, 'babylon', {});
+    const probe = await page.evaluate(async ([d]) => {
+      const H = (window as never as { H: Harness }).H;
+      await H.build(d);
+      return H.fogProbe();
+    }, [fogScene(500, WHITE_LINEAR)] as const);
+    console.log(`fogT harness probe: ${JSON.stringify(probe)}`);
+    expect(probe).toHaveLength(1);
+    expect(probe[0]).toMatchObject({ className: 'PBRMaterial', plugin: true, babylonMix: 0, pluginMarker: true, pluginMix: true });
+  });
+
+  test('fog: the plugin leaves alone a PBRMaterial in a scene the adapter did not make (new Scene(engine)): Babylon.js’s mix there once', async ({ page }) => {
+    await openFog(page, 'babylon', {});
+    const { own, foreign } = await page.evaluate(
+      async ([o]) => {
+        const H = (window as never as { H: Harness }).H;
+        await H.buildAdapterScene(o);
+        const own = H.fogProbe();
+        // Last: it draws its own scene into the adapter's canvas.
+        const foreign = await H.foreignFogProbe();
+        return { own, foreign };
+      },
+      [fogPlaneOps(500, WHITE_LINEAR, '#000000')] as const,
+    );
+    console.log(`fogT foreign scene probe: ${JSON.stringify(foreign)}; the adapter's own scene, same engine: ${JSON.stringify(own)}`);
+    // The control: on the same engine, the adapter's own scene has the plugin.
+    expect(own).toHaveLength(1);
+    expect(own[0]).toMatchObject({ className: 'PBRMaterial', plugin: true, babylonMix: 0, pluginMarker: true, pluginMix: true });
+    expect(foreign).toHaveLength(1);
+    expect(foreign[0]).toMatchObject({ className: 'PBRMaterial', plugin: false, babylonMix: 1, pluginMarker: false, pluginMix: false });
+  });
+});
+
+/** A square of half side `half` in glTF's XZ plane, facing +Y (the camera, once the adapter stands it up), black, KHR_materials_unlit. */
+function unlitSquareGltf(half: number): object {
+  const g = transparentSquareGltf(half, [0, 0, 0, 1], 1) as { materials: Array<Record<string, unknown>>; extensionsUsed?: string[] };
+  g.materials = [{ pbrMetallicRoughness: { baseColorFactor: [0, 0, 0, 1], metallicFactor: 0, roughnessFactor: 1 }, extensions: { KHR_materials_unlit: {} } }];
+  g.extensionsUsed = ['KHR_materials_unlit'];
+  return g;
+}
 
 test.describe('conformance: under the marker anchor (rotated 90° about X, translated)', () => {
   const ANCHOR = [1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 10, -5, -60, 1];
@@ -2597,6 +3608,88 @@ test.describe('conformance: facing', () => {
       for (const engine of ENGINES) expect(r[engine].c[3] > 128, `${engine} alpha ${r[engine].c[3]}`).toBe(c.visible[engine]);
     });
   }
+});
+
+// #215 (Phase 5, for geometry.custom from a meshData value, #220): what the custom shapes of "facing" draw with vertex
+// colours, RGBA vertex alpha and uvs, unlit (the harness's `basic`: MeshBasicMaterial on Three.js, an unlit PBRMaterial on
+// Babylon.js), tone mapping off. Built in the harness with each engine's own classes, translated as "facing" does
+// (Babylon.js's indices reversed). Node half: tests/unit/conformance/custom-geometry.test.ts.
+test.describe('conformance: custom geometry shown', () => {
+  /** sRGB encode, 0..1 to 0..255. */
+  const encode = (c: number) => 255 * (c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055);
+  const COLOUR = [0.5, 0.25, 0.75];
+  /** The two readings of (0.5, 0.25, 0.75): taken as linear and encoded for the sRGB output (188, 137, 225); taken as sRGB (128, 64, 191). */
+  const AS_LINEAR = COLOUR.map(encode);
+  const AS_SRGB = COLOUR.map((c) => 255 * c);
+  const triangle = (o: Partial<SceneDesc['objects'][number]>): SceneDesc => ({
+    size: 128,
+    objects: [{ ...FILL, shape: 'triangle', size: 60, material: { kind: 'basic', color: '#ffffff' }, ...o } as SceneDesc['objects'][number]],
+    lights: [],
+  });
+  const C8: [number, number, number, number] = [60, 60, 8, 8];
+
+  test('vertex colours on an unlit triangle, (0.5, 0.25, 0.75) at every vertex: both engines read them as linear, the same pixels with no translation', async ({ page }) => {
+    const desc = triangle({ colors: [0, 1, 2].flatMap(() => COLOUR) });
+    const r = await onBoth(page, 128, () => shoot(page, desc, { c: C8 }));
+    console.log('custom colours', JSON.stringify({ r, AS_LINEAR, AS_SRGB }));
+    for (const e of ENGINES) {
+      expect(r[e].c[3], `${e} alpha`).toBeGreaterThanOrEqual(250);
+      expect(maxDiff(r[e].c, AS_LINEAR), `${e} ${rgb(r[e].c)} as linear`).toBeLessThanOrEqual(SAME);
+      expect(maxDiff(r[e].c, AS_SRGB), `${e} ${rgb(r[e].c)} not as sRGB`).toBeGreaterThan(LOOK);
+    }
+    expect(maxDiff(r.babylon.c, r.three.c)).toBeLessThanOrEqual(SAME);
+  });
+
+  test('RGBA vertex colours, alpha 0.5, with the flags (Three.js transparent, Babylon.js hasVertexAlpha): framebuffer alpha 128 and the same RGBA on both', async ({ page }) => {
+    const desc = triangle({ colors: [0, 1, 2].flatMap(() => [...COLOUR, 0.5]), vertexAlpha: true });
+    const r = await onBoth(page, 128, () => shoot(page, desc, { c: C8 }));
+    console.log('custom alpha', JSON.stringify(r));
+    for (const e of ENGINES) {
+      expect(Math.abs(r[e].c[3] - 128), `${e} alpha ${r[e].c[3]}`).toBeLessThanOrEqual(SAME);
+      // Blended over the transparent clear (0, 0, 0, 0): the framebuffer holds the linear reading × 0.5 (94, 68, 112).
+      expect(maxDiff(r[e].c, AS_LINEAR.map((c) => c * 0.5)), `${e} ${rgb(r[e].c)}`).toBeLessThanOrEqual(SAME);
+    }
+    expect(maxDiff(r.babylon.c, r.three.c)).toBeLessThanOrEqual(SAME);
+    expect(Math.abs(r.babylon.c[3] - r.three.c[3])).toBeLessThanOrEqual(SAME);
+  });
+
+  test('control: RGBA vertex colours, alpha 0.5, without the flags: both draw opaque (alpha 255), the alpha dropped', async ({ page }) => {
+    const desc = triangle({ colors: [0, 1, 2].flatMap(() => [...COLOUR, 0.5]) });
+    const r = await onBoth(page, 128, () => shoot(page, desc, { c: C8 }));
+    console.log('custom alpha, no flags', JSON.stringify(r));
+    for (const e of ENGINES) expect(r[e].c[3], `${e} alpha`).toBeGreaterThanOrEqual(250);
+  });
+
+  // The quad (60 mm at −50 mm) covers about x, y 26..102 px; each region is 8 px well inside one quadrant. Screen up is
+  // marker +Y, so uv (0, 0) at the (−, −) corner puts texel row 0 (v = 0) at the bottom.
+  /** The harness's CHECKER (sRGB bytes, read as sRGB and encoded back), by row then column: red, green; blue, #808080. */
+  const CHECKER_TEXELS = [[255, 0, 0], [0, 255, 0], [0, 0, 255], [128, 128, 128]];
+  const QUADRANTS: Record<string, [number, number, number, number]> = { bottomLeft: [36, 84, 8, 8], bottomRight: [84, 84, 8, 8], topLeft: [36, 36, 8, 8], topRight: [84, 36, 8, 8] };
+  const EXPECTED: Record<string, number[]> = { bottomLeft: CHECKER_TEXELS[0], bottomRight: CHECKER_TEXELS[1], topLeft: CHECKER_TEXELS[2], topRight: CHECKER_TEXELS[3] };
+  const quad = (babylonInvertY?: boolean): SceneDesc => ({
+    size: 128,
+    objects: [{ ...FILL, shape: 'quad', size: 60, uvs: [0, 0, 1, 0, 1, 1, 0, 1], material: { kind: 'basic', color: '#ffffff', dataMap: 'checker', babylonInvertY } }],
+    lights: [],
+  });
+
+  test('uvs: a quad with a 2 × 2 data texture (four texels): each quadrant shows the texel its uvs name, the same on both with the uvs as given', async ({ page }) => {
+    const r = await onBoth(page, 128, () => shoot(page, quad(), QUADRANTS));
+    console.log('custom uvs', JSON.stringify(r));
+    for (const e of ENGINES)
+      for (const [k, want] of Object.entries(EXPECTED)) {
+        expect(r[e][k][3], `${e} ${k} alpha`).toBeGreaterThanOrEqual(250);
+        expect(maxDiff(r[e][k], want), `${e} ${k} ${rgb(r[e][k])}, want ${want}`).toBeLessThanOrEqual(SAME);
+      }
+    for (const k of Object.keys(QUADRANTS)) expect(maxDiff(r.babylon[k], r.three[k]), k).toBeLessThanOrEqual(SAME);
+  });
+
+  test('control: Babylon.js RawTexture with invertY swaps the top and bottom rows of texels', async ({ page }) => {
+    await open(page, 'babylon', 128);
+    const r = await shoot(page, quad(true), QUADRANTS);
+    console.log('custom uvs, invertY', JSON.stringify(r));
+    const swapped: Record<string, string> = { topLeft: 'bottomLeft', topRight: 'bottomRight', bottomLeft: 'topLeft', bottomRight: 'topRight' };
+    for (const [k, from] of Object.entries(swapped)) expect(maxDiff(r[k], EXPECTED[from]), `${k} ${rgb(r[k])}, want ${EXPECTED[from]}`).toBeLessThanOrEqual(SAME);
+  });
 });
 
 test.describe('conformance: material defaults', () => {
@@ -2673,5 +3766,190 @@ test.describe('conformance: renderer options, each engine its own (#137)', () =>
     expect(maxDiff(r.aces, r.plain), 'tone mapping on').toBeGreaterThan(LOOK);
     expect(maxDiff(r.final, r.plain), 'tone mapping off again').toBeLessThanOrEqual(SAME);
   });
+});
+
+// #215 (Phase 5, for #216's helpers: axes, grid, marker outline, bounds): 1 px lines on both engines, built in the
+// harness (SceneDesc `lines`: Three.js LineSegments + LineBasicMaterial, Babylon.js CreateLineSystem), since the
+// adapters have no lines yet. Node half: tests/unit/conformance/lines.test.ts. A 1 px line is read through rows and
+// columns, never `region`, whose average would mix in the background.
+//
+// Antialias: the adapters have no default (ThreeRendererOptions.antialias and BabylonRendererOptions.antialias are
+// required); the studio's renderer nodes default to true (src/nodes/catalog.ts); the harness opens both with false. Each
+// case states which it runs with.
+test.describe('conformance: lines', () => {
+  // At z −64 mm the 90° view at 128 px is 1 px per mm: column i's centre is x = i + 0.5 − 64, row j's is y = 64 − j − 0.5.
+  // The lines lie on pixel centres, off the middle so a mirror would show: the horizontal one on row 43 (y 20.5, x −40..10),
+  // the vertical one on column 84 (x 20.5, y −40..30). Row 90 crosses only the vertical one, column 40 only the horizontal.
+  const Z = -64;
+  const H_ROW = 43;
+  const V_COL = 84;
+  const READ_ROW = 90;
+  const READ_COL = 40;
+  const SEGMENTS: Array<[V3, V3]> = [
+    [[-40, 20.5, Z], [10, 20.5, Z]],
+    [[20.5, -40, Z], [20.5, 30, Z]],
+  ];
+  const scene = (l: Partial<LinesDesc> = {}): SceneDesc => ({ size: 128, objects: [], lights: [], lines: [{ segments: SEGMENTS, color: '#ffffff', ...l }] });
+
+  interface Frame {
+    /** Row READ_ROW, RGBA, one array per channel. */
+    row: number[][];
+    /** Column READ_COL, alpha. */
+    column: number[];
+  }
+  /** antialias: what the context granted (getContextAttributes), which may differ from what was asked for. */
+  type Frames = { first: Frame; second?: Frame; antialias: boolean };
+  /** Builds the lines, renders and reads; with `live`, changes their colour, renders and reads again. */
+  async function frames(page: Page, engine: Engine, desc: SceneDesc, antialias: boolean, live?: string): Promise<Frames> {
+    await page.setContent('<!doctype html><title>conformance</title><body style="margin:0">');
+    await page.addScriptTag({ content: bundle });
+    return page.evaluate(
+      async ([e, d, aa, change, r, c]) => {
+        const w = window as never as { H: Harness; openConformance(e: string, s: number, o: object): Promise<Harness> };
+        const H = (w.H = await w.openConformance(e, 128, { antialias: aa }));
+        await H.build(d);
+        const read = () => {
+          H.render();
+          return { row: [0, 1, 2, 3].map((ch) => H.channelRow(r, ch)), column: H.channelColumn(c, 3) };
+        };
+        const canvas = document.querySelector('canvas')!;
+        const granted = Boolean((canvas.getContext('webgl2') ?? canvas.getContext('webgl'))?.getContextAttributes()?.antialias);
+        const first = read();
+        if (change === null) return { first, antialias: granted };
+        H.setLinesColor(0, change);
+        return { first, second: read(), antialias: granted };
+      },
+      [engine, desc, antialias, live ?? null, READ_ROW, READ_COL] as const,
+    );
+  }
+  async function both(page: Page, desc: SceneDesc, antialias: boolean, live?: string): Promise<Record<Engine, Frames>> {
+    const out = {} as Record<Engine, Frames>;
+    for (const engine of ENGINES) out[engine] = await frames(page, engine, desc, antialias, live);
+    return out;
+  }
+  /** Where a line of alpha crosses 128, as the table's `edges` rule reads it. */
+  const transitions = (a: number[]) => a.flatMap((v, i) => (i > 0 && v > 128 !== a[i - 1] > 128 ? [i] : []));
+  /** The RGBA of the line's pixel on row READ_ROW. */
+  const linePixel = (f: Frame) => f.row.map((ch) => ch[V_COL]);
+  /** The largest alpha of row READ_ROW more than 2 px from the line. */
+  const besideAlpha = (f: Frame) => Math.max(...f.row[3].filter((_, i) => Math.abs(i - V_COL) > 2));
+  const log = (name: string, r: Record<Engine, Frames>) =>
+    console.log(
+      name,
+      JSON.stringify(
+        Object.fromEntries(
+          ENGINES.map((e) => [
+            e,
+            {
+              antialias: r[e].antialias,
+              rowEdges: transitions(r[e].first.row[3]),
+              columnEdges: transitions(r[e].first.column),
+              rowAlphaNear: r[e].first.row[3].slice(V_COL - 3, V_COL + 4),
+              columnAlphaNear: r[e].first.column.slice(H_ROW - 3, H_ROW + 4),
+              pixel: linePixel(r[e].first),
+              second: r[e].second && linePixel(r[e].second),
+              beside: besideAlpha(r[e].first),
+            },
+          ]),
+        ),
+      ),
+    );
+
+  test('a horizontal and a vertical 1 px line, antialias off on both: on a row and a column, two edges exactly 1 px apart, each within ±1 px of the expected one and of the other engine; alpha ≥ 250 on the line, ≤ 2 beside it', async ({ page }) => {
+    const WIDTH = 1;
+    const r = await both(page, scene(), false);
+    log('lines 1px', r);
+    const edges = (e: Engine) => ({ row: transitions(r[e].first.row[3]), column: transitions(r[e].first.column) });
+    for (const e of ENGINES) {
+      expect(r[e].antialias, `${e} context antialias`).toBe(false);
+      const { row, column } = edges(e);
+      expect(row.length, `${e} row ${row}`).toBe(2);
+      expect(row[1] - row[0], `${e} row width ${row}`).toBe(WIDTH);
+      expect(Math.abs(row[0] - V_COL), `${e} row ${row}`).toBeLessThanOrEqual(1);
+      expect(column.length, `${e} column ${column}`).toBe(2);
+      expect(column[1] - column[0], `${e} column width ${column}`).toBe(WIDTH);
+      expect(Math.abs(column[0] - H_ROW), `${e} column ${column}`).toBeLessThanOrEqual(1);
+      expect(linePixel(r[e].first)[3], `${e} line alpha`).toBeGreaterThanOrEqual(250);
+      expect(besideAlpha(r[e].first), `${e} beside`).toBeLessThanOrEqual(2);
+    }
+    // The table's `edges` rule across engines: each edge within ±1 px of the other engine's.
+    const three = edges('three');
+    const babylon = edges('babylon');
+    for (const k of ['row', 'column'] as const)
+      for (let i = 0; i < 2; i++) expect(Math.abs(babylon[k][i] - three[k][i]), `${k} edge ${i}: three ${three[k]}, babylon ${babylon[k]}`).toBeLessThanOrEqual(1);
+  });
+
+  // Babylon.js has no width to set: LinesMesh and CreateLineSystem take none (@babylonjs/core 9.30.0,
+  // Meshes/linesMesh.pure.js, Meshes/Builders/linesBuilder.pure.js), so with this control the conclusion holds on both.
+  test('Three.js, antialias off: linewidth 3 draws the same 1 px line as linewidth 1, so a helper cannot offer a width', async ({ page }) => {
+    const one = await frames(page, 'three', scene(), false);
+    const three = await frames(page, 'three', scene({ linewidth: 3 }), false);
+    expect(one.first.row[3][V_COL]).toBeGreaterThanOrEqual(250);
+    expect(three.first.row[3]).toEqual(one.first.row[3]);
+    expect(three.first.column).toEqual(one.first.column);
+  });
+
+  // Pinned from the run (see the #215 report): MSAA granted on both (Chromium 1248, SwiftShader), and a 1 px line on
+  // pixel centres keeps every sample of its pixel, so it reads as with antialias off. A line off pixel centres is not
+  // measured here.
+  const ANTIALIAS_PIN = { rowEdges: [V_COL, V_COL + 1], columnEdges: [H_ROW, H_ROW + 1], alpha: 255 };
+  test('antialias on on both (the studio default), granted: a pixel-centred line keeps the same edges and alpha 255', async ({ page }) => {
+    const r = await both(page, scene(), true);
+    log('lines antialias', r);
+    for (const e of ENGINES) {
+      expect(r[e].antialias, `${e} context antialias granted`).toBe(true);
+      expect(transitions(r[e].first.row[3]), `${e} row`).toEqual(ANTIALIAS_PIN.rowEdges);
+      expect(transitions(r[e].first.column), `${e} column`).toEqual(ANTIALIAS_PIN.columnEdges);
+      expect(Math.abs(linePixel(r[e].first)[3] - ANTIALIAS_PIN.alpha), `${e} line alpha ${linePixel(r[e].first)[3]}`).toBeLessThanOrEqual(SAME);
+    }
+  });
+
+  test('#8040c0, antialias off: Three.js converts the hex to linear and encodes it back; Babylon.js given the hex as is draws the same pixels', async ({ page }) => {
+    const r = await both(page, scene({ color: '#8040c0', babylonColor: 'srgb' }), false);
+    log('lines colour srgb', r);
+    const three = linePixel(r.three.first);
+    const babylon = linePixel(r.babylon.first);
+    expect(three[3]).toBeGreaterThanOrEqual(250);
+    expect(babylon[3]).toBeGreaterThanOrEqual(250);
+    expect(maxDiff(three, [0x80, 0x40, 0xc0]), `three ${three}`).toBeLessThanOrEqual(SAME);
+    expect(maxDiff(babylon, three), `babylon ${babylon}`).toBeLessThanOrEqual(SAME);
+  });
+
+  test('control, antialias off: Babylon.js given the linear colour draws it unencoded, darker than Three.js by more than same', async ({ page }) => {
+    const r = await both(page, scene({ color: '#8040c0', babylonColor: 'linear' }), false);
+    log('lines colour linear', r);
+    const three = linePixel(r.three.first);
+    const babylon = linePixel(r.babylon.first);
+    expect(babylon[3]).toBeGreaterThanOrEqual(250);
+    expect(maxDiff(babylon, three), `babylon ${babylon}`).toBeGreaterThan(SAME);
+    // The linear values written as they are: 0.216, 0.0513, 0.527 → 55, 13, 134.
+    expect(maxDiff(babylon, [55, 13, 134]), `babylon ${babylon}`).toBeLessThanOrEqual(SAME);
+  });
+
+  test('colour changed live (#20a040 to #8040c0), antialias off: each engine changed from its first frame, then the same across engines', async ({ page }) => {
+    const r = await both(page, scene({ color: '#20a040', babylonColor: 'srgb' }), false, '#8040c0');
+    log('lines live', r);
+    for (const e of ENGINES) {
+      const before = linePixel(r[e].first);
+      const after = linePixel(r[e].second!);
+      expect(before[3], `${e} first alpha`).toBeGreaterThanOrEqual(250);
+      expect(after[3], `${e} second alpha`).toBeGreaterThanOrEqual(250);
+      expect(maxDiff(after, before), `${e} ${before} → ${after}`).toBeGreaterThan(LOOK);
+    }
+    expect(maxDiff(linePixel(r.babylon.second!), linePixel(r.three.second!))).toBeLessThanOrEqual(SAME);
+    expect(maxDiff(linePixel(r.three.second!), [0x80, 0x40, 0xc0])).toBeLessThanOrEqual(SAME);
+  });
+
+  for (const useVertexAlpha of [true, false]) {
+    test(`alpha over a transparent clear, antialias off: the line's pixels at alpha 255 on both (Babylon.js useVertexAlpha ${useVertexAlpha})`, async ({ page }) => {
+      const r = await both(page, scene({ color: '#8040c0', babylonUseVertexAlpha: useVertexAlpha }), false);
+      log(`lines alpha useVertexAlpha ${useVertexAlpha}`, r);
+      for (const e of ENGINES) {
+        expect(linePixel(r[e].first)[3], `${e} line alpha`).toBe(255);
+        expect(besideAlpha(r[e].first), `${e} beside`).toBeLessThanOrEqual(2);
+      }
+      expect(maxDiff(linePixel(r.babylon.first), linePixel(r.three.first))).toBeLessThanOrEqual(SAME);
+    });
+  }
 });
 

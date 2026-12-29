@@ -35,14 +35,77 @@ import {
   type SceneHandle,
   type SceneObject,
 } from './adapter';
+import type { LineSpec } from '../../core/helpers';
+import { boxInFrame, type MeshBox } from '../../core/bounds';
 import { readContextInfo } from './renderer-info';
 import { environmentRotation, normalizeEnvironment, ONE_ENVIRONMENT, type EnvironmentSpec } from '../../core/environment';
+import { normalizeFog } from '../../core/fog';
 import { disposeObject3D } from './three-dispose';
 import { applyArProjection } from './three-ar';
 import { threeShape } from './three-shapes';
 
 /** A core shape as a Three.js geometry, in marker space: the generators both adapters build with (three-shapes.ts). */
 export const threeGeometry = (spec: GeometrySpec): THREE.BufferGeometry => threeShape(spec, THREE);
+
+/** The segments' ends, written two by two into `out` (6 numbers per segment). */
+function fillLinePositions(out: Float32Array, spec: LineSpec): void {
+  let i = 0;
+  for (const [a, b] of spec.segments) {
+    out[i++] = a[0];
+    out[i++] = a[1];
+    out[i++] = a[2];
+    out[i++] = b[0];
+    out[i++] = b[1];
+    out[i++] = b[2];
+  }
+}
+
+/** A BufferGeometry holding a lines spec's segments (no index: two positions per segment). */
+function lineGeometry(spec: LineSpec): THREE.BufferGeometry {
+  const array = new Float32Array(spec.segments.length * 6);
+  fillLinePositions(array, spec);
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(array, 3));
+  return geometry;
+}
+
+/**
+ * A geometry's local box, computed once (#216). setGeometry gives its meshes a new geometry, so a box never outlives the
+ * vertices it was computed from.
+ */
+const localBoxes = new WeakMap<THREE.BufferGeometry, THREE.Box3>();
+
+/**
+ * A geometry's local box for bounds() (#216), from its attributes, never its boundingBox: GLTFLoader presets that with a
+ * symmetric widening by the largest morph delta, and it is left as it is for raycasts. The box of the positions (a
+ * skinned mesh's bind pose: the skeleton is not applied), then widened by each position morph target at full weight,
+ * whatever its weight, by BufferGeometry.computeBoundingBox's rule: a relative target takes the box, as it stands, to
+ * min + the target's min and max + the target's max; an absolute one adds its min and max. A target that is the base
+ * position attribute itself widens nothing: GLTFLoader gives one to a glTF target with no POSITION, which would read the
+ * base positions as deltas, and Babylon.js's loader leaves such a target no positions. Babylon.js's adapter replicates it.
+ */
+function localBox(geometry: THREE.BufferGeometry): THREE.Box3 | null {
+  const cached = localBoxes.get(geometry);
+  if (cached) return cached;
+  const position = geometry.getAttribute('position');
+  if (!position) return null;
+  const box = new THREE.Box3().setFromBufferAttribute(position as THREE.BufferAttribute);
+  const target = new THREE.Box3();
+  const point = new THREE.Vector3();
+  for (const morph of geometry.morphAttributes.position ?? []) {
+    if (morph === position) continue;
+    target.setFromBufferAttribute(morph as THREE.BufferAttribute);
+    if (geometry.morphTargetsRelative) {
+      box.expandByPoint(point.addVectors(box.min, target.min));
+      box.expandByPoint(point.addVectors(box.max, target.max));
+    } else {
+      box.expandByPoint(target.min);
+      box.expandByPoint(target.max);
+    }
+  }
+  localBoxes.set(geometry, box);
+  return box;
+}
 
 /** A geometry handle's own state: the geometry its meshes use now, and those meshes (setGeometry swaps it on each). */
 export interface ThreeGeometryState {
@@ -241,6 +304,8 @@ function createThreeScene(
   const geometryState = (g: GeometryObject) => (assertOwned(handle, g), g.native as ThreeGeometryState);
   /** Each mesh of a createGeometry geometry, and that geometry's state: release() takes the mesh out of it (#132). */
   const meshGeometry = new WeakMap<THREE.Object3D, ThreeGeometryState>();
+  /** The objects createLines made (#216): a bounds query leaves them out, setLines acts on these only. */
+  const linesObjects = new WeakSet<THREE.Object3D>();
   /** The geometries createGeometry made and keeps: a release never disposes one, the scene's teardown does. */
   const sharedGeometries = new WeakSet<THREE.BufferGeometry>();
   /** The shadow catchers and their size (setShadowCatcher rebuilds the plane only when it changes); setShadowCasting
@@ -304,8 +369,13 @@ function createThreeScene(
   const meshMaterial = new WeakMap<THREE.Object3D, ThreeMaterialState>();
   const materialState = (m: MaterialObject) => (assertOwned(handle, m), m.native as ThreeMaterialState);
   const textureOf = (t: TextureObject) => (assertOwned(handle, t), t.native as THREE.Texture);
-  /** The engine material of a setup: the class it needs (unlit or not), its values written in. */
-  const writeMaterial = (state: ThreeMaterialState | null, setup: MaterialSetup) => {
+  /** A mesh whose geometry has RGBA vertex colours: its material blends whatever the opacity (#220). */
+  const rgbaColors = (mesh: THREE.Mesh) => mesh.geometry.getAttribute('color')?.itemSize === 4;
+  /**
+   * The engine material of a setup: the class it needs (unlit or not), its values written in. `alpha`: the mesh it is a
+   * copy for has RGBA colours, so it blends at opacity 1 too; set here at once, so transparent never flips and back.
+   */
+  const writeMaterial = (state: ThreeMaterialState | null, setup: MaterialSetup, alpha = false) => {
     const spec = normalizeMaterial(setup);
     const map = setup.map ? textureOf(setup.map) : null;
     let material = state?.material;
@@ -329,7 +399,7 @@ function createThreeScene(
       material.emissiveIntensity = spec.emissiveIntensity;
     }
     const side = SIDES[spec.side];
-    const transparent = spec.opacity < 1;
+    const transparent = spec.opacity < 1 || alpha;
     // The map, the side and transparency change the shader: only they recompile it. The map by its identity, not only
     // whether there is one: the program decodes a video texture's sRGB itself (decodeVideoTexture, WebGLPrograms.js,
     // three 0.186.1), and the renderer's own checks never look at the map, so an image swapped for a video would keep
@@ -343,6 +413,54 @@ function createThreeScene(
     material.depthWrite = !transparent;
     if (shaderChanged) material.needsUpdate = true;
     return material;
+  };
+  /** The setup each createMaterial material was last written with: its per-mesh copies are written with it (#220). */
+  const setups = new WeakMap<ThreeMaterialState, MaterialSetup>();
+  /**
+   * Vertex colours and their alpha (#220; docs/proposals/phase5-equivalence.md, item 4) are the material's flags in Three.js (vertexColors, transparent), so
+   * each mesh of createMesh gets them from the geometry it draws: its own material is flagged, and a shared createMaterial
+   * material is replaced, on a mesh whose geometry has colours, by a copy of its own, written with the shared one's setup
+   * on every setMaterial. A mesh without colours keeps the shared material itself (the core shapes, as before). A copy is
+   * disposed when the mesh leaves the shared material, loses its colours or is released.
+   */
+  const copies = new Map<THREE.Mesh, THREE.MeshStandardMaterial | THREE.MeshBasicMaterial>();
+  const dropCopy = (mesh: THREE.Mesh) => {
+    const copy = copies.get(mesh);
+    if (!copy) return;
+    copies.delete(mesh);
+    if (mesh.material === copy) mesh.material = meshMaterial.get(mesh)?.material ?? ownMaterial.get(mesh) ?? mesh.material;
+    disposables.delete(copy);
+    copy.dispose(); // its map is the texture node's: a material's dispose() leaves its textures alone
+  };
+  /** Colours read when the geometry has them; RGBA blends, as an opacity below 1 does (and so writes no depth). */
+  const flagMaterial = (material: THREE.MeshStandardMaterial | THREE.MeshBasicMaterial, colors: boolean, alpha: boolean) => {
+    const transparent = material.opacity < 1 || alpha;
+    if (material.vertexColors !== colors || material.transparent !== transparent) material.needsUpdate = true;
+    material.vertexColors = colors;
+    material.transparent = transparent;
+    material.depthWrite = !transparent;
+  };
+  /** The flags of a createMesh mesh from its geometry, at createMesh, setGeometry, setMeshMaterial, setMaterial, setColor. */
+  const applyVertexFlags = (mesh: THREE.Mesh) => {
+    const own = ownMaterial.get(mesh);
+    if (!own) return; // a model's mesh is left as its loader made it
+    const color = mesh.geometry.getAttribute('color');
+    const colors = !!color;
+    const alpha = colors && color.itemSize === 4;
+    flagMaterial(own, colors, alpha);
+    const shared = meshMaterial.get(mesh);
+    if (!shared || !colors) {
+      dropCopy(mesh);
+      if (shared) mesh.material = shared.material;
+      return;
+    }
+    let copy = copies.get(mesh);
+    if (!copy) {
+      copy = writeMaterial(null, setups.get(shared)!, alpha);
+      copies.set(mesh, copy);
+    }
+    mesh.material = copy;
+    flagMaterial(copy, colors, alpha);
   };
   const modelClips = new WeakMap<THREE.Object3D, ModelClips>();
   const mixers = new Set<THREE.AnimationMixer>();
@@ -370,7 +488,10 @@ function createThreeScene(
       state.geometry = threeGeometry(spec);
       disposables.add(state.geometry);
       sharedGeometries.add(state.geometry);
-      for (const mesh of state.meshes) mesh.geometry = state.geometry;
+      for (const mesh of state.meshes) {
+        mesh.geometry = state.geometry;
+        applyVertexFlags(mesh); // custom data may gain or lose its colours (#220)
+      }
       disposables.delete(old);
       old.dispose();
     },
@@ -382,15 +503,26 @@ function createThreeScene(
       state.meshes.add(mesh);
       meshGeometry.set(mesh, state);
       ownMaterial.set(mesh, material);
+      applyVertexFlags(mesh);
       return wrap(mesh);
     },
     createMaterial(setup) {
       const state: ThreeMaterialState = { material: null as never, meshes: new Set() };
       state.material = writeMaterial(null, setup);
+      setups.set(state, setup);
       return { scene: handle, native: state, kind: 'material' };
     },
     setMaterial(m, setup) {
-      writeMaterial(materialState(m), setup);
+      const state = materialState(m);
+      setups.set(state, setup);
+      writeMaterial(state, setup);
+      // Each copy written with the same setup (an unlit change swaps its class too, and disposes the old copy), its
+      // flags then set again: the shared material's change reaches the coloured meshes (#220).
+      for (const mesh of state.meshes) {
+        const copy = copies.get(mesh);
+        if (copy) copies.set(mesh, writeMaterial({ material: copy, meshes: new Set([mesh]) }, setup, rgbaColors(mesh)));
+        applyVertexFlags(mesh);
+      }
     },
     async createTexture(source: TextureSource, spec) {
       // Images with mipmaps and trilinear filtering, a video without (it changes every frame), as on Babylon.js.
@@ -416,6 +548,7 @@ function createThreeScene(
     setMeshMaterial(o, m) {
       const mesh = obj(o) as THREE.Mesh;
       const next = m ? materialState(m) : null;
+      dropCopy(mesh); // a copy is of the material the mesh leaves
       meshMaterial.get(mesh)?.meshes.delete(mesh);
       meshMaterial.delete(mesh);
       if (next) {
@@ -425,6 +558,7 @@ function createThreeScene(
       } else {
         mesh.material = ownMaterial.get(mesh) ?? mesh.material;
       }
+      applyVertexFlags(mesh);
     },
     async loadModel(spec: ModelSpec) {
       // Loaded on demand: graphs without glTF models do not download the loader.
@@ -466,6 +600,62 @@ function createThreeScene(
       g.matrixAutoUpdate = false;
       return wrap(g);
     },
+    createLines(spec) {
+      // Not tone-mapped, as Babylon's lines shader has no image processing: the colour is the one given on both engines.
+      const material = new THREE.LineBasicMaterial({ color: spec.color, fog: false, toneMapped: false });
+      const lines = new THREE.LineSegments(lineGeometry(spec), material);
+      lines.matrixAutoUpdate = false;
+      // The scene's teardown frees them, as a shadow catcher's (release takes them out of the set before it frees them).
+      disposables.add(lines.geometry);
+      disposables.add(material);
+      linesObjects.add(lines);
+      return wrap(lines);
+    },
+    setLines(o, spec) {
+      const lines = obj(o);
+      // Not a lines object: left as it is (a no-op, never a throw).
+      if (!linesObjects.has(lines)) return;
+      const segments = lines as THREE.LineSegments;
+      const position = segments.geometry.getAttribute('position');
+      if (position && position.count === spec.segments.length * 2) {
+        // Same count: the attribute is rewritten in place.
+        fillLinePositions(position.array as Float32Array, spec);
+        position.needsUpdate = true;
+        segments.geometry.boundingBox = null;
+        segments.geometry.computeBoundingSphere();
+      } else {
+        const old = segments.geometry;
+        segments.geometry = lineGeometry(spec);
+        old.dispose();
+        disposables.delete(old);
+        disposables.add(segments.geometry);
+      }
+      (segments.material as THREE.LineBasicMaterial).color.set(spec.color);
+    },
+    bounds(o) {
+      const root = obj(o);
+      // The ancestors' world matrices, top down, then the object's and its descendants', are rebuilt from the local
+      // ones, forced: a group and a model have matrixAutoUpdate off, so a setMatrix since the last render flags no world
+      // matrix, and updateWorldMatrix() alone would skip it (as the hemisphere's sky does, #145).
+      const ancestors: THREE.Object3D[] = [];
+      for (let p = root.parent; p; p = p.parent) ancestors.unshift(p);
+      for (const a of ancestors) a.updateWorldMatrix(false, false, true);
+      root.updateWorldMatrix(false, true, true);
+      const meshes: MeshBox[] = [];
+      root.traverse((x) => {
+        const mesh = x as THREE.Mesh;
+        if (!mesh.isMesh || linesObjects.has(x)) return;
+        const geometry = mesh.geometry;
+        // A mesh with no vertices is skipped, as on Babylon.js: its empty box would null the whole result.
+        if (!geometry.getAttribute('position')?.count) return;
+        const box = localBox(geometry);
+        if (!box || box.isEmpty()) return;
+        meshes.push({ min: box.min.toArray(), max: box.max.toArray(), world: mesh.matrixWorld.elements });
+      });
+      // A root object's parent is the scene (identity): its frame is the world.
+      const parent = root.parent && root.parent !== scene ? root.parent.matrixWorld.elements : null;
+      return boxInFrame(parent, meshes);
+    },
     release(o) {
       const root = obj(o);
       // A released mesh, or one under a released group, leaves its geometry's meshes: setGeometry no longer touches it.
@@ -489,12 +679,19 @@ function createThreeScene(
           disposables.delete((x as THREE.Mesh).geometry);
           disposables.delete((x as THREE.Mesh).material as THREE.Material);
         }
+        // A lines object's geometry and material leave the set too (disposeObject3D frees them below, once).
+        if (linesObjects.has(x)) {
+          disposables.delete((x as THREE.LineSegments).geometry);
+          disposables.delete((x as THREE.LineSegments).material as THREE.Material);
+        }
         meshGeometry.get(x)?.meshes.delete(x as THREE.Mesh);
         meshGeometry.delete(x);
         // A mesh with a shared material (#133) leaves it and goes with its own: the shared one and its map stay, for the
         // other meshes and the scene's teardown.
         const shared = meshMaterial.get(x);
         if (shared) {
+          // Its copy (#220) is disposed here, without the shared map: disposeObject3D frees the textures it meets.
+          dropCopy(x as THREE.Mesh);
           shared.meshes.delete(x as THREE.Mesh);
           meshMaterial.delete(x);
           (x as THREE.Mesh).material = ownMaterial.get(x) ?? (x as THREE.Mesh).material;
@@ -563,8 +760,11 @@ function createThreeScene(
     createShadowCatcher(given) {
       const spec = normalizeShadowCatcher(given);
       // ShadowMaterial draws only the shadows falling on it, `opacity` dark; it is transparent, so it blends over the
-      // camera as a half-transparent mesh does.
-      const mesh = new THREE.Mesh(threeGeometry({ shape: 'plane', width: spec.width, depth: spec.depth }), new THREE.ShadowMaterial({ opacity: spec.opacity }));
+      // camera as a half-transparent mesh does. Never fogged (#219): ShadowMaterial's fog is true by default.
+      const mesh = new THREE.Mesh(
+        threeGeometry({ shape: 'plane', width: spec.width, depth: spec.depth }),
+        new THREE.ShadowMaterial({ opacity: spec.opacity, fog: false }),
+      );
       // The scene's teardown frees them, even for a catcher never added; release takes them out of the set first.
       disposables.add(mesh.geometry);
       disposables.add(mesh.material as THREE.Material);
@@ -628,6 +828,25 @@ function createThreeScene(
       }
       if (state.texture) writeEnvironment(state.texture, state.spec);
     },
+    setFog(given) {
+      if (!given) {
+        scene.fog = null;
+        return;
+      }
+      const { spec } = normalizeFog(given);
+      // The colour as a hex string: THREE.Color reads it as sRGB (#215's harness, Δ 0 measured). A mode change builds the
+      // other class; otherwise the fields change in place, uniforms with no recompile.
+      if (spec.mode === 'exp2') {
+        if (scene.fog instanceof THREE.FogExp2) {
+          scene.fog.color.set(spec.color);
+          scene.fog.density = spec.density;
+        } else scene.fog = new THREE.FogExp2(spec.color, spec.density);
+      } else if (scene.fog instanceof THREE.Fog) {
+        scene.fog.color.set(spec.color);
+        scene.fog.near = spec.start;
+        scene.fog.far = spec.end;
+      } else scene.fog = new THREE.Fog(spec.color, spec.start, spec.end);
+    },
     setShadowCatcher(o, given) {
       const spec = normalizeShadowCatcher(given);
       const mesh = obj(o) as THREE.Mesh;
@@ -678,11 +897,15 @@ function createThreeScene(
       const material = ownMaterial.get(n) ?? ((n as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined);
       if (!material?.color) return;
       material.color.setRGB(r, g, b, THREE.SRGBColorSpace);
-      const transparent = a < 1;
+      const own = ownMaterial.get(n) === material;
+      // RGBA vertex colours keep it blended at alpha 1 (#220): decided here once, so a colour set every frame never
+      // flips transparent off and back on, which would recompile the program every frame.
+      const transparent = a < 1 || (own && rgbaColors(n as THREE.Mesh));
       if (material.transparent !== transparent) material.needsUpdate = true;
       material.transparent = transparent;
       material.opacity = a;
       material.depthWrite = !transparent;
+      if (own) applyVertexFlags(n as THREE.Mesh);
     },
     setIntensity(o, i) {
       const light = obj(o) as THREE.Light;

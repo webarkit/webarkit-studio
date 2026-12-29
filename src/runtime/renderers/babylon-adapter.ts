@@ -32,7 +32,14 @@ import '@babylonjs/core/Materials/standardMaterial';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
 import type { Node as BabylonNode } from '@babylonjs/core/node';
 import type { AbstractMesh } from '@babylonjs/core/Meshes/abstractMesh';
+import type { InstancedMesh } from '@babylonjs/core/Meshes/instancedMesh';
+import { VertexBuffer } from '@babylonjs/core/Buffers/buffer';
+import type { Vec3 } from '../../core/math';
 import { Mesh } from '@babylonjs/core/Meshes/mesh';
+import { CreateLineSystem } from '@babylonjs/core/Meshes/Builders/linesBuilder';
+import { LinesMesh } from '@babylonjs/core/Meshes/linesMesh';
+import type { LineSpec } from '../../core/helpers';
+import { boxInFrame, type MeshBox } from '../../core/bounds';
 import { Geometry } from '@babylonjs/core/Meshes/geometry';
 import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
 // Three.js's own geometry generators, imported from their files so this chunk carries them and not the rest of three
@@ -44,6 +51,9 @@ import { PlaneGeometry } from 'three/src/geometries/PlaneGeometry.js';
 import { TorusGeometry } from 'three/src/geometries/TorusGeometry.js';
 import { TorusKnotGeometry } from 'three/src/geometries/TorusKnotGeometry.js';
 import { CapsuleGeometry } from 'three/src/geometries/CapsuleGeometry.js';
+// For custom data (#220): the classes those generators are built on, so the chunk carries nothing more.
+import { BufferGeometry } from 'three/src/core/BufferGeometry.js';
+import { Float32BufferAttribute } from 'three/src/core/BufferAttribute.js';
 import type { GeometrySpec } from '../../core/geometry';
 import { threeShape } from './three-shapes';
 import { normalizeMaterial, normalizeTexture, type TextureSpec, type TextureWrap } from '../../core/material';
@@ -95,6 +105,8 @@ import {
   type SceneObject,
 } from './adapter';
 import { readContextInfo, type RendererFrameStats } from './renderer-info';
+import { registerStudioFog, translateFog } from './babylon-fog';
+import { normalizeFog } from '../../core/fog';
 
 /**
  * Light intensities are authored on the Three.js scale (the graph is engine-agnostic). On PBRMaterial, Babylon.js's
@@ -162,7 +174,7 @@ function threeLikePbr(name: string, scene: Scene): PBRMaterial {
 /** Three.js's HemisphereLight ground colour in the Three.js adapter. */
 const HEMISPHERE_GROUND = '#444444';
 
-const GENERATORS = { BoxGeometry, SphereGeometry, CylinderGeometry, PlaneGeometry, TorusGeometry, TorusKnotGeometry, CapsuleGeometry };
+const GENERATORS = { BoxGeometry, SphereGeometry, CylinderGeometry, PlaneGeometry, TorusGeometry, TorusKnotGeometry, CapsuleGeometry, BufferGeometry, Float32BufferAttribute };
 
 /**
  * A core shape as Babylon.js vertex data, in marker space (#162): built with Three.js's generators (three-shapes.ts),
@@ -175,17 +187,83 @@ const GENERATORS = { BoxGeometry, SphereGeometry, CylinderGeometry, PlaneGeometr
  */
 export function babylonVertexData(spec: GeometrySpec): VertexData {
   const geometry = threeShape(spec, GENERATORS);
+  const data = babylonVertexDataFrom(geometry);
+  geometry.dispose();
+  return data;
+}
+
+/**
+ * A Three.js geometry as Babylon.js vertex data (babylonVertexData above): the core shapes, the catcher's plane and custom
+ * data (#220) all go through it. Texture coordinates and vertex colours only when the geometry has them; colours keep
+ * their own stride (RGB stays RGB: Babylon.js infers the stride from the length), and are copied as they are.
+ */
+export function babylonVertexDataFrom(geometry: BufferGeometry): VertexData {
   const data = new VertexData();
   // Typed arrays, copied: Babylon.js takes them as they are (no number[] round trip on every live change).
   data.positions = new Float32Array(geometry.getAttribute('position').array);
   data.normals = new Float32Array(geometry.getAttribute('normal').array);
-  data.uvs = new Float32Array(geometry.getAttribute('uv').array);
+  const uv = geometry.getAttribute('uv');
+  if (uv) data.uvs = new Float32Array(uv.array);
+  const color = geometry.getAttribute('color');
+  if (color) data.colors = new Float32Array(color.array);
   const index = geometry.getIndex();
   const corners = index ? new Uint32Array(index.array) : Uint32Array.from({ length: data.positions.length / 3 }, (_, i) => i);
   for (let t = 0; t + 2 < corners.length; t += 3) [corners[t + 1], corners[t + 2]] = [corners[t + 2], corners[t + 1]];
   data.indices = corners;
-  geometry.dispose();
   return data;
+}
+
+/** The raw local box of a skinned or morphed mesh, computed once (#216), by the mesh that holds the vertex data. */
+const rawBoxes = new WeakMap<AbstractMesh, { min: Vec3; max: Vec3 }>();
+
+/**
+ * The local box of a skinned mesh or a mesh with position morph targets (#216), as Three.js gives it from the geometry.
+ * The box of the raw positions, the bind pose: the glTF loader's own box applies the skeleton (refreshBoundingInfo with
+ * applySkeleton), the pose at load. Then, with targets, as BufferGeometry.computeBoundingBox with relative targets: per
+ * target, on the box as it stands, widened to take min + the delta's min and max + the delta's max, every target at full
+ * weight whatever its weight. Babylon.js stores a target's positions absolute: the delta is the target's position minus
+ * the base's; a target with no positions widens nothing. Null for a mesh (or an instance's source) with neither a
+ * skeleton nor targets: getBoundingInfo() stands, and setGeometry is followed.
+ */
+function rawLocalBox(mesh: AbstractMesh): { min: Vec3; max: Vec3 } | null {
+  // glTF never instances a mesh with targets (the Babylon.js loader skips it); another path that does keys on its source.
+  const source = mesh.isAnInstance ? (mesh as InstancedMesh).sourceMesh : mesh;
+  const manager = source.morphTargetManager;
+  const targets = manager ? manager.numTargets : 0;
+  if (!source.skeleton && targets === 0) return null;
+  const cached = rawBoxes.get(source);
+  if (cached) return cached;
+  const base = source.getVerticesData(VertexBuffer.PositionKind);
+  if (!base || base.length < 3) return null;
+  const extent = (read: (i: number) => number): { min: Vec3; max: Vec3 } => {
+    const min: Vec3 = [Infinity, Infinity, Infinity];
+    const max: Vec3 = [-Infinity, -Infinity, -Infinity];
+    for (let i = 0; i + 2 < base.length; i += 3) {
+      for (let a = 0; a < 3; a++) {
+        const v = read(i + a);
+        if (v < min[a]) min[a] = v;
+        if (v > max[a]) max[a] = v;
+      }
+    }
+    return { min, max };
+  };
+  const box = extent((i) => base[i]);
+  for (let t = 0; t < targets; t++) {
+    const positions = manager!.getTarget(t).getPositions();
+    if (!positions || positions.length !== base.length) continue;
+    const delta = extent((i) => positions[i] - base[i]);
+    // expandByPoint(min + delta.min), then expandByPoint(max + delta.max) on the box as the first left it (three.js).
+    for (const corner of ['min', 'max'] as const) {
+      const p = box[corner].map((v, a) => v + delta[corner][a]);
+      for (let a = 0; a < 3; a++) {
+        box.min[a] = Math.min(box.min[a], p[a]);
+        box.max[a] = Math.max(box.max[a], p[a]);
+      }
+    }
+  }
+  if (![...box.min, ...box.max].every(Number.isFinite)) return null;
+  rawBoxes.set(source, box);
+  return box;
 }
 
 /** A model's clips, by the index of `names`, and the one it holds. */
@@ -230,6 +308,12 @@ export interface BabylonRendererOptions {
   toneMappingEnabled?: boolean;
   toneMappingType?: string;
   exposure?: number;
+  /**
+   * #219: false leaves the adapter's scenes out of the StudioFog plugin (babylon-fog.ts), so Babylon.js draws its own
+   * fog. It exists for the conformance tests only, to show the picture without the translation: never read from a node
+   * param, never in the catalog. Default true.
+   */
+  fogTranslation?: boolean;
 }
 
 /** The node's tone mapping type names, Babylon.js's constants (imageProcessingConfiguration.pure.js). */
@@ -293,11 +377,15 @@ export function createBabylonAdapter(opts: BabylonRendererOptions): RendererAdap
   setOption('exposure', opts.exposure ?? 1);
   // The engine's own context (a NullEngine in Node tests has none).
   const info = readContextInfo((engine as { _gl?: WebGL2RenderingContext })._gl);
+  // On every adapter, before any scene: Babylon.js drops every plugin when its last engine is disposed (a graph restart),
+  // and registering again under the same name only replaces the factory (babylon-fog.ts).
+  registerStudioFog();
+  const fogTranslation = opts.fogTranslation !== false;
 
   const adapter: RendererAdapter = {
     kind: 'Babylon.js',
     canvas,
-    createScene: (options) => createBabylonScene(adapter, engine, options.defaultLights, shared),
+    createScene: (options) => createBabylonScene(adapter, engine, options.defaultLights, shared, fogTranslation),
     setSize: (w, h) => engine.setSize(w, h),
     get maxPixelRatio() {
       return maxPixelRatio;
@@ -323,8 +411,10 @@ export interface BabylonSceneHandle extends SceneHandle {
   loadNodeMaterial(json: unknown, name: string): Promise<{ material: MaterialObject; blocks: number }>;
 }
 
-function createBabylonScene(adapter: RendererAdapter, engine: Engine, defaultLights: boolean, shared: BabylonShared): BabylonSceneHandle {
+function createBabylonScene(adapter: RendererAdapter, engine: Engine, defaultLights: boolean, shared: BabylonShared, fogTranslation: boolean): BabylonSceneHandle {
   const scene = new Scene(engine);
+  // Before anything is made in it: its PBR materials get the StudioFog plugin as they are created (#219).
+  if (fogTranslation) translateFog(scene);
   scene.useRightHandedSystem = true;
   scene.clearColor = new Color4(0, 0, 0, 0);
   shared.imaging(scene);
@@ -345,6 +435,25 @@ function createBabylonScene(adapter: RendererAdapter, engine: Engine, defaultLig
   };
   const node = (o: SceneObject) => (assertOwned(handle, o), o.native as BabylonNode);
   const geometryOf = (g: GeometryObject) => (assertOwned(handle, g), g.native as Geometry);
+  /**
+   * The objects createLines made (#216): each TransformNode and the LinesMesh it holds now. A bounds query leaves them
+   * out, setLines acts on these only. The mesh is replaced when the segment count changes: the node stays.
+   */
+  const linesObjects = new WeakMap<BabylonNode, LinesMesh>();
+  const buildLines = (parent: TransformNode, spec: LineSpec, instance?: LinesMesh): LinesMesh => {
+    // CreateLineSystem, never CreateLines (which strings the points into one polyline). Raw sRGB, never fogged, and no
+    // vertex alpha, so the line is opaque. `instance` keeps only the original count of segments (setLines checks it).
+    const lines = CreateLineSystem(
+      'lines',
+      { lines: spec.segments.map(([a, b]) => [new Vector3(a[0], a[1], a[2]), new Vector3(b[0], b[1], b[2])]), useVertexAlpha: false, updatable: true, instance },
+      scene,
+    );
+    lines.color = Color3.FromHexString(spec.color);
+    lines.applyFog = false;
+    lines.isPickable = false;
+    lines.parent = parent;
+    return lines;
+  };
   /** The geometries createGeometry made: a release never disposes one, the scene's teardown does (#132). */
   const sharedGeometries = new WeakSet<Geometry>();
   /** Each light's kind (setLight keeps it), its shadow generator if it casts, and the meshes that cast (#134). */
@@ -562,6 +671,60 @@ function createBabylonScene(adapter: RendererAdapter, engine: Engine, defaultLig
     material.twoSidedLighting = spec.side === 'double';
     material.alpha = spec.opacity; // below 1, Babylon draws the mesh in its transparent pass
   };
+  /** The setup each createMaterial material was last written with: its per-mesh copies are written with it (#220). */
+  const setups = new WeakMap<PBRMaterial, MaterialSetup>();
+  /** The createMaterial material each mesh was given (setMeshMaterial), while it draws with a copy of it or with it. */
+  const sharedOf = new WeakMap<AbstractMesh, PBRMaterial>();
+  /**
+   * Vertex alpha (#220; docs/proposals/phase5-equivalence.md, item 4): Babylon.js reads RGB vertex colours by itself (useVertexColors, true by default), but
+   * blends RGBA only with mesh.hasVertexAlpha and a material whose transparencyMode blends, and writeMaterial sets that
+   * mode per material on every setMaterial. So, as on Three.js, each mesh of createMesh gets its flags from its geometry:
+   * hasVertexAlpha, and PBRMATERIAL_ALPHABLEND on its own material (null otherwise: no mode, as threeLikePbr makes it, so
+   * setColor's alpha below 1 still blends). A shared createMaterial material is replaced, on a mesh whose geometry has
+   * colours, by a copy of its own written with the shared one's setup on every setMaterial, then ALPHABLEND, and the map's
+   * alpha (useAlphaFromAlbedoTexture), when RGBA;
+   * a mesh without colours keeps the shared material itself. A copy is disposed (never its textures, the texture node's)
+   * when the mesh leaves the shared material, loses its colours or is released.
+   */
+  const copies = new Map<AbstractMesh, PBRMaterial>();
+  const dropCopy = (mesh: AbstractMesh) => {
+    const copy = copies.get(mesh);
+    if (!copy) return;
+    copies.delete(mesh);
+    if (mesh.material === copy) mesh.material = sharedOf.get(mesh) ?? ownMaterial.get(mesh) ?? null;
+    copy.dispose(false, false);
+  };
+  /** The flags of a createMesh mesh from its geometry, at createMesh, setGeometry, setMeshMaterial and setMaterial. */
+  const applyVertexFlags = (mesh: AbstractMesh) => {
+    const own = ownMaterial.get(mesh);
+    if (!own) return; // a model's mesh is left as its loader made it
+    const color = (mesh as Mesh).getVertexBuffer(VertexBuffer.ColorKind);
+    const colors = !!color;
+    const alpha = colors && color.getSize() === 4;
+    mesh.hasVertexAlpha = alpha;
+    own.transparencyMode = alpha ? PBRMaterial.PBRMATERIAL_ALPHABLEND : null;
+    // Blending, Three.js multiplies a map's alpha in (#220): with RGBA vertex colours, as below opacity 1. The mesh's own
+    // material has no map, as no writeMaterial reaches it; set for symmetry with its copy.
+    own.useAlphaFromAlbedoTexture = alpha;
+    const shared = sharedOf.get(mesh);
+    if (!shared || !colors) {
+      dropCopy(mesh);
+      if (shared) mesh.material = shared;
+      return;
+    }
+    let copy = copies.get(mesh);
+    if (!copy) {
+      copy = threeLikePbr(`${mesh.name}-material`, scene);
+      copies.set(mesh, copy);
+    }
+    writeMaterial(copy, setups.get(shared)!);
+    if (alpha) {
+      // Set on the copy only, never on the shared material, which other meshes draw with as it is.
+      copy.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
+      copy.useAlphaFromAlbedoTexture = true;
+    }
+    mesh.material = copy;
+  };
   const transform = (o: SceneObject) => node(o) as TransformNode;
   /** Wired to the scene or to a parent, and made invisible: an object shows when it is the first and not the second. */
   const wired = new WeakSet<BabylonNode>();
@@ -592,7 +755,14 @@ function createBabylonScene(adapter: RendererAdapter, engine: Engine, defaultLig
     setGeometry(g, spec) {
       // Each vertex buffer replaced through setVerticesBuffer, which rebuilds every sharing mesh's bounding info and
       // submeshes (geometry.js): culling follows the new vertices.
-      geometryOf(g).setAllVerticesData(babylonVertexData(spec), true);
+      const geometry = geometryOf(g);
+      const data = babylonVertexData(spec);
+      // setAllVerticesData writes the kinds the data has and leaves the others (mesh.vertexData.js, _applyTo): custom data
+      // (#220) may have no uvs or no colours, so a kind it lacks is removed first, or the last data's would stay drawn.
+      if (!data.uvs) geometry.removeVerticesData(VertexBuffer.UVKind);
+      if (!data.colors) geometry.removeVerticesData(VertexBuffer.ColorKind);
+      geometry.setAllVerticesData(data, true);
+      for (const mesh of geometry.meshes) applyVertexFlags(mesh); // custom data may gain or lose its colours (#220)
     },
     createMesh(g) {
       const geometry = geometryOf(g);
@@ -601,6 +771,7 @@ function createBabylonScene(adapter: RendererAdapter, engine: Engine, defaultLig
       const material = threeLikePbr(`${mesh.name}-material`, scene);
       mesh.material = material;
       ownMaterial.set(mesh, material);
+      applyVertexFlags(mesh);
       return wrap(mesh);
     },
     async loadNodeMaterial(json, name) {
@@ -613,10 +784,15 @@ function createBabylonScene(adapter: RendererAdapter, engine: Engine, defaultLig
     createMaterial(setup) {
       const material = threeLikePbr('material', scene);
       writeMaterial(material, setup);
+      setups.set(material, setup);
       return { scene: handle, native: material, kind: 'material' };
     },
     setMaterial(m, setup) {
-      writeMaterial(materialOf(m), setup);
+      const material = materialOf(m);
+      writeMaterial(material, setup);
+      setups.set(material, setup);
+      // Its copies written again, ALPHABLEND kept where RGBA (#220).
+      for (const mesh of [...copies.keys()]) if (sharedOf.get(mesh) === material) applyVertexFlags(mesh);
     },
     createTexture(source: TextureSource, spec) {
       if (source.kind === 'video') {
@@ -708,7 +884,13 @@ function createBabylonScene(adapter: RendererAdapter, engine: Engine, defaultLig
     },
     setMeshMaterial(o, m) {
       const mesh = node(o) as AbstractMesh;
-      mesh.material = m ? materialOf(m) : (ownMaterial.get(mesh) ?? mesh.material);
+      const material = m ? materialOf(m) : null;
+      dropCopy(mesh); // a copy is of the material the mesh leaves
+      // Only a createMaterial material has a setup to copy; a Node Material (#138) is assigned as it is.
+      if (material && setups.has(material)) sharedOf.set(mesh, material);
+      else sharedOf.delete(mesh);
+      mesh.material = material ?? ownMaterial.get(mesh) ?? mesh.material;
+      applyVertexFlags(mesh);
     },
     async loadModel(spec: ModelSpec) {
       // Registers the glTF 2.0 loader; loaded on demand, so graphs without glTF models do not download it.
@@ -755,6 +937,54 @@ function createBabylonScene(adapter: RendererAdapter, engine: Engine, defaultLig
       return wrap(model);
     },
     createGroup: () => wrap(new TransformNode('group', scene)),
+    createLines(spec) {
+      const root = new TransformNode('lines', scene);
+      linesObjects.set(root, buildLines(root, spec));
+      return wrap(root);
+    },
+    setLines(o, spec) {
+      const root = node(o);
+      const current = linesObjects.get(root);
+      // Not a lines object: left as it is (a no-op, never a throw).
+      if (!current || !(root instanceof TransformNode)) return;
+      if (current.getTotalVertices() === spec.segments.length * 2) {
+        // Same count: updated in place through instance.
+        buildLines(root, spec, current);
+      } else {
+        // instance drops the segments beyond the original count: a new mesh draws a different count, the node stays.
+        linesObjects.set(root, buildLines(root, spec));
+        current.dispose(false, true);
+      }
+    },
+    bounds(o) {
+      const root = node(o);
+      // World matrices from the top down, forced: a setMatrix since the last render is seen (a child reads its parent's
+      // matrix without forcing it).
+      const ancestors: TransformNode[] = [];
+      for (let p = root.parent; p; p = p.parent) if (p instanceof TransformNode) ancestors.unshift(p);
+      for (const a of ancestors) a.computeWorldMatrix(true);
+      const nodes = [root, ...root.getDescendants(false)];
+      const meshes: MeshBox[] = [];
+      for (const n of nodes) {
+        if (n instanceof TransformNode) n.computeWorldMatrix(true);
+        // Lines (a LinesMesh under a lines node) are left out; so is anything that is not a mesh or has no vertices.
+        if (n instanceof LinesMesh || typeof (n as AbstractMesh).getBoundingInfo !== 'function') continue;
+        const mesh = n as AbstractMesh;
+        if (mesh.getTotalVertices() === 0) continue;
+        // A skinned mesh in its bind pose, position morph targets at full weight, as on Three.js; else the mesh's own box.
+        const raw = rawLocalBox(mesh);
+        const world = Array.from(mesh.getWorldMatrix().m);
+        if (raw) {
+          meshes.push({ min: [...raw.min], max: [...raw.max], world });
+          continue;
+        }
+        const { minimum, maximum } = mesh.getBoundingInfo();
+        meshes.push({ min: [minimum.x, minimum.y, minimum.z], max: [maximum.x, maximum.y, maximum.z], world });
+      }
+      // A root object has no parent: its frame is the world.
+      const parent = root.parent instanceof TransformNode ? Array.from(root.parent.getWorldMatrix().m) : null;
+      return boxInFrame(parent, meshes);
+    },
     // Detached and disposed with its descendants, their materials and textures: the same as Three.js's release.
     release: (o) => {
       const n = node(o);
@@ -779,6 +1009,9 @@ function createBabylonScene(adapter: RendererAdapter, engine: Engine, defaultLig
         if (geometry && sharedGeometries.has(geometry)) geometry.releaseForMesh(m as Mesh, false);
         // A mesh with a shared material (#133) goes with its own: dispose(false, true) would dispose the shared one and
         // its map, which other meshes still draw with. The scene's teardown frees them.
+        // Its copy (#220) is disposed here, without the shared map.
+        dropCopy(m as AbstractMesh);
+        sharedOf.delete(m as AbstractMesh);
         const own = ownMaterial.get(m);
         if (own) (m as AbstractMesh).material = own;
       }
@@ -845,6 +1078,8 @@ function createBabylonScene(adapter: RendererAdapter, engine: Engine, defaultLig
       blendLikeThree(material);
       mesh.material = material;
       mesh.receiveShadows = true;
+      // Never fogged (#219): BackgroundMaterial keeps Babylon.js's own fog, and BindFogParameters skips this mesh.
+      mesh.applyFog = false;
       catchers.set(mesh, catcherSize(spec));
       return wrap(mesh);
     },
@@ -901,6 +1136,20 @@ function createBabylonScene(adapter: RendererAdapter, engine: Engine, defaultLig
         state.shown = want;
       }
       if (state.texture) writeEnvironment(state.texture, state.spec);
+    },
+    setFog(given) {
+      if (!given) {
+        scene.fogMode = Scene.FOGMODE_NONE;
+        return;
+      }
+      const { spec } = normalizeFog(given);
+      // Setting fogMode marks the materials dirty only when it changes; the rest are uniforms. The colour in sRGB, as
+      // given: PBR binds it decoded to linear itself (BindFogParameters(…, true)), and the plugin encodes it again.
+      scene.fogMode = spec.mode === 'exp2' ? Scene.FOGMODE_EXP2 : Scene.FOGMODE_LINEAR;
+      scene.fogColor = Color3.FromHexString(spec.color);
+      scene.fogStart = spec.start;
+      scene.fogEnd = spec.end;
+      scene.fogDensity = spec.density;
     },
     setShadowCatcher(o, given) {
       const spec = normalizeShadowCatcher(given);

@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { NODE_CATALOG, MATH_SUBCATEGORIES, type NodeDefinition } from '../../src/nodes/catalog';
 import { effectiveDefinition } from '../../src/core/script';
-import { socketsCompatible } from '../../src/core/sockets';
+import { CORE_SOCKET_TYPES, socketsCompatible, type SocketType } from '../../src/core/sockets';
+import { canWire } from '../../src/editor/wiring';
 import { CATEGORY_ORDER, SUBCATEGORY_ORDER, addable } from '../../src/editor/node-search';
 import { compatibleEntries } from '../../src/editor/compatible-nodes';
+import { paletteGroups } from '../../src/app/palette';
 
 const defOf = (type: string) => effectiveDefinition({ type, params: {} }, NODE_CATALOG)!;
 const labelsOf = (type: string, entries: ReturnType<typeof compatibleEntries>) => entries.filter((e) => e.type === type).map((e) => e.label);
@@ -153,5 +155,63 @@ describe('compatibleEntries', () => {
       },
     };
     expect(compatibleEntries('number', 'output', catalog)[0].detail).toBe('tracking · plug');
+  });
+
+  // The drop menu follows the palette (#213). An `any` input lists the nodes with an output: compared on those, chosen by
+  // their definitions, not by the menu, so a node the menu loses fails too.
+  it("lists the nodes in the palette's order, plugin subgroups and blank labels included", () => {
+    const acme = (name: string, category: NodeDefinition['category'], subcategory?: string): NodeDefinition => ({
+      ...synth(`acme.${name}`, category),
+      provider: 'Acme',
+      outputs: { v: { type: 'number', label: 'V' } },
+      ...(subcategory === undefined ? {} : { subcategory }),
+    });
+    // Two labels, out of alphabetical order, or a sort would change nothing; a blank label before a loose node.
+    const plugin = [
+      acme('zeta', 'math', 'Zeta'),
+      acme('blank', 'math', ' '),
+      acme('alpha', 'math', 'Alpha'),
+      acme('loose', 'math'),
+      acme('zeta2', 'math', 'Zeta'),
+      acme('sceneZeta', 'scene', 'Zeta'),
+      acme('sceneAlpha', 'scene', 'Alpha'),
+    ];
+    const catalog: Record<string, NodeDefinition> = { ...NODE_CATALOG, ...Object.fromEntries(plugin.map((d) => [d.type, d])) };
+    const hasOutput = (d: NodeDefinition) => Object.keys(effectiveDefinition({ type: d.type, params: {} }, catalog)!.outputs).length > 0;
+    const palette = paletteGroups(Object.values(catalog))
+      .flatMap((g) => [...g.loose, ...g.subgroups.flatMap((s) => s.defs)])
+      .filter(hasOutput)
+      .map((d) => d.type);
+    const menu = [...new Set(compatibleEntries('any', 'input', catalog).map((e) => e.type))];
+    for (const d of plugin) expect(palette).toContain(d.type);
+    expect(menu).toEqual(palette);
+  });
+
+  // Decision 4 (#222): the drop menu and the highlight are one rule. The expectation is built here, on its own.
+  it('agrees with canWire and socketsCompatible for every port of every addable node and every socket type', () => {
+    const types = [...Object.keys(CORE_SOCKET_TYPES), 'test.thing'] as SocketType[];
+    let checked = 0;
+    for (const base of Object.values(NODE_CATALOG).filter(addable)) {
+      const def = defOf(base.type);
+      for (const picked of types) {
+        const fromOut = compatibleEntries(picked, 'output', NODE_CATALOG).filter((e) => e.type === base.type).map((e) => e.port);
+        const fromIn = compatibleEntries(picked, 'input', NODE_CATALOG).filter((e) => e.type === base.type).map((e) => e.port);
+        // Two expectations: canWire on plain ends (other nodes), and the plain rule written out again.
+        const asOutput = { nodeId: 'x', key: 'o', side: 'output', type: picked } as const;
+        const asInput = { nodeId: 'x', key: 'i', side: 'input', type: picked } as const;
+        const wantIn = Object.entries(def.inputs)
+          .filter(([key, p]) => canWire(asOutput, { nodeId: 'y', key, side: 'input', type: p.type }))
+          .map(([key]) => key);
+        const wantOut = Object.entries(def.outputs)
+          .filter(([key, p]) => canWire({ nodeId: 'y', key, side: 'output', type: p.type }, asInput))
+          .map(([key]) => key);
+        expect(wantIn, 'canWire vs the plain rule').toEqual(Object.entries(def.inputs).filter(([, p]) => p.type === 'any' || p.type === picked).map(([k]) => k));
+        expect(wantOut, 'canWire vs the plain rule').toEqual(Object.entries(def.outputs).filter(([, p]) => picked === 'any' || p.type === picked).map(([k]) => k));
+        expect(fromOut, `${base.type} inputs for ${picked}`).toEqual(wantIn);
+        expect(fromIn, `${base.type} outputs for ${picked}`).toEqual(wantOut);
+        checked += Object.keys(def.inputs).length + Object.keys(def.outputs).length;
+      }
+    }
+    expect(checked).toBeGreaterThan(1000);
   });
 });

@@ -245,7 +245,100 @@ describe('resolveParams', () => {
   });
 });
 
+describe('validateGraph: geometry.custom json (#220)', () => {
+  const TRIANGLE_JSON = JSON.stringify({ positions: [0, 0, 0, 10, 0, 0, 0, 10, 0] });
+  // geometry.custom is in NODE_CATALOG (#220), but its required scene input would need a scene node in every case: the
+  // rule is keyed on its type, so this stub without that input stands in, beside test.mesh, a meshData source.
+  const catalog: Record<string, NodeDefinition> = {
+    ...TEST_CATALOG,
+    'test.mesh': { ...TEST_CATALOG['test.source'], type: 'test.mesh', params: {}, outputs: { shape: { type: 'meshData', label: 'Shape' } } },
+    'geometry.custom': {
+      type: 'geometry.custom',
+      label: 'Custom Geometry',
+      category: 'scene',
+      provider: 'core',
+      description: '',
+      inputs: { meshData: { type: 'meshData', label: 'Mesh Data', optional: true } },
+      outputs: { geometry: { type: 'geometry', label: 'Geometry' } },
+      params: { json: { kind: 'string', label: 'JSON', default: TRIANGLE_JSON } },
+    },
+  };
+  const found = (doc: GraphDocument, unfinished = false) => {
+    try {
+      validateGraph(doc, catalog, undefined, { unfinished });
+      return [];
+    } catch (err) {
+      return (err as GraphValidationError).problems;
+    }
+  };
+  const custom = (json?: ParamValue, wired = false) => {
+    const doc = wired ? graph([['m', 'test.mesh'], ['c', 'geometry.custom']], [['m', 'shape', 'c', 'meshData']]) : graph([['c', 'geometry.custom']], []);
+    if (json !== undefined) doc.nodes[doc.nodes.length - 1].params = { json };
+    return doc;
+  };
+
+  it('refuses a malformed json when the meshData input is not wired, naming the node, the param and the problem', () => {
+    expect(found(custom('{"positions": [0, 0, 0, 1]}'))).toEqual(['node c (Custom Geometry): param "json": positions: length 4 is not a multiple of 3']);
+    expect(found(custom('{"positions": [0, 0,'))).toEqual([expect.stringMatching(/^node c \(Custom Geometry\): param "json": not valid JSON/)]);
+    expect(found(custom(12))).toEqual(['node c (Custom Geometry): param "json": must be text, not a number']);
+  });
+
+  it('accepts a valid json, and reads the default when the param is absent', () => {
+    expect(found(custom(TRIANGLE_JSON))).toEqual([]);
+    expect(found(custom())).toEqual([]);
+  });
+
+  it('accepts a malformed json while the meshData input is wired: the input wins', () => {
+    expect(found(custom('not json', true))).toEqual([]);
+  });
+
+  it('skips the check for an unfinished graph', () => {
+    expect(found(custom('not json'), true)).toEqual([]);
+  });
+
+  it('with the real catalog: a fresh node (default json) on a scene validates; a malformed json is refused unwired, accepted wired', () => {
+    const doc = (json?: string, wired = false): GraphDocument => {
+      const d = graph(
+        [['r', 'three.renderer'], ['s', 'scene.scene'], ['k', 'script.lite'], ['c', 'geometry.custom'], ['m', 'scene.mesh']],
+        [
+          ['r', 'renderer', 's', 'renderer'],
+          ['s', 'scene', 'c', 'scene'],
+          ['s', 'scene', 'm', 'scene'],
+          ['c', 'geometry', 'm', 'geometry'],
+          ...(wired ? [['k', 'shape', 'c', 'meshData'] as [string, string, string, string]] : []),
+        ],
+      );
+      d.nodes[2].params = { script: '/*\nout shape meshData\n*/\n' };
+      if (json !== undefined) d.nodes[3].params = { json };
+      return d;
+    };
+    const real = (d: GraphDocument) => {
+      try {
+        validateGraph(d);
+        return [];
+      } catch (err) {
+        return (err as GraphValidationError).problems;
+      }
+    };
+    expect(real(doc())).toEqual([]);
+    expect(real(doc('{"positions": [0, 0, 0, 1]}'))).toEqual(['node c (Custom Geometry): param "json": positions: length 4 is not a multiple of 3']);
+    expect(real(doc('{"positions": [0, 0, 0, 1]}', true))).toEqual([]);
+  });
+});
+
 describe('socketsCompatible', () => {
+  it('has meshData (#220), which connects to meshData and to "any" only', () => {
+    expect(isSocketType('meshData')).toBe(true);
+    expect(CORE_SOCKET_TYPES.meshData).toMatchObject({ label: 'Mesh Data' });
+    const others = Object.entries(CORE_SOCKET_TYPES).filter(([t]) => t !== 'meshData');
+    expect(others.map(([, s]) => s.color)).not.toContain(CORE_SOCKET_TYPES.meshData.color);
+    for (const [t] of others) {
+      expect(socketsCompatible('meshData', t as keyof typeof CORE_SOCKET_TYPES), `meshData → ${t}`).toBe(t === 'any');
+      expect(socketsCompatible(t as keyof typeof CORE_SOCKET_TYPES, 'meshData'), `${t} → meshData`).toBe(false);
+    }
+    expect(socketsCompatible('meshData', 'meshData')).toBe(true);
+  });
+
   it('matches equal types and anything into "any"', () => {
     expect(socketsCompatible('pose', 'pose')).toBe(true);
     expect(socketsCompatible('pose', 'any')).toBe(true);
@@ -378,6 +471,83 @@ describe('one parent per scene object (#136)', () => {
   });
 
   // Every demo graph holds: "demo graph … is valid against the real catalog" above runs the strict check on each.
+});
+
+describe('one fog per scene (#219)', () => {
+  // The rule reads the core type scene.fog: no field on NodeDefinition (the plugin API exports it).
+  const def = (type: string, label: string, inputs: NodeDefinition['inputs'], outputs: NodeDefinition['outputs'] = {}): NodeDefinition => ({
+    type,
+    label,
+    category: 'scene',
+    provider: 'test',
+    description: '',
+    inputs,
+    outputs,
+    params: {},
+  });
+  const catalog: Record<string, NodeDefinition> = {
+    ...NODE_CATALOG,
+    'test.scene': def('test.scene', 'Scene', {}, { scene: { type: 'scene', label: 'Scene' } }),
+    'scene.fog': def('scene.fog', 'Fog', { scene: { type: 'scene', label: 'Scene' } }),
+  };
+  const check = (doc: GraphDocument, unfinished = false) => () => validateGraph(doc, catalog, {}, { unfinished });
+  const problemsOf = (doc: GraphDocument): string[] => {
+    try {
+      check(doc)();
+    } catch (err) {
+      return (err as GraphValidationError).problems;
+    }
+    return [];
+  };
+
+  it('two fogs on one scene are refused, the message naming both', () => {
+    const doc = graph([['s1', 'test.scene'], ['f1', 'scene.fog'], ['f2', 'scene.fog']], [['s1', 'scene', 'f1', 'scene'], ['s1', 'scene', 'f2', 'scene']]);
+    expect(check(doc)).toThrow(/node f2 \(Fog\): its scene \(s1\.scene\) already has a fog \(f1\): one fog per scene/);
+  });
+
+  it('three fogs give one problem per extra fog', () => {
+    const doc = graph(
+      [['s1', 'test.scene'], ['f1', 'scene.fog'], ['f2', 'scene.fog'], ['f3', 'scene.fog']],
+      [['s1', 'scene', 'f1', 'scene'], ['s1', 'scene', 'f2', 'scene'], ['s1', 'scene', 'f3', 'scene']],
+    );
+    expect(problemsOf(doc)).toEqual([
+      'node f2 (Fog): its scene (s1.scene) already has a fog (f1): one fog per scene',
+      'node f3 (Fog): its scene (s1.scene) already has a fog (f1): one fog per scene',
+    ]);
+  });
+
+  it('one fog on each of two scenes is accepted', () => {
+    const doc = graph([['s1', 'test.scene'], ['s2', 'test.scene'], ['f1', 'scene.fog'], ['f2', 'scene.fog']], [['s1', 'scene', 'f1', 'scene'], ['s2', 'scene', 'f2', 'scene']]);
+    expect(check(doc)).not.toThrow();
+  });
+
+  it('a second fog inside a macro is refused under its flat id', () => {
+    const doc: GraphDocument = {
+      ...graph([['s1', 'test.scene'], ['f1', 'scene.fog'], ['m', 'macro']], [['s1', 'scene', 'f1', 'scene'], ['s1', 'scene', 'm', 'scene']]),
+      macros: {
+        haze: {
+          name: 'Haze',
+          nodes: [{ id: 'f', type: 'scene.fog', params: {} }],
+          edges: [],
+          inputs: { scene: { node: 'f', port: 'scene' } },
+        },
+      },
+    };
+    doc.nodes[2].params = { definition: 'haze' };
+    expect(check(doc)).toThrow(/node m\/f \(Fog\): its scene \(s1\.scene\) already has a fog \(f1\): one fog per scene/);
+  });
+
+  it('a work in progress (an autosave, a file on Import) still opens; Run stays strict', () => {
+    const doc = graph([['s1', 'test.scene'], ['f1', 'scene.fog'], ['f2', 'scene.fog']], [['s1', 'scene', 'f1', 'scene'], ['s1', 'scene', 'f2', 'scene']]);
+    expect(check(doc, true)).not.toThrow();
+    expect(check(doc)).toThrow(GraphValidationError);
+  });
+
+  it('a fog with no scene wired is not a second fog', () => {
+    const doc = graph([['s1', 'test.scene'], ['f1', 'scene.fog'], ['f2', 'scene.fog']], [['s1', 'scene', 'f1', 'scene']]);
+    // f2's required scene input is unconnected: that is the only problem.
+    expect(problemsOf(doc)).toEqual(['node f2 (Fog): required input "Scene" is not connected']);
+  });
 });
 
 describe('catalog and registry (#140)', () => {

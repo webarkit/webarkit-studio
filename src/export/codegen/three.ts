@@ -4,13 +4,16 @@
  * (src/runtime/renderers/three-adapter.ts) and the scene nodes (src/runtime/nodes/scene.ts). Units: millimetres,
  * the marker on the XY plane, +Z up; rotations in degrees, applied X, then Y, then Z (Euler 'XYZ').
  */
-import { GEOMETRY_TYPES, geometryBounds, geometrySpec, normalizeGeometry, restLift, TORUS_KNOT_TUBE_SEGMENTS, type GeometryShape, type GeometrySpec } from '../../core/geometry';
+import { meshDataFromJson } from '../../core/mesh-data';
+import { GEOMETRY_TYPES, customSpec, geometryBounds, geometrySpec, normalizeGeometry, restLift, TORUS_KNOT_TUBE_SEGMENTS, type GeometryShape, type GeometrySpec } from '../../core/geometry';
 import { nonZeroScale } from '../../core/math';
 import { MAX_SIZE, MIN_SIZE } from '../../core/geometry';
 import { materialSpec, textureSpec, type MaterialSide, type MaterialSpec, type TextureWrap } from '../../core/material';
 import { rgbaToHex } from '../../core/color';
 import { DIRECTIONAL_SHADOW_NEAR, directionalShadowFar, engineIntensity, lightSpec, normalizeLight, shadowCatcherSpec, SHADOW_EXTENT, SPOT_SHADOW_FAR, SPOT_SHADOW_NEAR, type NormalLight } from '../../core/light';
 import { environmentSpec } from '../../core/environment';
+import { fogSpec, normalizeFog } from '../../core/fog';
+import { planeTerms, planeText, planeValue } from '../../core/projection';
 import { exposureOf, pixelRatioCap } from '../../core/renderer';
 import type { CodeEmitContext, CodeEmitter } from './types';
 import { commentText, templateText } from './text';
@@ -173,14 +176,29 @@ const scene: CodeEmitter = (ctx) => {
 const arCamera: CodeEmitter = (ctx) => {
   const c = ctx.name();
   const projection = required(ctx, 'projection');
+  // The planes of #218, as the studio reads them: a pair is valid when both are finite, near above 0 and below far.
+  let planes = '';
+  if (ctx.params.override === true) {
+    // Only numbers are planes, as in the studio (`planeValue`); anything else is a refused pair.
+    const near = planeValue(ctx.params.near);
+    const far = planeValue(ctx.params.far);
+    const terms = planeTerms(near, far);
+    if (terms) {
+      const { p10, p14 } = terms;
+      planes = `\n// Its own near / far planes (override): ${near} / ${far} mm.\n${c}.projectionMatrix.elements[10] = ${p10};\n${c}.projectionMatrix.elements[14] = ${p14};`;
+    } else {
+      planes = `\n// near ${commentText(planeText(ctx.params.near))} / far ${commentText(planeText(ctx.params.far))} ignored (near must be above 0 and below far): the tracker's planes are kept.`;
+    }
+  }
   return {
     imports: [THREE_IMPORT],
     setup: `// At the origin, looking down -Z, with the tracker's projection: the camera the marker poses are relative to.
 const ${c} = new THREE.Camera();
 ${c}.matrixAutoUpdate = false;
-${c}.projectionMatrix.fromArray(${projection});
+${c}.projectionMatrix.fromArray(${projection});${planes}
 ${c}.projectionMatrixInverse.copy(${c}.projectionMatrix).invert();`,
-    outputs: { camera: c },
+    // The vertical field of view, in degrees, from the projection's y scale (the planes do not touch it).
+    outputs: { camera: c, fov: `((s) => (Number.isFinite(s) && s > 0 ? (2 * Math.atan(1 / s) * 180) / Math.PI : null))(${c}.projectionMatrix.elements[5])` },
   };
 };
 
@@ -210,7 +228,7 @@ const decimal = (v: number) => String(Math.round(v * 1e6) / 1e6 + 0);
  * src/runtime/renderers/three-adapter.ts), in marker space. tests/unit/codegen-geometry.test.ts evaluates each one
  * against three and compares its bounds with the core's.
  */
-export function threeGeometryCode(spec: GeometrySpec): { code: string; note?: string } {
+export function threeGeometryCode(spec: GeometrySpec, literal: (value: unknown) => string = JSON.stringify): { code: string; note?: string } {
   const s = normalizeGeometry(spec);
   const d = decimal;
   switch (s.shape) {
@@ -231,6 +249,16 @@ export function threeGeometryCode(spec: GeometrySpec): { code: string; note?: st
         code: `new THREE.CapsuleGeometry(${d(s.radius)}, ${d(s.height - 2 * s.radius)}, ${s.detail / 4}, ${s.detail}).rotateX(Math.PI / 2)`,
         note: 'along Z: the middle section is the height less the caps',
       };
+    case 'custom': {
+      // One expression (setAttribute and setIndex give the geometry back). Numbers are written with literal(): round-trip, never decimal()'s six decimals.
+      const attribute = (name: string, values: number[], size: number) => `.setAttribute('${name}', new THREE.Float32BufferAttribute(${literal(values)}, ${size}))`;
+      const n = s.positions.length / 3;
+      const colors = s.colors ? attribute('color', s.colors, s.colors.length / n) : '';
+      return {
+        code: `new THREE.BufferGeometry()${attribute('position', s.positions, 3)}${attribute('normal', s.normals, 3)}${s.uvs ? attribute('uv', s.uvs, 2) : ''}${colors}${s.indices ? `.setIndex(${literal(s.indices)})` : ''}`,
+        note: 'the core\'s normals; colours are linear',
+      };
+    }
   }
 }
 
@@ -249,6 +277,28 @@ const geometry =
       outputs: { geometry: g, bottom: String(bounds.min[2]), top: String(bounds.max[2]) },
     };
   };
+
+/**
+ * geometry.custom (#220): the mesh data of the `json` param as a BufferGeometry, with the core's normals (given, or computed
+ * by the core as the studio does). A wired meshData input is a runtime value: refused by name. `colors` tells the mesh after
+ * it that the geometry has vertex colours ('rgb' or 'rgba'), whose material flags it writes (see `mesh`).
+ */
+const customGeometry: CodeEmitter = (ctx) => {
+  required(ctx, 'scene');
+  if ('meshData' in ctx.inputs) throw new Error('its meshData input is wired, and the source code export writes the json param only for now');
+  const read = meshDataFromJson(ctx.params.json);
+  if ('problem' in read) throw new Error(`its json param is not valid mesh data: ${read.problem}`);
+  const spec = customSpec(read.data);
+  const bounds = geometryBounds(spec);
+  const g = ctx.name();
+  const { code, note } = threeGeometryCode(spec, ctx.literal);
+  const colors = spec.colors ? (spec.colors.length === 4 * (spec.positions.length / 3) ? 'rgba' : 'rgb') : undefined;
+  return {
+    imports: [THREE_IMPORT],
+    setup: `const ${g} = ${code};${note ? ` // ${note}` : ''}`,
+    outputs: { geometry: g, bottom: String(bounds.min[2]), top: String(bounds.max[2]), ...(colors ? { colors } : {}) },
+  };
+};
 
 const SIDES: Record<MaterialSide, string> = { front: 'THREE.FrontSide', back: 'THREE.BackSide', double: 'THREE.DoubleSide' };
 const WRAPS: Record<TextureWrap, string> = { clamp: 'THREE.ClampToEdgeWrapping', repeat: 'THREE.RepeatWrapping', mirror: 'THREE.MirroredRepeatWrapping' };
@@ -312,10 +362,17 @@ const mesh: CodeEmitter = (ctx) => {
   // As scene.mesh rests (restLift): the geometry's bottom, scaled along Z, before the rotation.
   const lift = params.rest ? restLift({ min: [0, 0, Number(from.bottom)], max: [0, 0, Number(from.top)] }, scale[2]) : 0;
   const [x, y, z] = vec3(params.position);
+  // Vertex colours (#220): the material's flags in Three.js, as the studio's adapter sets them per mesh. RGBA blends, with no depth writes.
+  const vertex = from.colors === 'rgb' || from.colors === 'rgba' ? from.colors : null;
+  const flags = vertex ? `vertexColors: true${vertex === 'rgba' ? ', transparent: true, depthWrite: false' : ''}` : '';
+  const own = `new THREE.MeshStandardMaterial({ color: ${literal(String(params.color))}, metalness: 0, roughness: 1${flags ? `, ${flags}` : ''} })`;
+  // A shared scene.material is not changed (a box may use it too): this mesh takes a copy, with the flags, as the adapter does.
+  const material = withMaterial ? (vertex ? `${withMaterial}.clone()` : withMaterial) : own;
+  const shared = withMaterial && vertex ? `\n${m}.material.vertexColors = true;${vertex === 'rgba' ? `\n${m}.material.transparent = true;\n${m}.material.depthWrite = false;` : ''} // this mesh's copy of the material, for its vertex colours` : '';
   const scaled = scale.some((v) => v !== 1) ? `\n${m}.scale.set(${scale.map(decimal).join(', ')});` : '';
   return {
     imports: [THREE_IMPORT],
-    setup: `const ${m} = new THREE.Mesh(${g}, ${withMaterial ?? `new THREE.MeshStandardMaterial({ color: ${literal(String(params.color))}, metalness: 0, roughness: 1 })`});
+    setup: `const ${m} = new THREE.Mesh(${g}, ${material});${shared}
 ${m}.position.set(${x}, ${y}, ${decimal(z + lift)});${lift ? ` // resting on the marker: lifted by ${decimal(lift)} mm, its geometry's bottom` : ''}
 ${m}.rotation.set(${degrees(vec3(params.rotation))}, 'XYZ');${scaled}${shadowCode(m, params)}`,
     frame: params.spin ? `${m}.rotation.z += delta * 0.0005; // spins about its own Z axis` : undefined,
@@ -382,11 +439,31 @@ if (${info}) {
     : '';
   return {
     imports: [THREE_IMPORT],
-    setup: `// Shows only the shadows cast on it.
-const ${c} = new THREE.Mesh(new THREE.PlaneGeometry(${decimal(spec.width)}, ${decimal(spec.depth)}), new THREE.ShadowMaterial({ opacity: ${decimal(spec.opacity)} }));
+    setup: `// Shows only the shadows cast on it; never fogged.
+const ${c} = new THREE.Mesh(new THREE.PlaneGeometry(${decimal(spec.width)}, ${decimal(spec.depth)}), new THREE.ShadowMaterial({ opacity: ${decimal(spec.opacity)}, fog: false }));
 ${c}.receiveShadow = true;${sized}`,
     outputs: { object: c },
     locals: ['fit', 'widthMM', 'heightMM'],
+  };
+};
+
+/**
+ * scene.fog (#219): the scene's fog, from the same normalised spec the studio's adapters are given. The inputs that drive
+ * its params are refused when wired, as the other nodes' are (paramsOnly): the first version writes the params only.
+ */
+const fog: CodeEmitter = (ctx) => {
+  const { literal, params } = ctx;
+  const s = required(ctx, 'scene');
+  paramsOnly(ctx, 'color', 'start', 'end', 'density');
+  const { spec } = normalizeFog(fogSpec(params));
+  // The numbers as round-trip literals, not decimal()'s six decimals: a density of 1e-7 would become 0, and two close edges
+  // equal. normalizeFog() gives finite numbers only.
+  const n = (v: number) => String(v);
+  const fogged = spec.mode === 'exp2' ? `new THREE.FogExp2(${literal(spec.color)}, ${n(spec.density)})` : `new THREE.Fog(${literal(spec.color)}, ${n(spec.start)}, ${n(spec.end)})`;
+  return {
+    imports: [THREE_IMPORT],
+    setup: `// Fades the content toward its colour with the view depth; the shadow catcher and lines are not fogged. One per scene.\n${s}.fog = ${fogged};`,
+    outputs: {},
   };
 };
 
@@ -637,6 +714,20 @@ if (time - ${start} >= 500) {
   };
 };
 
+/**
+ * The scene helpers (#216): lines for the author, which the studio draws and a built app draws only when the node's
+ * "Show in exported apps" (`inExport`) is on. The source export writes none of their lines: with it off, a comment and
+ * no object (no `object` output: a parent's children list leaves it out, as the runtime drops an undefined one); with
+ * it on, the node is refused by name, as the standalone player is what runs them.
+ */
+const helper = (label: string): CodeEmitter => ({ params }) => {
+  if (params.inExport === true)
+    throw new Error(
+      `it cannot be written as source code with "Show in exported apps" on. Turn "Show in exported apps" (inExport) off, or export a Standalone app (.zip), whose player runs the helpers`,
+    );
+  return { setup: `// ${commentText(label)} helper: shown in the studio only.` };
+};
+
 /** The core nodes the first version writes: those of the "Pinball · Three.js" demo (`SOURCE_EXPORT_DEMO`), and glTF models. */
 export const THREE_EMITTERS: Record<string, CodeEmitter> = {
   'source.camera': cameraSource,
@@ -649,9 +740,11 @@ export const THREE_EMITTERS: Record<string, CodeEmitter> = {
   'scene.texture': texture,
   // One per shape of the core's GEOMETRY_TYPES (#132).
   ...Object.fromEntries(Object.entries(GEOMETRY_TYPES).map(([type, shape]) => [type, geometry(shape)])),
+  'geometry.custom': customGeometry,
   'scene.gltf': gltf,
   'scene.shadowCatcher': shadowCatcher,
   'scene.environment': environment,
+  'scene.fog': fog,
   'scene.group': group,
   'scene.anchor': anchor,
   'output.arView': arView,
@@ -659,4 +752,8 @@ export const THREE_EMITTERS: Record<string, CodeEmitter> = {
   'filter.oneEuro': oneEuro,
   'debug.inspector': inspector,
   'debug.stats': stats,
+  'helper.axes': helper('Axes'),
+  'helper.grid': helper('Grid'),
+  'helper.markerOutline': helper('Marker Outline'),
+  'helper.bounds': helper('Bounds'),
 };

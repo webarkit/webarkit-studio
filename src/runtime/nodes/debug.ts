@@ -9,6 +9,7 @@ import type { GeometryValue, NodeFactory, RendererInfoValue, TrackingStatsValue,
 import { serializeTrace, type TraceHeader, type TraceRecord } from '../trackers/trace';
 import { rgbaToHex } from '../../core/color';
 import type { MaterialSpec, TextureSpec } from '../../core/material';
+import type { MeshData } from '../../core/mesh-data';
 
 const REPORT_INTERVAL_MS = 200;
 const num = (v: number) => (Number.isInteger(v) ? String(v) : v.toFixed(3));
@@ -23,6 +24,22 @@ function isGeometryValue(o: Record<string, unknown>): o is Record<string, unknow
   const bounds = o.bounds as { min?: unknown; max?: unknown } | null | undefined;
   const spec = o.spec as { shape?: unknown } | null | undefined;
   return handle?.kind === 'geometry' && typeof spec?.shape === 'string' && Array.isArray(bounds?.min) && Array.isArray(bounds?.max);
+}
+
+/**
+ * A meshData value (#220) as script.lite sends it (read by the core's readMeshData): positions and normals always, as
+ * arrays of the same length. Recognised by those fields, without walking the arrays.
+ */
+function isMeshDataValue(o: Record<string, unknown>): o is Record<string, unknown> & MeshData {
+  return !('handle' in o) && Array.isArray(o.positions) && Array.isArray(o.normals) && o.positions.length === o.normals.length;
+}
+
+/** `meshData n vertices, m triangles`, then `colours RGB|RGBA` and `uvs` when it has them. */
+function formatMeshData(o: MeshData): string {
+  const n = o.positions.length / 3;
+  const triangles = (Array.isArray(o.indices) ? o.indices.length : n) / 3;
+  const extras = [Array.isArray(o.colors) ? `colours ${o.colors.length === 4 * n ? 'RGBA' : 'RGB'}` : '', Array.isArray(o.uvs) ? 'uvs' : ''];
+  return [`meshData ${n} vertices, ${Math.floor(triangles)} triangles`, ...extras.filter(Boolean)].join(', ');
 }
 
 /** A rendererInfo value (#137): plain data, recognised by its fields. */
@@ -90,6 +107,8 @@ export function formatValue(value: unknown): string {
       return o.count === 0 ? 'event: not fired yet' : `event fired ${o.count}× · last ${new Date(o.time).toLocaleTimeString()}`;
     }
     if (isRendererInfo(o)) return formatRendererInfo(o);
+    // A meshData value (#220): its counts, never its arrays (up to 300 000 numbers each, every report).
+    if (isMeshDataValue(o)) return formatMeshData(o);
     // Engine handles (renderer, scene, objects) are not data: show their kind.
     if ('renderer' in o && typeof (o.renderer as { kind?: string })?.kind === 'string') {
       return `${(o.renderer as { kind: string }).kind} scene`;
